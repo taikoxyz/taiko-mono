@@ -2,9 +2,38 @@
 
 import argparse
 import subprocess
+from functools import partial
 from pathlib import Path
 
+import anchor_rpc
 import check
+import cutover
+import handover_delay
+import interrupted
+import proof_service
+import pruned_join
+import pruned_peer
+import remote_archive
+import resume_chain
+import rollout
+import snapshot_archive
+
+
+# Use the same completeness checks as the live comparisons. A mutation
+# cannot earn credit against a baseline missing one of its schedules.
+BASELINES = {
+    "AnchorRpcTrace": (anchor_rpc.Row, anchor_rpc.histories),
+    "ResumeChainTrace": (resume_chain.Row, resume_chain.index),
+    "SnapshotArchiveTrace": (snapshot_archive.Row, partial(snapshot_archive.index, expected=snapshot_archive.EXPORT)),
+    "CutoverTrace": (cutover.Row, partial(cutover.index, expected=cutover.DRIVEN)),
+    "RolloutTrace": (rollout.Row, partial(rollout.index, expected=rollout.DRIVEN)),
+    "InterruptedTrace": (interrupted.Row, partial(interrupted.index, expected=interrupted.DRIVEN)),
+    "PrunedPeerTrace": (pruned_peer.Row, pruned_peer.index),
+    "HandoverDelayTrace": (handover_delay.Row, handover_delay.group),
+    "RemoteArchiveTrace": (remote_archive.Row, partial(remote_archive.index, expected=remote_archive.EXPORT)),
+    "ProofServiceTrace": (proof_service.Row, partial(proof_service.index, expected=proof_service.DRIVEN)),
+    "PrunedJoinTrace": (pruned_join.Row, partial(pruned_join.index, expected=pruned_join.EXPORT)),
+}
 
 
 # Change one transition at a time. Use only the scenarios' exported inputs,
@@ -50,6 +79,59 @@ SUITES = {
         ("ignore cancellation", "!.l1 = AfterL1", "!.l1 = Pending"),
         ("drop signing history", '!.phase = "running"', '!.kept = FALSE, !.phase = "running"'),
     )),
+    "InterruptedTrace": ("RecoveryCutover", "ResumeOrder", (
+        ("sign before launching Comet", "[r EXCEPT !.verified = FALSE]",
+         "[r EXCEPT !.verified = FALSE, !.newFile = First]"),
+        ("keep the key active while stopped", "!.key = FALSE, !.verified = FALSE",
+         "!.key = TRUE, !.verified = FALSE"),
+        ("reset FilePV on interruption", "!.ready = FALSE, !.key = FALSE",
+         "!.newFile = 0, !.ready = FALSE, !.key = FALSE"),
+        ("collect before replay", r"replayed = StopAtVote /\ Collect", r"TRUE /\ Collect"),
+    )),
+    "PrunedPeerTrace": ("PrunedPeer", "Safety", (
+        ("drop retained evidence", "body, body, 1, 1,", "body, body, 0, 0,"),
+        ("use an unreachable peer", "base <= NextHeight THEN Tip", "base <= NextHeight + 1 THEN Tip"),
+        ("apply without a successor", r"{NextHeight, NextHeight+1} \subseteq pending",
+         r"NextHeight \in pending"),
+        ("skip a height", r"applied' = NextHeight /\ pending'",
+         r"applied' = NextHeight + 1 /\ pending'"),
+        ("count one source twice", "3-history[Len(history)][5]", "history[Len(history)][5]"),
+        ("reopen early", "applied = Tip-1 /\\ stage' = \"done\"",
+         "applied = Tip-2 /\\ stage' = \"done\""),
+    )),
+    "HandoverDelayTrace": ("HandoverDelay", "DelaySafety", (
+        ("charge using the next set", "power == PowerOf(r.last)", "power == PowerOf(r.active)"),
+        ("vote before restart", "h <= restartAt THEN {0}", "h < restartAt THEN {0}"),
+        ("charge an ineligible member", "bit == power > 0", "bit == TRUE"),
+        ("count restart as a vote", r"h > restartAt /\ signed = 1", "h >= restartAt"),
+    )),
+    "RemoteArchiveTrace": ("Settlement", "RemoteOrder", (
+        ("decode on a miss", "fetched' = (~missing /\\ ~stale)", "fetched' = TRUE"),
+        ("decode a stale HTTP success", r"~missing /\ ~stale", "~missing"),
+        ("skip a request", "requests' = requests + 1", "requests' = requests + 2"),
+        ("advance during retrieval", "Len(imported), Len(imported), c.final.height-40",
+         "Len(imported), Len(imported)+1, c.final.height-40"),
+        ("pay twice", "THEN 123 ELSE 0,", "THEN 246 ELSE 0,"),
+        ("execute the overlap again", "Sample(0,SubSeq(history'[Len(history')],3,10))",
+         "LET r == history'[Len(history')] IN Sample(0,SubSeq([r EXCEPT ![8] = "
+         "IF r[7] <= r[4] THEN @+1 ELSE @],3,10))"),
+    )),
+    "ProofServiceTrace": ("Backpressure", "CapacityOrder", (
+        ("discard a retained job", "same' = 1", "same' = 0"),
+        ("halve before a temporary retry", r'''same' = 1 /\ UNCHANGED ceiling''',
+         r'''same' = 1 /\ ceiling' = 1'''),
+        ("keep the refused size", r"ceiling' = ceiling \div 2", "ceiling' = ceiling"),
+        ("carry the cap into the new checkpoint", "THEN 2 ELSE ceiling", "THEN 1 ELSE ceiling"),
+        ("reuse a terminated lander", "early = 0 -> \"stopped\"", "FALSE -> \"stopped\""),
+        ("skip exhaustion", '''[] early = 1 -> "rival"''', '''[] TRUE -> "rival"'''),
+    )),
+    "PrunedJoinTrace": ("HaltedJoin", "JoinOrder", (
+        ("discard evidence", "Base,0,1,1,0,0,0", "Base,0,0,0,0,0,0"),
+        ("claim complete history", "IF h < Base THEN 7", "IF h < Base THEN 15"),
+        ("skip replay", "local' = local + 1", "local' = local + 2"),
+        ("use the peer base locally", "Shifted(boot.oldest),root", "Base,root"),
+        ("match at the tip", "root,Shifted(c.matched.height)", "root,Tip"),
+    )),
 }
 
 
@@ -81,6 +163,9 @@ def probe(jar, module, scenario, invariant=None, change=None):
         detail = lines[0] if lines else result.stdout[-500:]
         raise SystemExit(f"{module} {label} expected {invariant or 'clean export'}, "
                          f"got exit {result.returncode}\n{detail}")
+    if invariant is None:
+        row, validate = BASELINES[module]
+        validate(check.parse_traces(result.stdout, row))
     print(module, label, "->", invariant or "clean export", flush=True)
 
 
@@ -88,11 +173,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("jar", type=Path)
     parser.add_argument("--module", choices=SUITES)
+    parser.add_argument("--exports-only", action="store_true",
+                        help="check the complete input grids without changing any rules")
     args = parser.parse_args()
     jar = args.jar.resolve(strict=True)
     for module in ([args.module] if args.module else SUITES):
         scenario, invariant, changes = SUITES[module]
         probe(jar, module, scenario)
+        if args.exports_only:
+            continue
         for change in changes:
             probe(jar, module, scenario, invariant, change)
 

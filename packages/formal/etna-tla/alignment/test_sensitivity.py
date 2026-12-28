@@ -1,8 +1,12 @@
 """The rule probes must fail for the intended reason on isolated copies."""
 
+import json
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import check
+import sensitivity
 from sensitivity import SUITES, edit, expected
 
 
@@ -36,6 +40,34 @@ class SensitivityTest(unittest.TestCase):
         for args in (("keep", "bad", "ok"), ("x x", "x", "y"), ("x", "x", "x")):
             with self.assertRaises(ValueError):
                 edit(*args)
+
+    def test_every_baseline_checks_the_entire_export_grid(self):
+        from sensitivity import BASELINES
+        self.assertEqual(set(SUITES), set(BASELINES))
+        for module, (_, validate) in BASELINES.items():
+            with self.subTest(module=module), self.assertRaises(SystemExit):
+                validate([])
+
+    def test_archive_baseline_rejects_one_missing_schedule(self):
+        from sensitivity import BASELINES
+        row, validate = BASELINES["RemoteArchiveTrace"]
+        logs = [tuple(row(2, 2, i, *([0] * (len(row._fields)-3))) for i in range(1, 10))]
+        with self.assertRaisesRegex(SystemExit, "Missing archive inputs"):
+            validate(logs)
+        output = json.dumps("ETNA " + json.dumps(logs[0])) + "\n"
+        output += "Model checking completed. No error has been found."
+        with patch("sensitivity.subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = output
+            with self.assertRaisesRegex(SystemExit, "Missing archive inputs"):
+                sensitivity.probe(Path("tools.jar"), "RemoteArchiveTrace", "Settlement")
+
+    def test_exports_only_invokes_each_baseline_once(self):
+        with patch("sys.argv", ["sensitivity.py", __file__, "--exports-only"]), \
+                patch("sensitivity.probe") as probe:
+            sensitivity.main()
+        self.assertEqual([call.args[1:] for call in probe.call_args_list],
+                         [(name, suite[0]) for name, suite in SUITES.items()])
 
     def test_only_a_clean_run_with_an_export_is_a_baseline(self):
         done = "Model checking completed. No error has been found."

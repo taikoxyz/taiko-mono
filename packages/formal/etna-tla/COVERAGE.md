@@ -23,35 +23,44 @@ possible states, code lines or correctness obligations covered.
 
 | Measure | Score | Areas at level 2 or above | Areas at level 3 |
 | ------- | ----: | ------------------------: | ---------------: |
-| Model   | 36/39 |                     13/13 |            10/13 |
-| Code    | 30/39 |                     13/13 |             4/13 |
+| Model   | 37/39 |                     13/13 |            11/13 |
+| Code    | 33/39 |                     13/13 |             7/13 |
 
-For example, the [snapshot model](alignment/SnapshotArchiveTrace.tla)
-checks selection before installation and counts payloads after overlap.
-The code comparison remains at level 2. Reth opens a real database copy
-and the L1 RPC supplies proofs for the Inbox slots, but a test reader chooses the
-snapshot and holds the sidecars. Public retrieval remains untested.
+The code score for reconstruction uses [HTTP retrieval and EL replay](alignment/remote_archive.py).
+A fresh EL waits through a missing publication and a stale response before it
+executes the suffix. The separate [snapshot comparison](alignment/snapshot_archive.py)
+still uses a local database copy. Public distribution remains untested.
+
+For proof availability, the ordering check now covers both an earlier competing
+landing and a terminal capacity error followed by external restart. The code
+comparison stays at level 2. The live host receives controlled worker failures,
+and the competing account uses a test verifier. A successful proof from an
+independent worker remains open.
+
+For consensus history, level 3 applies to retained headers, commits and
+block-pool recovery across an offline prune. It excludes evidence adjudication
+and any pruning concurrent with block production.
 
 For upgrades, level 3 applies to a binary restart in the same signing
 domain. Both builds support only ruleset 0. The comparison covers a pause
 or continued operation after cancellation. It cannot establish execution
 under a future ruleset.
 
-| SPEC and behavior                                   | Model | Code | Example evidence                                                                                              | Next gap                                                                      |
-| --------------------------------------------------- | ----: | ---: | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| §3.1–3.4 Proposal, vote and decision                |     3 |    2 | [ProposalWait and FinalizeHandover](alignment/wait_vote.py)                                                   | More rounds and deliveries across a handover                                  |
-| §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization via HTTP](alignment/anchor_rpc.py) and [checkpoint checks](alignment/client.py)            | Delay the L1 backend during live consensus with a real EL                     |
-| §§4.1, 4.3 Committee and fallback activation        |     3 |    2 | [StakeSwitch](alignment/rotation.py)                                                                          | Move the timing overlap into a live multi-node run                            |
-| §4.2 Misses, release and return                     |     3 |    2 | [MissRetry](alignment/retry.py) and [seat changes](alignment/devnet.py)                                       | Repeat with delivery delays across successive full stores                     |
-| §4.4 DAO forfeiture                                 |     2 |    2 | [ForfeitTrace](alignment/forfeit.py)                                                                          | Include governance delivery and the later withdrawal                          |
-| §§5.1–5.3 Payload publication and EL reconstruction |     3 |    2 | [Publication](alignment/publication.py) and [nonzero EL restart](alignment/snapshot_archive.py) after overlap | Use a production reader and retrieve the missing archive from a remote source |
-| §§6.1, 6.3 Landing and overlapping batches          |     3 |    2 | [Settlement and RecoveryRace](alignment/check.py) and [competing landings on Anvil](alignment/overlap.py)     | Follow the same landing through client trust refresh after restart            |
-| §§6.2, 6.4 Proof availability and backpressure      |     2 |    2 | [SupplyTrace](alignment/supply.py) carries an ABCI prefix through lander retries and anchor adoption          | Replace simulated proving and receipts with the service and Inbox             |
-| §8 Halt, recovery authority and generation switch   |     3 |    3 | [Retire the old node and confirm its new vote](alignment/cutover.py) and [rejoin](alignment/rejoin.py)        | Interrupt the operator between retiring and installing stores                 |
-| §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Two landings through restart](alignment/resume_chain.py) and [StateSync](alignment/sync.py)                  | Repeat with active Comet pruning and a peer missing part of the history       |
-| §9.1 Consensus history, WAL and app restart         |     3 |    2 | [CommitStorage](alignment/storage.py) and [WalReplay](alignment/restart.py)                                   | Follow retained history through an evidence request after pruning             |
-| §10 Initial startup                                 |     2 |    2 | [LaunchTrace](alignment/startup.py) follows the record through reopen and the first commit                    | Follow deployment and the switch from Unzen through the first signed vote     |
-| §10.1 Protocol upgrade                              |     3 |    3 | [Inbox schedule and ABCI](alignment/upgrade.py) and [two binaries on one home](alignment/rollout.py)          | Cross a supported ruleset change under a mixed-version quorum                 |
+| SPEC and behavior                                   | Model | Code | Example evidence                                                                                                        | Next gap                                                                  |
+| --------------------------------------------------- | ----: | ---: | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| §3.1–3.4 Proposal, vote and decision                |     3 |    2 | [ProposalWait and FinalizeHandover](alignment/wait_vote.py)                                                             | More rounds and deliveries across a handover                              |
+| §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization via HTTP](alignment/anchor_rpc.py) and [checkpoint checks](alignment/client.py)                      | Delay the L1 backend during live consensus with a real EL                 |
+| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Committee switch](alignment/rotation.py) and [delayed validator return](alignment/handover_delay.py)                   | Delay individual votes without stopping the validator                     |
+| §4.2 Misses, release and return                     |     3 |    2 | [MissRetry](alignment/retry.py) and [seat changes](alignment/devnet.py)                                                 | Repeat with delivery delays across successive full stores                 |
+| §4.4 DAO forfeiture                                 |     2 |    2 | [ForfeitTrace](alignment/forfeit.py)                                                                                    | Include governance delivery and the later withdrawal                      |
+| §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)           | Exercise Beacon retrieval and multiple blobs per publication              |
+| §§6.1, 6.3 Landing and overlapping batches          |     3 |    2 | [Settlement and RecoveryRace](alignment/check.py) and [competing landings on Anvil](alignment/overlap.py)               | Follow the same landing through client trust refresh after restart        |
+| §§6.2, 6.4 Proof availability and backpressure      |     3 |    2 | [Pressure and retries](alignment/supply.py) and [Raiko2 host through the Inbox](alignment/proof_service.py)             | Complete a successful proof with an independent worker and verifier       |
+| §8 Halt, recovery authority and generation switch   |     3 |    3 | [Same-home interruptions](alignment/interrupted.py), [cutover](alignment/cutover.py) and [rejoin](alignment/rejoin.py)  | Interrupt after retirement and before creation of the new home            |
+| §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Two landings](alignment/resume_chain.py) and [join with a pruned peer](alignment/pruned_join.py)                       | Observe peer selection when all available sources temporarily lack a body |
+| §9.1 Consensus history, WAL and app restart         |     3 |    3 | [Store and block pool](alignment/pruned_peer.py), [CommitStorage](alignment/storage.py) and [WAL](alignment/restart.py) | Exercise an evidence request while the retained range advances            |
+| §10 Initial startup                                 |     2 |    2 | [LaunchTrace](alignment/startup.py) follows the record through reopen and the first commit                              | Follow deployment and the switch from Unzen through the first signed vote |
+| §10.1 Protocol upgrade                              |     3 |    3 | [Inbox schedule and ABCI](alignment/upgrade.py) and [two binaries on one home](alignment/rollout.py)                    | Cross a supported ruleset change under a mixed-version quorum             |
 
 Use the [scenario index](TLA.md#scenario-index) for individual configurations, witness names and
 runners. [ResumeChainTrace](alignment/ResumeChainTrace.tla) exercises
@@ -63,6 +72,38 @@ separate staking comparison. The [CometBFT check](comet/check.py) for
 `ProposerRestore` is a separate experiment with its own inputs. It supplies
 the observed proposer choices used in the model. It does not replay that
 configuration in both directions.
+
+## Which revisions do these results cover?
+
+The default [client and protocol revision](https://github.com/taikoxyz/taiko-mono/commit/7de6b358ee250178aa9e867efa6304ca6768b9a6)
+uses Reth `c2c27508a3`. The five questions below use six comparisons.
+The two direction columns give the number of histories and observations recorded
+at that revision. The last column counts distinct altered histories rejected
+within each reverse run. A returning validator can sign at different heights
+on different runs.
+
+| Question                                                                                                     | TLC to code | Code to TLC | Rejected |
+| ------------------------------------------------------------------------------------------------------------ | ----------: | ----------: | -------: |
+| [Which votes count after a delayed return?](TLA.md#which-votes-count-across-a-delayed-return)                |      3 / 21 |      4 / 28 |      446 |
+| [How far can the block pool advance?](alignment/pruned_peer.py)                                              |      4 / 66 |    10 / 165 |    2,372 |
+| [Can a full node join with one pruned peer?](TLA.md#how-does-a-join-proceed-when-one-peer-has-pruned-blocks) |      2 / 22 |      2 / 22 |      231 |
+| [What survives a replacement home restart?](TLA.md#what-survives-an-interrupted-replacement)                 |      2 / 15 |      2 / 17 |      383 |
+| [What ends a lander run?](TLA.md#what-happens-when-the-worker-refuses-even-one-block)                        |      2 / 22 |      2 / 22 |      286 |
+| [When can replay resume?](TLA.md#can-a-missing-or-stale-blob-delay-reconstruction)                           |      2 / 20 |      2 / 20 |      291 |
+
+Use `--revision af50798bf4661840697f19ea0acd9d71c33a6197` to repeat these
+comparisons on a second revision, which changes the Reth dependency and
+the local EL image to `f15ab2f7fb`.
+The Etna SPEC, Etna contracts, ABCI, launcher and lander sources match.
+Keep the [Raiko2 host](TLA.md#what-happens-when-the-worker-refuses-even-one-block)
+fixed in both runs. The block pool uses the launcher's CometBFT dependency alone.
+
+[The drift check](alignment/drift.py) reports changed paths between
+these commits. In particular, a change to `DevnetInbox.sol` falls outside
+Etna. The [two-build comparison](alignment/rollout.py) checks all
+contract sources and rejects an upgrade from `b91809d780` to `af50798bf4`
+as outside its scope. The recorded upgrade ends at `7de6b358ee`.
+The six comparisons do not exercise a staged-sync reorg in Reth.
 
 ## What to track alongside the two columns
 
@@ -79,19 +120,22 @@ configuration in both directions.
 - **Revision and reruns.** Check [source drift](alignment/drift.py) before reusing results.
   Keep the client revision, external dependency versions and scenarios rerun together.
   Mark timeouts and skipped suites separately. The [CI workflow](../../../.github/workflows/formal-etna-tla--test.yml)
-  checks the Python tests, SANY and two TLC configurations. The full model, comparison
-  runners and local devnets require separate runs.
+  runs the Python tests, SANY, the export checks below and two full TLC configurations.
+  The entire model suite, rule changes, implementation runs and devnets require separate runs.
 
 ## Would the properties catch a changed rule?
 
 Run the [rule checks](alignment/sensitivity.py) with the same TLC jar.
-For one module, add `--module SnapshotArchiveTrace`.
+For one module, add `--module SnapshotArchiveTrace`. To check only the
+baseline schedules as in CI, add `--exports-only`.
 
 ```sh
 python3 alignment/sensitivity.py "$TLA2TOOLS_JAR"
 ```
 
-Each baseline must complete and export a history. The runner then changes
+Each baseline must complete and export the full set of schedules required
+by its comparison runner. This catches a transition that becomes impossible
+even when every remaining history satisfies the invariant. The runner then changes
 one rule in a fresh copy, without constraining the search to observed
 client histories. It requires TLC to report the named invariant violation.
 A syntax error, a timeout or a different violation fails the check.
@@ -103,8 +147,14 @@ A syntax error, a timeout or a different violation fails the check.
 | SnapshotArchiveTrace |       6 | Execute the repeated prefix again            | `ProbeOrder`       |
 | CutoverTrace         |       5 | Confirm the vote without a successor         | `HistorySafe`      |
 | RolloutTrace         |       5 | Apply the stop to the candidate's timestamp  | `Preserved`        |
+| HandoverDelayTrace   |       4 | Charge a key outside the signing set         | `DelaySafety`      |
+| PrunedPeerTrace      |       6 | Apply a block before its successor           | `Safety`           |
+| PrunedJoinTrace      |       5 | Report the peer's retention floor locally    | `JoinOrder`        |
+| InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
+| ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
+| RemoteArchiveTrace   |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
 
-These checks exercise the five projections. They leave the Rust and
+These 55 changes exercise 11 projections. They leave the Rust and
 Solidity sources untouched. The reverse comparisons separately change
 observations to check the history matcher.
 

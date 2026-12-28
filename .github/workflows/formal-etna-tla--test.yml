@@ -48,6 +48,9 @@ jobs:
       - name: Check every alignment module with SANY
         run: python3 check.py "$TLA2TOOLS_JAR" --modules-only
 
+      - name: Require every comparison schedule in the rule checks
+        run: python3 -B alignment/sensitivity.py "$TLA2TOOLS_JAR" --exports-only
+
       - name: Check record reads and committee selection with TLC
         run: |
           python3 check.py "$TLA2TOOLS_JAR" --scenario Checkpoint

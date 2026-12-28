@@ -137,10 +137,12 @@ python3 alignment/drift.py FETCH_HEAD
 [drift.py](alignment/drift.py) reads local Git objects only. Exit 0 means
 the target contains the pin and the tracked inputs have the same content.
 Exit 1 lists changed paths in the Rust client tree (including the launcher),
-Etna protocol docs, contracts, tests, Foundry settings, protocol package
-manifest or Etna vectors. Exit 2 indicates a missing, older, divergent or
+Etna protocol docs, contracts, tests, Foundry settings and version,
+protocol package manifest or Etna vectors. Exit 2 indicates a missing, older, divergent or
 unreadable revision. This manual check excludes uncommitted changes and
 installed dependencies. It cannot establish behavioral equivalence.
+See [the revision table](COVERAGE.md#which-revisions-do-these-results-cover)
+for a comparison across two different Reth builds.
 
 The Lean examples below link to their own revisions. They provide
 context for the assumptions and are outside the alignment runs.
@@ -158,8 +160,10 @@ outside these traces needs separate coverage or an explicit limit.
 The pin includes the guest header rules in
 [#22584](https://github.com/taikoxyz/taiko-mono/pull/22584) and Hoodi devnet
 configuration in [#22585](https://github.com/taikoxyz/taiko-mono/pull/22585).
-The transition fixtures use local chain parameters. They exercise neither
-the guest's version and evidence checks nor a live Hoodi deployment.
+The transition fixtures use local chain parameters. The [host test](#what-happens-when-the-worker-refuses-even-one-block)
+exercises native preparation on ordinary blocks. Coverage excludes a
+live Hoodi deployment and independent checks of the guest's version and
+evidence rules.
 
 [#22586](https://github.com/taikoxyz/taiko-mono/pull/22586) updates the
 operator guidance when a generation is superseded. The model tracks the
@@ -515,6 +519,57 @@ responses. Separate Rust processes exchange [serialized observations](alignment/
 They do not run a live proving service, submit transactions to an Inbox,
 or measure throughput or the time to recover. The two blocked prefixes
 make no assumption about eventual proof availability.
+
+#### What happens when the worker refuses even one block?
+
+Use the [local devnet prerequisites](#repeat-the-checkpoint-sequence-on-a-local-devnet)
+with the lander's `LANDER_ANVIL_IMAGE`. Set `RAIKO2_REPO` to a local
+clone containing [the host revision](https://github.com/taikoxyz/raiko2/commit/6d39fbfba0d2f42e37b1e9c6d83cf793fae7948a).
+Cache the locked Cargo dependencies for both projects first. For repeated
+runs, `ETNA_SERVICE_TARGET` can point to a separate host build cache.
+
+```sh
+python3 alignment/proof_service.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
+```
+
+[The driver](alignment/proof_service.py) builds the Etna host offline
+from the Git object. The client's revision flag applies to taiko-mono
+only. The [host lockfile](https://github.com/taikoxyz/raiko2/blob/6d39fbfba0d2f42e37b1e9c6d83cf793fae7948a/Cargo.lock)
+uses `etna-core` from `a84e214484`. Keep both lockfiles intact. This
+checks interoperability for the chosen histories. The disposable
+Anvil fixture uses chain ID 32382 to match the host's built-in L1
+profile. No deployed chain is involved.
+
+[ProofServiceTrace](alignment/ProofServiceTrace.tla) maps the pressure
+window at 40–44 to local heights 0–4. Four validators reach the limit
+at 2. For each [lander request](alignment/proof_service.rs), the live
+host reads the local RPCs, runs native preparation and sends an ETN9
+packet to a [controlled worker](alignment/service_worker.rs). Hold
+that request open while reading the latest and finalized Inbox cuts,
+the applied head, the adopted checkpoint and the pressure halt.
+
+| Event | Observation                                                                                                       |
+| ----- | ----------------------------------------------------------------------------------------------------------------- |
+| 1, 2  | The chain stops at the limit, then a worker request arrives.                                                      |
+| 3     | A temporary error keeps the job. Advance L1 before the retry and compare the entire prepared batch.               |
+| 4     | A resource limit returns `Rebuild`. At the same checkpoint the next request has half the width.                   |
+| 5     | After a single-block refusal, `Runner::run` exits with a non-retryable `Capacity` error and sends no new request. |
+| 6     | A competing account lands (0, 2] in the fixture Inbox. The observation still sees finalized height 0.             |
+| 7, 8  | Once L1 finalizes, the successor confirms block 3 with checkpoint 2. The validators reach the limit again at 4.   |
+| 9     | Only after event 5, the harness creates a fresh Runner for the new checkpoint.                                    |
+
+The worker returns HTTP 413 in both cases. Its JSON error code distinguishes
+`INVALID_REQUEST` from `RESOURCE_LIMIT`. The early rival arrives after the
+two-block refusal and before the smaller job. That runner stays alive.
+Its next step reads the latest L1 snapshot and clears the old size limit
+when the checkpoint changes. Anchor adoption permits more L2 blocks.
+Both schedules end with a two-block request for (2, 4] and its refusal.
+
+The inputs select a temporary failure first and an early rival, in that
+order. TLC supplies 00 and 11. Rust supplies 01 and 10. The rival uses
+a mock proof verifier. This exercises the host and error handling without
+a successful SGX or ZK proof. It gives no throughput bound or guarantee
+of automatic restart.
 
 #### When the new key list is missing
 
@@ -1075,6 +1130,38 @@ must reach the checkpoint limit and at least one proposer must report
 backpressure. A finite pause establishes the sampled states only. The
 test harness uses one-block anchors and plants L1 values directly.
 Neither proof verification nor arbitrary vote delivery is covered.
+
+#### Which votes count across a delayed return?
+
+```sh
+python3 alignment/handover_delay.py "$TLA2TOOLS_JAR" --traces
+```
+
+[HandoverDelayTrace](alignment/HandoverDelayTrace.tla) extends the
+`StakeSwitch` return path through the successor at 144. A change in
+minimum stake at 137 and its reversal at 138 put candidates at 138,
+fallback keys at 139 and candidates again at 140. Stop one validator
+after 137. Its key belongs to both sets (node 3) or only the candidate
+set (node 5). In either case the offline power is strictly below one
+third of the signing power. A missing candidate-only key at 139 must
+leave its miss bit clear.
+
+[The six-node test](alignment/handover_delay.rs) restarts node 3 after
+139 or 140 and node 5 after 140. A separate Rust pass repeats those
+inputs and adds a restart after 138 for node 3. The stopped app stays
+at 137 until restart. Check its next signing set and app state against
+a peer before moving the checkpoint. After 144, compare the signing,
+next and queued sets, weights and updates at 137–143. Read each
+canonical commit and the successor's last commit on both nodes.
+Check the miss bitmap and counter against the corresponding seat.
+
+TLC allows every post-restart sequence of participation bits, including
+continued absence. Each observed sequence selects one of 64 histories.
+The comparison also requires a confirmed pre-stop vote and a confirmed
+candidate vote after return by 143. The first such vote can arrive
+later than restart. The test pauses processes and controls checkpoints
+as in the local devnet above. It does not schedule individual packets
+or establish a bound on how soon a validator will vote.
 
 #### Exit and reuse a seat across two full stores
 
@@ -1801,6 +1888,34 @@ The prevote and precommits can be from different rounds. A test helper
 installs the new stores. This run does not measure automatic recovery or
 decode the full WAL.
 
+#### What survives an interrupted replacement?
+
+```sh
+python3 alignment/interrupted.py "$TLA2TOOLS_JAR" --traces
+```
+
+[InterruptedTrace](alignment/InterruptedTrace.tla) extends the cutover
+above. Both interruptions occur after the retired validator has exited
+and the new home exists. The [operator fixture](alignment/interrupted.rs)
+advances L1 while the local processes are away and checks that both
+generations' stores and signing files stay unchanged during that pause.
+
+- At event 8, the replacement ABCI has written genesis. Kill only that
+  child before starting Comet. Reopen the same app state and require
+  the new signing file to remain unused until Comet starts.
+- At event 9, the validator has recorded its first prevote at `c+1`.
+  Stop both local processes cleanly. At event 10, restart on the same
+  home. Check the WAL owner, replayed vote, checkpoint and signing state
+  before bringing up the third voter. Confirm the three precommits in
+  the successor at `c+2`.
+
+TLC selects each stop separately. Rust also combines both and exercises
+the pending-vote stop with a different cancellation and retry history.
+Only two of four voters start initially so the pending vote cannot decide
+a block. This is a deliberate startup pause. The test does not simulate
+two Byzantine validators, storage corruption or an operator crash
+before the new home exists.
+
 #### Votes around a checkpoint poll
 
 Run this comparison with the Rust prerequisites above and the Go toolchain
@@ -1934,13 +2049,20 @@ waiting state. It allows the transaction to wait indefinitely.
 ### Compare settlement and recovery with Solidity
 
 Run the [alignment check](alignment/check.py) from this directory with
-Python 3.10+, Java 17, Forge and solc 0.8.30. Install the workspace
+Python 3.10+, Java 17, [Forge 1.4.2](../../protocol/.tool-versions) and
+solc 0.8.30. Install the workspace
 dependencies with `pnpm install` at the repository root. The
 [pinned protocol commit](https://github.com/taikoxyz/taiko-mono/commit/7de6b358ee250178aa9e867efa6304ca6768b9a6)
 must be available locally. The runner extracts the contracts and fixtures
 from Git into a temporary project and uses the workspace's protocol
 `node_modules`. Forge runs offline. Use `--revision <commit>` to compare
 another compatible revision. Uncommitted contract edits are excluded.
+
+Check `forge --version` before running the [bond](alignment/bond.py) or
+[payout retry](alignment/retry.py) comparisons. These fixtures advance
+many blocks in one test transaction. Newer Forge versions can exhaust the
+test gas budget. Reproduce a failure with the pinned version before
+interpreting it as a difference in behavior.
 
 ```sh
 python3 alignment/check.py "$TLA2TOOLS_JAR" --traces
@@ -2190,6 +2312,35 @@ and the recipient's balance at each observed head. It samples state in
 one generation. The controller supplies the local database and sidecars.
 Public archive retrieval, snapshot distribution and an end-to-end
 production importer remain outside the comparison.
+
+### Can a missing or stale blob delay reconstruction?
+
+```sh
+python3 alignment/remote_archive.py "$TLA2TOOLS_JAR" --traces
+```
+
+Use the same local devnet dependencies as the snapshot run.
+[The producer](alignment/collect.rs) mines three one-blob publications
+for (0, 1], (1, c] and (1, 4] and stops. The harness moves the sidecars
+to a disk archive. A fresh Reth starts at genesis. For each publication,
+the [reader](alignment/remote_archive.rs) calls the pinned client's
+`BlobDataSource` in blob-server mode using the mined versioned hashes.
+[The loopback HTTP server](alignment/remote_archive.py) records the
+requested path, response status and served identity.
+
+[RemoteArchiveTrace](alignment/RemoteArchiveTrace.tla) withholds
+publication 2 or 3. Its first request returns 404. When `c = 3`, the
+first retry returns HTTP 200 with publication 1. The reader must report
+a hash mismatch. In both cases the EL head and import count stay fixed
+until the correct body arrives. Decode the complete final publication,
+including its repeated prefix. Apply only heights above `c` and check
+the payment of 123 once at block 4.
+
+For `(c, missing publication)`, TLC drives (2, 2) and (3, 3). Rust
+chooses (2, 3) and (3, 2). The fixture schedules retries and coordinates
+the [replay](alignment/archive.rs). This covers the HTTP reader and
+EL import. Beacon retrieval, public archive availability and autonomous
+snapshot distribution remain open.
 
 ## When landing races recovery
 
@@ -4387,6 +4538,53 @@ remains available after the temporary startup offer disappears.
 TLC drives two cases. Rust covers all four. The model projects the first
 two replayed heights and the observations at the limits. Rust checks the
 longer history. The test does not enable Comet pruning.
+
+### How does a join proceed when one peer has pruned blocks?
+
+```sh
+python3 alignment/pruned_peer.py "$TLA2TOOLS_JAR" --traces
+python3 alignment/pruned_join.py "$TLA2TOOLS_JAR" --traces
+```
+
+Both runs use the launcher's pinned CometBFT v0.40.1. The app at
+this revision returns a zero retention height. Each test explicitly
+prunes a stopped store with `PruneBlocks` and reopens it. Neither test
+enables automatic pruning on a running validator.
+
+1. [PrunedPeerTrace](alignment/PrunedPeerTrace.tla) isolates the
+   [block store and block pool](alignment/testdata/pruned_peer_test.go).
+   The peer keeps bodies from K through 6. Within the evidence
+   window, the canonical commit and header metadata survive below K
+   even though the body and seen commit disappear. With only that peer
+   and a request starting at 1, the pool reports a maximum of zero and
+   `IsCaughtUp()` can already be true. The joining store is still empty.
+   This flag alone says nothing about an Etna trust match.
+2. A second source offers blocks through K−1 or K. With the shorter
+   prefix the pool can apply only through K−2. Block K−1 needs a
+   successor before it can be verified. Extend the offer through K,
+   deliver requested blocks in reverse order within each range and
+   repeat the overlapping reply. Check both slots before each apply,
+   verify commits through 5 using block 6, then reopen the local store.
+   TLC drives K = 3 and 4 with the archive responding first at K.
+   Go independently tests both offers for each K from 2 through 6 with
+   the pruned peer responding first. Verify each retained signed header
+   below K against the unchanged validator set. This component test
+   uses a single signer and a base ABCI app with controlled delivery.
+   It does not validate an evidence accusation or run the P2P reactor.
+3. [PrunedJoinTrace](alignment/PrunedJoinTrace.tla) follows a non-voting
+   Etna node against four real peers. Hold them at `s+4`, stop peer 3
+   and prune a copy of its block store to `s+1` or `s+2`. Restart that
+   peer and compare RPC availability at every replayed height. The
+   other three peers retain the missing prefix. [The join](alignment/pruned_join.rs)
+   checks the EL, Comet blocks, local retention and trust at `s`.
+   The first two blocks use the shared `HaltedJoin` actions. The projection
+   samples the next four separately. The availability mask cannot
+   identify which peer supplied each block.
+
+The live run uses the full-node prerequisites above. For the checkpoint
+and peer base, TLC selects (3, 4) and (4, 6). Rust selects (3, 5) and
+(4, 5). Peer selection with all sources missing a body and pruning
+concurrent with a join remain outside this comparison.
 
 ### Join and restart without a successor
 

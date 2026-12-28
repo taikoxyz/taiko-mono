@@ -7,12 +7,13 @@ import sys
 
 from check import REVISION, ROOT
 
-# Inputs staged by check.forge and client.stage, plus the Etna rules. Installed
+# Inputs staged by check.forge and client.stage, plus the rules and tool versions. Installed
 # dependencies and uncommitted working tree changes are outside this comparison.
 INPUTS = (
     "packages/protocol/docs/etna",
     "packages/protocol/contracts",
     "packages/protocol/test",
+    "packages/protocol/.tool-versions",
     "packages/protocol/foundry.toml",
     "packages/protocol/package.json",
     "packages/taiko-client-rs",

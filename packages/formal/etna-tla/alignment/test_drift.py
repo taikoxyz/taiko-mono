@@ -59,6 +59,7 @@ class DriftTests(unittest.TestCase):
     def test_changed_inputs_and_rename_out_of_scope(self):
         (self.root / self.spec).rename(self.root / "moved.md")
         paths = ("packages/protocol/contracts/Inbox.sol", "packages/protocol/test/check.sol",
+                 "packages/protocol/.tool-versions",
                  "packages/protocol/foundry.toml", "packages/protocol/package.json",
                  "packages/taiko-client-rs/Cargo.lock", "packages/taiko-client-rs/tools/etna-comet/go.mod",
                  "testdata/etna_vectors/vectors.json")

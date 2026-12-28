@@ -26,6 +26,13 @@ the prover is busy, then a transaction reverts. The lander resends the
 same proof. Even after the new checkpoint lands, block 4 needs a finalized
 witness and a new anchor. Block 5 can inherit that anchor.
 
+**What if the prover refuses a single block?**
+In the [host comparison](TLA.md#what-happens-when-the-worker-refuses-even-one-block),
+the lander exits with `Capacity`. A competitor can still move the
+checkpoint. The test explicitly starts a new lander after the chain
+resumes. If the competitor lands before the single-block attempt,
+the same lander can continue.
+
 **Can the same two nodes actually sign and commit after the pause?**
 In a [separate run](TLA.md#can-both-nodes-sign-after-the-pause), B receives A's signed
 proposal only after B sees finality. They commit 133. Block 134 requires another landing.
@@ -107,8 +114,10 @@ the requested state. Omit `--scenario RosterLimit --traces` to check every confi
 For the socket comparison, use a checkout containing [the pinned revision](https://github.com/taikoxyz/taiko-mono/commit/7de6b358ee250178aa9e867efa6304ca6768b9a6).
 Prepare the [Rust dependencies](TLA.md#compare-anchor-checkpoint-and-backpressure-decisions-with-the-rust-app),
 [Go toolchain and module cache](TLA.md#does-the-first-vote-stay-in-the-waiting-round) and
-[Forge dependencies](TLA.md#compare-settlement-and-recovery-with-solidity) first.
+[Forge 1.4.2 and protocol dependencies](TLA.md#compare-settlement-and-recovery-with-solidity) first.
 Use the [launcher's Go version](../../taiko-client-rs/tools/etna-comet/go.mod) or newer.
+If the drift check lists changes, [check the revisions](COVERAGE.md#which-revisions-do-these-results-cover)
+before interpreting a result. The runners default to the pinned commit.
 
 ```sh
 git fetch --no-tags origin main
@@ -142,20 +151,25 @@ and `ready_b` while `applied_b` stays at 133.
 
 ## Other review paths
 
-| Question                                                 | Start here                                                                              |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| How does one validator catch up after a delayed payload? | [Vote order and local application](TLA.md#how-does-a-apply-the-two-blocks-it-missed)    |
-| How does a signature reach the next block's miss bitmap? | [LastCommit and staking](TLA.md#which-seat-does-the-client-charge-after-a-replacement)  |
-| What survives a failed commit?                           | [Storage and restart](TLA.md#commit-write-failure-and-retry)                            |
-| Which keys sign the first blocks?                        | [Generation zero](TLA.md#how-does-a-new-network-reach-its-first-commit)                 |
-| When may a joining node vote?                            | [State sync and admission](TLA.md#joining-at-a-landed-checkpoint)                       |
-| How does a fresh EL handle overlapping publications?     | [Blob replay](TLA.md#can-a-fresh-el-replay-the-same-block-twice-by-mistake)             |
-| What happens after repeated conflicting L1 replies?      | [HTTP adapter and saved state](TLA.md#when-do-l1-replies-leave-a-persistent-halt)       |
-| Can two landings overtake a restarting node?             | [Full-node replay](TLA.md#what-happens-when-two-more-checkpoints-land-during-a-restart) |
-| Can a fresh EL use a nonzero checkpoint?                 | [Snapshot and suffix](TLA.md#can-replay-start-at-an-earlier-finalized-checkpoint)       |
-| Which stores survive a generation change?                | [Validator cutover](TLA.md#from-a-running-validator-to-its-first-vote-after-recovery)   |
-| Can a new CLI bypass a scheduled stop?                   | [Binary switch](TLA.md#does-changing-the-client-binary-release-a-scheduled-pause)       |
-| How do landing and recovery interact?                    | [Inbox replay](TLA.md#when-landing-races-recovery)                                      |
+| Question                                                  | Start here                                                                                |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| How does one validator catch up after a delayed payload?  | [Vote order and local application](TLA.md#how-does-a-apply-the-two-blocks-it-missed)      |
+| How does a signature reach the next block's miss bitmap?  | [LastCommit and staking](TLA.md#which-seat-does-the-client-charge-after-a-replacement)    |
+| What survives a failed commit?                            | [Storage and restart](TLA.md#commit-write-failure-and-retry)                              |
+| Which keys sign the first blocks?                         | [Generation zero](TLA.md#how-does-a-new-network-reach-its-first-commit)                   |
+| When may a joining node vote?                             | [State sync and admission](TLA.md#joining-at-a-landed-checkpoint)                         |
+| How does a fresh EL handle overlapping publications?      | [Blob replay](TLA.md#can-a-fresh-el-replay-the-same-block-twice-by-mistake)               |
+| What happens after repeated conflicting L1 replies?       | [HTTP adapter and saved state](TLA.md#when-do-l1-replies-leave-a-persistent-halt)         |
+| Can two landings overtake a restarting node?              | [Full-node replay](TLA.md#what-happens-when-two-more-checkpoints-land-during-a-restart)   |
+| Can a fresh EL use a nonzero checkpoint?                  | [Snapshot and suffix](TLA.md#can-replay-start-at-an-earlier-finalized-checkpoint)         |
+| Which stores survive a generation change?                 | [Validator cutover](TLA.md#from-a-running-validator-to-its-first-vote-after-recovery)     |
+| Can a new CLI bypass a scheduled stop?                    | [Binary switch](TLA.md#does-changing-the-client-binary-release-a-scheduled-pause)         |
+| How does a validator return across two committee changes? | [Delayed return](TLA.md#which-votes-count-across-a-delayed-return)                        |
+| What if one peer has pruned part of the history?          | [Pool and full-node join](TLA.md#how-does-a-join-proceed-when-one-peer-has-pruned-blocks) |
+| What happens after a stop on the replacement home?        | [Operator recovery](TLA.md#what-survives-an-interrupted-replacement)                      |
+| Can the lander retry a one-block refusal?                 | [Raiko2 and the Inbox](TLA.md#what-happens-when-the-worker-refuses-even-one-block)        |
+| What if the archive returns an older blob?                | [HTTP replay](TLA.md#can-a-missing-or-stale-blob-delay-reconstruction)                    |
+| How do landing and recovery interact?                     | [Inbox replay](TLA.md#when-landing-races-recovery)                                        |
 
 These checks cover finite configurations and selected implementation histories. The socket example
 uses stock CometBFT and the Rust app with controlled delivery and simulated L1 and execution layer
