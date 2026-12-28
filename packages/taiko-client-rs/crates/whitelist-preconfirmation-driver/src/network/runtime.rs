@@ -1188,8 +1188,7 @@ impl NetworkRuntime {
         if *topic == self.topics.preconf_response.hash() {
             let acceptance = match decode_unsafe_response_message(&message.data) {
                 Ok(envelope) => {
-                    let acceptance =
-                        self.inbound_validation_state.validate_response(from, &envelope, now);
+                    let acceptance = self.inbound_validation_state.validate_response(&envelope);
                     if matches!(acceptance, gossipsub::MessageAcceptance::Accept) {
                         log_inbound_envelope(
                             from,
