@@ -454,8 +454,7 @@ async fn run(
     // Only classify storage lookups made by the following blocks.
     let reads = [app.engine().calls().len(), cold.engine().calls().len()];
     let handler = Pair { app, cold, recovery, storage, end, rows: vec![], done: Some(done), reads };
-    let socket = root.path().join("app.sock");
-    let address = format!("unix://{}", socket.display());
+    let address = abci_address();
     let input = root.path().join("case.json");
     std::fs::write(
         &input,
@@ -468,9 +467,7 @@ async fn run(
     )
     .unwrap();
     let command = async {
-        while !socket.exists() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_abci(&address).await;
         Command::new("./etna-restart.test")
             .args(["-test.run=^TestEtnaGeneration$", "-test.v", "-test.timeout=35s"])
             .env("ETNA_GENERATION_INPUT", input)

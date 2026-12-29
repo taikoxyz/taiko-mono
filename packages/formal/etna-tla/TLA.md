@@ -2980,10 +2980,15 @@ Run [restart.py](alignment/restart.py) with the Rust prerequisites above,
 Go compatible with the pinned `etna-comet/go.mod`, its modules and the
 stock CometBFT v0.40.1 consensus test dependencies cached locally.
 StoreRestore, Admission, FirstVote, GenerationExit, CheckpointExit, ShutdownRace, ProposalRefresh,
-CommitRefresh and CommitReplay need a temporary directory that permits Unix
-sockets and execution of a local Go test binary. The process tests also bind an
-ephemeral TCP port on loopback. The runner builds the binary once
-and runs the Rust socket test explicitly with `--ignored`.
+CommitRefresh and CommitReplay need a temporary directory that permits
+execution of a local Go test binary and ephemeral TCP ports on loopback.
+The runner builds the binary once and runs the Rust socket test with `--ignored`.
+Each [ABCI listener](alignment/client.rs) uses its own address. A readiness
+probe connects and closes before sending any message. If a child publishes
+the fixture, the parent waits for the complete case file before it connects.
+Both waits have a five-second limit. The server takes an address, so a port
+can become unavailable between reservation and binding. A bind error fails
+the test.
 The runner uses a single local Git revision for both clients. It accepts
 `--revision <commit>` and supports the same `CARGO_TARGET_DIR` as `client.py`.
 The launcher must resolve the same unmodified CometBFT module version
@@ -3131,7 +3136,7 @@ checks [RestoreTrace](alignment/RestoreTrace.tla) in both directions.
 
 FilePV has a prevote at H = 44. Peers have decided 43, while the app
 reopens an earlier copy at 42. The [Rust fixture](alignment/handshake.rs)
-serves that app over a Unix socket. The [Go test](alignment/testdata/restart_test.go)
+serves that app over loopback TCP. The [Go test](alignment/testdata/restart_test.go)
 calls `keyMustWait` in [launcher order](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L125-L239),
 first at launch and then at each poll after the [ABCI handshake](https://github.com/cometbft/cometbft/blob/v0.40.1/node/node.go#L377-L389).
 Each call reads the live app's `/status`. A test-only Echo schedules one
@@ -3981,7 +3986,10 @@ python3 alignment/execution.py "$TLA2TOOLS_JAR" --traces
 ```
 
 The alignment command also needs the pinned launcher's Go toolchain,
-cached modules and a temporary directory that supports Unix sockets.
+cached modules and permission to bind loopback TCP ports. The
+[replay fixture](alignment/resume.rs) reserves distinct ports for the
+first restart and the restart after interruption. Neither reservation
+accepts connections until the corresponding server starts.
 [ParentReplay](ParentReplaySteps.tla) continues the six recoverable
 layouts of ParentRecovery through two stock handshakes. Comet has stored
 block 45 but still holds state and a FinalizeBlock response at 44. The
@@ -5052,7 +5060,7 @@ The last two rows of the table exercise the same 79 `AncestorTrace`
 schedules. Both cover 46 reopens across 34 schedules at heights 6
 through 10. The [Rust fixture](alignment/ancestry_socket.rs) supplies
 the block inputs. The [Go peer](alignment/testdata/ancestor_test.go) builds and
-signs blocks 6–10 and returns the Comet block IDs over a Unix socket.
+signs blocks 6–10 and returns the Comet block IDs over loopback TCP.
 The Rust fixture uses those IDs in the two mock L1 landings before
 opening the ABCI app. The parent Comet ID at 5 is symbolic.
 
@@ -5801,7 +5809,7 @@ its [successor](#which-signatures-count-for-the-next-block).
 The [stock consensus test](comet/testdata/wait_wire_test.go) builds X, signs the
 proposal and delivers votes to the stock handlers. The
 [Rust handler](alignment/wait_wire.rs) passes the consensus requests to
-the pinned app over a Unix ABCI socket. A separate Echo after each call
+the pinned app over loopback TCP. A separate Echo after each call
 returns the observations made by the app. The test checks the Comet ID,
 the EL block hash, the saved response and both signed votes on success.
 
@@ -5857,8 +5865,8 @@ concurrent peer traffic, background trust refresh and crash durability.
 
 The [two-node test](comet/testdata/late_wire_test.go) reuses the four
 [late deliveries](#can-a-still-vote-for-y-after-b-applies-it) with two
-independent [Rust applications](alignment/late_wire.rs) on Unix ABCI
-sockets. Rust test helpers build the prefix from 38 through 41. Go
+independent [Rust applications](alignment/late_wire.rs) on separate
+loopback TCP ports. Rust test helpers build the prefix from 38 through 41. Go
 bootstraps each Comet state at 41 with A's signature on a synthetic
 parent block ID and part-set header. Stock consensus runs at 42.
 The test supplies separate staking snapshots at 40, 41 and 42 to
@@ -5868,7 +5876,7 @@ At 43 B has power 2 in both cases. At 44 only A remains. Go checks the
 three validator sets in each Comet state after applying 42.
 
 A proposes X with anchor 67. B proposes Y with the inherited anchor 66.
-Both anchors refer to checkpoint 40. A control socket holds A's original
+Both anchors refer to checkpoint 40. A separate Unix control socket holds A's original
 ProcessProposal call after the EL answers SYNCING and the app looks up
 height 41. B can keep processing messages. On release A retries X.
 

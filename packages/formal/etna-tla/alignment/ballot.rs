@@ -129,15 +129,12 @@ pub(super) async fn run(
     binary: &str,
     test: &str,
 ) {
-    let socket = root.join("app.sock");
-    let address = format!("unix://{}", socket.display());
+    let address = abci_address();
     let input = root.join("case.json");
     fixture["socket"] = json!(address);
     std::fs::write(&input, fixture.to_string()).unwrap();
     let run = async {
-        while !socket.exists() {
-            tokio::task::yield_now().await;
-        }
+        wait_abci(&address).await;
         Command::new(binary)
             .arg(format!("-test.run=^{test}$"))
             .args(["-test.v", "-test.timeout=20s"])

@@ -608,8 +608,7 @@ async fn run(
     assert_eq!(fx.params.unsettled_limit, 12);
     let state = app.state().unwrap();
     assert_eq!(state.next_validators, fallback::first_candidate());
-    let socket = dir.path().join("app.sock");
-    let address = format!("unix://{}", socket.display());
+    let address = abci_address();
     let input = dir.path().join("case.json");
     let fixture = json!({
         "mode": mode, "steps": steps, "chain": fx.request.chain_id.to_string(),
@@ -618,9 +617,7 @@ async fn run(
     });
     std::fs::write(&input, fixture.to_string()).unwrap();
     let run = async {
-        while !socket.exists() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_abci(&address).await;
         Command::new("./etna-restart.test")
             .args(["-test.run=^TestEtnaRotation$", "-test.v", "-test.timeout=25s"])
             .env("ETNA_ROTATION_INPUT", input)

@@ -166,7 +166,7 @@ func (r *stockReplay) reconnect(t *testing.T, socket string) {
 		if err == nil {
 			break
 		}
-		if time.Now().After(deadline) || !(errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) {
+		if time.Now().After(deadline) || !errors.Is(err, syscall.ECONNREFUSED) {
 			t.Fatalf("reconnecting to ABCI: %v", err)
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -289,7 +289,7 @@ func (r *stockReplay) interruptResume(t *testing.T, config *cfg.Config, c restar
 	if len(steps) != 2 || steps[0] < 43 || steps[0] > 45 || (steps[1] != 0 && steps[1] != 1) {
 		t.Fatalf("invalid replay interruption: %v", steps)
 	}
-	socket := c.Socket + ".resume"
+	socket := c.ReplaySockets[0]
 	cut := r.resumeProcess(t, config, socket, int64(steps[0]-39), steps[1] == 1)
 	row, err := json.Marshal([]int{int(cut.Initial) + 39, cut.head, cut.Count})
 	check(t, err)
@@ -325,17 +325,25 @@ func readResumeCase(t *testing.T) restartCase {
 
 func TestEtnaResume(t *testing.T) {
 	c := readResumeCase(t)
+	used := make(map[string]bool)
+	for _, socket := range []string{c.Socket, c.ReplaySockets[0], c.ReplaySockets[1]} {
+		addr := abciEndpoint(t, socket)
+		if used[addr] {
+			t.Fatalf("duplicate ABCI address %q", socket)
+		}
+		used[addr] = true
+	}
 	client := abcicli.NewSocketClient(c.Socket, true)
 	check(t, client.Start())
 	defer client.Stop()
 	r := makeReplay(t, client, c.Chain, c.ParentHash, c.ParentID, c.PubKey, c.Power, c.Proposals, true)
 	config := cfg.DefaultConfig().SetRoot(t.TempDir())
 	r.seedResume(t, config)
-	socket := c.Socket + ".resume"
+	socket := c.ReplaySockets[0]
 	var saved45 []byte
 	if len(c.Steps) != 0 {
 		saved45 = r.interruptResume(t, config, c)
-		socket = c.Socket + ".again"
+		socket = c.ReplaySockets[1]
 	}
 	first := r.resumeProcess(t, config, socket, 0, false)
 	if first.Initial < 3 || first.Initial > 6 || first.Count != max(1, int(6-first.Initial)) {

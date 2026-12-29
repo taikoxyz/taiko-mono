@@ -158,8 +158,16 @@ async fn replay() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let (app, first, second) = reopen(&fx, root, 61).await;
-        let socket =
-            handshake::write_case(&fx, root, mode, &[probe], app.state().unwrap(), &first, &second);
+        let socket = handshake::write_case(
+            &fx,
+            root,
+            mode,
+            &[probe],
+            app.state().unwrap(),
+            &first,
+            &second,
+            None,
+        );
         let worker = Write {
             app,
             fx: fx.clone(),

@@ -345,8 +345,7 @@ pub(super) async fn compare(
             }
         }
     }
-    let peer_path = root.join("peer.sock");
-    let peer = format!("unix://{}", peer_path.display());
+    let peer = abci_address();
     let control = root.join("gate.sock");
     let gate = UnixListener::bind(&control).unwrap();
     let fixture = json!({
@@ -375,9 +374,7 @@ pub(super) async fn compare(
     let first = participant(a, Some(gate), route == 3, true);
     let second = participant(b, None, false, false);
     let run = async {
-        while !peer_path.exists() {
-            tokio::task::yield_now().await;
-        }
+        wait_abci(&peer).await;
         ballot::run(first, root, fixture, "./etna-wire.test", "TestEtnaLateWire").await;
     };
     tokio::select! {

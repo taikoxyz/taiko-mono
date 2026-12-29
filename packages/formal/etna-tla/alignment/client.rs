@@ -30,6 +30,47 @@ mod wait_wire;
 type Node = App<MockL1, MockEngine>;
 type Row = [u64; 8];
 
+// serve_with takes an address, not a listener. Reserve future workers' ports
+// without listening so an early reconnect cannot succeed on a placeholder.
+struct AbciPort(tokio::net::TcpSocket);
+
+impl AbciPort {
+    fn reserve() -> Self {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        Self(socket)
+    }
+
+    fn address(&self) -> String {
+        format!("tcp://{}", self.0.local_addr().unwrap())
+    }
+}
+
+pub(super) fn abci_address() -> String {
+    AbciPort::reserve().address()
+}
+
+// Both stock servers treat EOF before the first length byte as a clean
+// disconnect. This probe never queues an ABCI request or triggers an Echo.
+pub(super) async fn wait_abci(address: &str) {
+    use std::{io::ErrorKind, net::SocketAddrV4, time::Duration};
+    let addr: SocketAddrV4 = address.strip_prefix("tcp://").unwrap().parse().unwrap();
+    assert!(addr.ip().is_loopback() && addr.port() != 0);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match tokio::net::TcpStream::connect(addr).await {
+                Ok(_) => break,
+                Err(e) if e.kind() == ErrorKind::ConnectionRefused => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Err(e) => panic!("connecting to {address}: {e}"),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("ABCI readiness timeout at {address}"));
+}
+
 // A staged crate can predate another build in a shared Cargo target.
 // Report the path baked into the test binary, independent of its runtime cwd.
 #[test]

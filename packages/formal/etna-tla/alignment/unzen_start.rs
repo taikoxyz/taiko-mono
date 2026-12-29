@@ -167,8 +167,7 @@ async fn history(lag: u64, advance: u64) -> Vec<Vec<u64>> {
     supply_start(&fx, &l1, &engine);
     let app = boot(l1, engine, fx.params.clone(), store.clone()).await;
     let handler = Switch { app, fx, advance: advance == 1, dropped };
-    let socket = root.path().join("app.sock");
-    let address = format!("unix://{}", socket.display());
+    let address = abci_address();
     let input = root.path().join("case.json");
     std::fs::write(
         &input,
@@ -179,9 +178,7 @@ async fn history(lag: u64, advance: u64) -> Vec<Vec<u64>> {
     )
     .unwrap();
     let command = async {
-        while !socket.exists() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_abci(&address).await;
         Command::new("./etna-restart.test")
             .args(["-test.run=^TestEtnaUnzenStart$", "-test.v", "-test.timeout=25s"])
             .env("ETNA_UNZEN_INPUT", input)

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	dbm "github.com/cometbft/cometbft-db"
@@ -36,9 +35,10 @@ func TestEtnaUnzenStart(t *testing.T) {
 	doc, err := types.GenesisDocFromFile(input.Genesis)
 	check(t, err)
 	first := doc.InitialHeight
-	if first != 121 || len(doc.AppHash) != 32 || !strings.HasPrefix(input.Socket, "unix://") {
+	if first != 121 || len(doc.AppHash) != 32 {
 		t.Fatal("invalid switch fixture")
 	}
+	abciEndpoint(t, input.Socket)
 	client := abcicli.NewSocketClient(input.Socket, true)
 	check(t, client.Start())
 	defer client.Stop()

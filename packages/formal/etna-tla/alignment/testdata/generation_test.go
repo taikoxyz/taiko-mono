@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -247,9 +246,10 @@ func TestEtnaGeneration(t *testing.T) {
 	if input.Mode < 1 || input.Mode > 4 || input.Generation < 0 || input.Generation > 1 ||
 		input.Home == "" || (input.Previous == "") != (input.Generation == 0) ||
 		input.Previous == doc.ChainID || (input.Previous != "" && filepath.Base(input.Previous) != input.Previous) ||
-		doc.InitialHeight != first || len(doc.AppHash) != 32 || !strings.HasPrefix(input.Socket, "unix://") {
+		doc.InitialHeight != first || len(doc.AppHash) != 32 {
 		t.Fatal("invalid generation fixture")
 	}
+	abciEndpoint(t, input.Socket)
 	client := abcicli.NewSocketClient(input.Socket, true)
 	check(t, client.Start())
 	defer client.Stop()

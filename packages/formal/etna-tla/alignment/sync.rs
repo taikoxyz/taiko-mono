@@ -1,6 +1,6 @@
 //! Staged as a child of the pinned landed-start tests.
 use super::{
-    super::alignment::{read_record, schedules},
+    super::alignment::{abci_address, read_record, schedules, wait_abci},
     *,
 };
 use crate::{
@@ -200,8 +200,7 @@ pub(super) async fn launch(
     proposals: &[serde_json::Value],
     base_pin: Option<u64>,
 ) {
-    let socket = root.join("app.sock");
-    let address = format!("unix://{}", socket.display());
+    let address = abci_address();
     let input = root.join("case.json");
     let fixture = json!({
         "mode": case[0], "steps": &case[1..], "socket": address, "store": root,
@@ -211,9 +210,7 @@ pub(super) async fn launch(
     std::fs::write(&input, fixture.to_string()).unwrap();
     let test = if base_pin.is_some() { "TestEtnaAncestor" } else { "TestEtnaSync" };
     let launcher = async {
-        while !socket.exists() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        wait_abci(&address).await;
         Command::new("./etna-restart.test")
             .arg(format!("-test.run=^{test}$"))
             .args(["-test.v", "-test.timeout=30s"])

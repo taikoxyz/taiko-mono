@@ -359,19 +359,23 @@ pub(super) fn write_case(
     state: &AppState,
     replay43: &request::ProcessProposal,
     candidate: &request::ProcessProposal,
+    replay: Option<&[AbciPort; 2]>,
 ) -> String {
     let [(key, power)] = state.next_validators.as_slice() else { panic!("one validator") };
-    let socket = root.join("app.sock");
-    let address = format!("unix://{}", socket.display());
+    let address = abci_address();
     let input = root.join("case.json");
     let fixture = json!([{
         "mode": mode, "steps": steps, "chain": fx.request.chain_id.to_string(),
         "height": candidate.height.value(), "socket": address,
+        "replaySockets": replay.map(|[resume, again]| [resume.address(), again.address()]),
         "parentHash": state.parent.hash.as_slice(), "parentID": state.last_comet_hash.as_slice(),
         "pubKey": key.as_bytes().as_slice(), "power": power,
         "proposals": [proposal(replay43), proposal(candidate)],
     }]);
-    std::fs::write(&input, fixture.to_string()).unwrap();
+    // In check_exit a separate process publishes this address to the parent.
+    let pending = root.join("case.tmp");
+    std::fs::write(&pending, fixture.to_string()).unwrap();
+    std::fs::rename(pending, input).unwrap();
     address
 }
 
@@ -388,7 +392,8 @@ async fn prepare_server(fx: &Fixture, root: &Path, case: &[u64]) -> (ScheduledAp
     } else {
         None
     };
-    let address = write_case(fx, root, mode, steps, app.state().unwrap(), &replay43, &candidate);
+    let address =
+        write_case(fx, root, mode, steps, app.state().unwrap(), &replay43, &candidate, None);
     let handler = ScheduledApp {
         app,
         fx: fx.clone(),
@@ -414,15 +419,20 @@ async fn launch(root: &Path, case: &[u64]) -> std::process::Output {
 }
 
 pub(super) async fn run_launcher(root: &Path, case: &[u64], test: &str) -> std::process::Output {
-    let socket = root.join("app.sock");
-
-    while !socket.exists() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    let input = root.join("case.json");
+    timeout(Duration::from_secs(5), async {
+        while !input.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("ABCI case publication timeout");
+    let [fixture]: [Value; 1] = serde_json::from_slice(&std::fs::read(&input).unwrap()).unwrap();
+    wait_abci(fixture["socket"].as_str().unwrap()).await;
     let result = Command::new("./etna-restart.test")
         .arg(format!("-test.run=^{test}$"))
         .args(["-test.v", "-test.timeout=30s"])
-        .env("ETNA_RESTART_INPUT", root.join("case.json"))
+        .env("ETNA_RESTART_INPUT", input)
         .kill_on_drop(true)
         .output()
         .await

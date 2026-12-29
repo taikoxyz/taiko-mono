@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +63,18 @@ func TestEtnaMalformedStatusPreservesOwner(t *testing.T) {
 	}
 }
 
+// All addresses come from the local Rust fixture. Raw ABCI probes use
+// the host and port directly while the stock client keeps the tcp:// prefix.
+func abciEndpoint(t *testing.T, socket string) string {
+	t.Helper()
+	address, ok := strings.CutPrefix(socket, "tcp://")
+	endpoint, err := netip.ParseAddrPort(address)
+	if !ok || err != nil || endpoint.Addr() != netip.AddrFrom4([4]byte{127, 0, 0, 1}) || endpoint.Port() == 0 {
+		t.Fatalf("invalid local ABCI address %q", socket)
+	}
+	return endpoint.String()
+}
+
 type restartCase struct {
 	Mode     int
 	Steps    []int
@@ -71,6 +85,7 @@ type restartCase struct {
 
 	// StoreRestore drives a live socket and supplies only block inputs.
 	Socket                       string
+	ReplaySockets                [2]string
 	ParentHash, ParentID, PubKey []byte
 	Power                        int64
 	Proposals                    []replayBlock
@@ -243,6 +258,7 @@ func (c restartCase) replay(t *testing.T) [][]int {
 	var live *stockReplay
 	var block proto.BlockID
 	if restore {
+		abciEndpoint(t, c.Socket)
 		client := abcicli.NewSocketClient(c.Socket, true)
 		check(t, client.Start())
 		defer client.Stop()

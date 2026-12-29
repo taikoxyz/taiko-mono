@@ -50,7 +50,7 @@ func TestEtnaWriteChild(t *testing.T) {
 // Repeat the failed write in isolation and require EOF at the first byte.
 func checkCommitEOF(t *testing.T, socket string) {
 	t.Helper()
-	conn, err := net.DialTimeout("unix", strings.TrimPrefix(socket, "unix://"), time.Second)
+	conn, err := net.DialTimeout("tcp", abciEndpoint(t, socket), time.Second)
 	check(t, err)
 	defer conn.Close()
 	check(t, conn.SetDeadline(time.Now().Add(3*time.Second)))

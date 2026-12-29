@@ -268,7 +268,7 @@ impl AbciHandler for Replaying {
     }
 }
 
-async fn replay_again(replay: Replaying, address: &str, cut: [u64; 3]) {
+async fn replay_again(replay: Replaying, [resume, again_port]: [AbciPort; 2], cut: [u64; 3]) {
     let [height, after, lost] = cut;
     let (handoff, receive) = oneshot::channel();
     let first = Interruptible { worker: Some(replay), handoff: Some(handoff) };
@@ -291,9 +291,12 @@ async fn replay_again(replay: Replaying, address: &str, cut: [u64; 3]) {
                 assert!(el.historical_state.remove(&hash));
             }
         }
-        serve_with(next, &format!("{address}.again"), |reason: &str| panic!("{reason}")).await
+        let address = again_port.address();
+        drop(again_port);
+        serve_with(next, &address, |reason: &str| panic!("{reason}")).await
     };
-    let socket = format!("{address}.resume");
+    let socket = resume.address();
+    drop(resume);
     let result = tokio::select! {
         done = serve_with(first, &socket, |reason: &str| panic!("{reason}")) => done,
         done = again => done,
@@ -306,8 +309,17 @@ async fn run_case(fx: &Fixture, root: &Path, case: [u64; 3], cut: Option<[u64; 3
     assert!(matches!(answer, 3 | 5) && (1..=6).contains(&profile));
     let (app, first, second) = reopen(fx, root, 61).await;
     let steps = cut.as_ref().map_or(&[][..], |spec| &spec[..2]);
-    let address =
-        handshake::write_case(fx, root, mode, steps, app.state().unwrap(), &first, &second);
+    let replay_ports = [AbciPort::reserve(), AbciPort::reserve()];
+    let address = handshake::write_case(
+        fx,
+        root,
+        mode,
+        steps,
+        app.state().unwrap(),
+        &first,
+        &second,
+        Some(&replay_ports),
+    );
     let store = app.store.clone();
     let (send, receive) = oneshot::channel();
     let live = Live {
@@ -345,11 +357,11 @@ async fn run_case(fx: &Fixture, root: &Path, case: [u64; 3], cut: Option<[u64; 3
             persisted45: false,
         };
         if let Some(spec) = cut {
-            return replay_again(replay, &address, spec).await;
+            return replay_again(replay, replay_ports, spec).await;
         }
-        let result =
-            serve_with(replay, &format!("{address}.resume"), |reason: &str| panic!("{reason}"))
-                .await;
+        let resume = replay_ports[0].address();
+        drop(replay_ports);
+        let result = serve_with(replay, &resume, |reason: &str| panic!("{reason}")).await;
         panic!("replay worker exited: {result:?}");
     };
     let output = tokio::select! {

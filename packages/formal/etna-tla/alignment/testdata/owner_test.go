@@ -211,7 +211,7 @@ func (r *stockReplay) startup(t *testing.T) (int, int) {
 // Trigger the halt on a dedicated socket with a deadline and require EOF.
 func (c restartCase) haltTrust(t *testing.T, action string) {
 	t.Helper()
-	conn, err := net.DialTimeout("unix", strings.TrimPrefix(c.Socket, "unix://"), time.Second)
+	conn, err := net.DialTimeout("tcp", abciEndpoint(t, c.Socket), time.Second)
 	check(t, err)
 	defer conn.Close()
 	check(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
