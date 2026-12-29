@@ -11,10 +11,10 @@ import reference as ref
 
 def history(key):
     age, delay, rival = key
-    first = ref.Row(age, delay, rival, 1, 0, 4, 1, age, 1, 1, 1, age+delay+1, 0, 2, 2, rival, 0)
+    first = ref.Row(age, delay, rival, 1, 0, 4, 1, age, 1, 1, 1, age+delay+1, 0, 2, 2, rival, 0, 1)
     second = first._replace(step=2, p=rival, check_age=3, history_reads=0, mined_age=4,
                             receipt=1, outcome=3, checkpoint=4, parent=rival)
-    last = ref.Row(*key, 3, *([0]*10), 1, 4, rival)
+    last = ref.Row(*key, 3, *([0]*10), 1, 4, rival, 0)
     return first, second, last
 
 
@@ -87,6 +87,21 @@ class ReferenceTests(unittest.TestCase):
                     output(status=3), output(gas="ETNA-GAS 900 901 1")):
             with self.assertRaises(SystemExit):
                 ref.margin_logs(bad, Path("test"))
+
+    def test_numbered_reads_survive_when_there_is_no_pre_send_history_call(self):
+        key = (255, 1, 2)
+        failed, retry, idle = history(key)
+        failed = failed._replace(history_reads=2, canonical_reads=3, receipt=3, outcome=4,
+                                 contract_history=1)
+        retry = retry._replace(p=0, proofs=0, check_age=257, mined_age=258,
+                               history_reads=1, contract_history=1)
+        logs = ref.index([(failed, retry, idle)], {key})
+        edits = list(ref.controls(logs))
+        self.assertEqual(len(set(edits)), len(edits))
+        self.assertIn((failed._replace(canonical_reads=1), retry, idle), edits)
+        self.assertIn((failed._replace(history_reads=1), retry, idle), edits)
+        self.assertIn((failed, retry._replace(canonical_reads=0), idle), edits)
+        self.assertIn((failed, retry, idle._replace(canonical_reads=1)), edits)
 
     def test_reverse_controls_cover_the_paid_revert_and_next_parent(self):
         key = (8190, 1, 2)

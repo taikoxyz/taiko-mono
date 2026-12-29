@@ -3106,11 +3106,24 @@ request. It also checks the Inbox's history calls in the mined transaction.
 Each trace row starts with the three inputs `age, delay, rival`. The
 remaining fields are `step, p, h, proofs, check_age, history_reads,
 attempts, submissions, mined_age, contract_history, receipt, outcome,
-checkpoint, parent`. The fixture samples `check_age` when it releases
-the proof or starts a retry. It records zero on the idle poll. The
-sample exists even if a rival covered the whole job and the runner
-skipped validation. In `history_reads`, bit 0 records a client EIP-2935
-request before sending and bit 1 records one after a failed receipt.
+checkpoint, parent, canonical_reads`. The fixture samples `check_age`
+when it releases the proof or starts a retry. It records zero on the
+idle poll. The sample exists even if a rival covered the whole job and
+the runner skipped validation.
+
+Two masks distinguish the client's requests. `canonical_reads` tracks
+`eth_getBlockByNumber` for the proof's reference number. The observer
+starts watching that number after construction, just before the proof
+returns. It also watches the previous number until a replacement is
+ready and on the idle poll. The client checks the returned hash. The
+observer records the request without independently decoding the response.
+`history_reads` tracks client calls to EIP-2935. Bit 0 in either mask
+records a request before the sender returns a receipt. Bit 1 records a
+request afterwards. In the stock runner those phases correspond to the
+pre-send check and the recheck after a failed transaction. In `[255,1,2]`
+the first step has masks `(3,2)` and the retry has `(1,1)` in that order.
+When the rival reaches height 4 first, both masks stay zero.
+
 `contract_history` counts EIP-2935 calls during execution. Receipt codes
 0 to 3 mean absent, success, expired reference and propagated gas
 exhaustion. Outcome codes 1 to 4 mean waiting, rebuild, settled and
@@ -3123,6 +3136,15 @@ inputs where estimation and execution straddle age 256. Only the first
 receipt selects between them. The extra `margin_reference` runs increase
 the first local quote by one eighth and require first-attempt success.
 This controls the experiment. It gives no general gas bound.
+
+With `--traces`, each `ETNA-GAS` line gives the signed gas limit, gas used
+and receipt code for one transaction in the following history. Pair the
+lines with its nonzero receipts in order. A nested call can exhaust its
+gas while the outer transaction uses less than its limit. The
+[trace check](alignment/estimate.rs) follows the last child of each
+empty revert and requires an out-of-gas frame that used its full nonzero
+allowance. In a controlled run `ETNA-QUOTE` gives the original estimate
+and the larger first quote.
 
 The [driver](alignment/reference.py) checks the Inbox, SignalService and
 mock verifier creation bytecode against a fresh build at the client

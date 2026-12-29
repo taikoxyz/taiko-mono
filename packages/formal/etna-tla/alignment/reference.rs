@@ -36,7 +36,7 @@ use test_harness::{dev_signer, mine_l1_blocks, staker};
 use tokio::sync::{mpsc, oneshot};
 
 const WAIT: Duration = Duration::from_secs(180);
-type Row = [u64; 17];
+type Row = [u64; 18];
 
 struct Job {
     batch: PreparedBatch,
@@ -209,6 +209,11 @@ async fn scenario(
         let nonce = p.get_transaction_count(account).await?;
         let balance = p.get_balance(account).await?;
         let mut proved = 0;
+        // Keep watching the last reference on the idle poll too. A rebuilt
+        // job replaces it only after construction, before proof release.
+        if let Some(job) = &current {
+            observer.reads.lock().unwrap().watch(job.reference())?;
+        }
         let mut checked_at = if retry { Some(p.get_block_number().await?) } else { None };
         let quotes_before = gate.estimates();
         let sent_before = gate.counts().1;
@@ -221,6 +226,9 @@ async fn scenario(
                     ensure!(!retry && proved == 0, "unexpected new proof");
                     let (job, release) = request.context("proof provider stopped")?;
                     checked_at = Some(prepare_reply(f, &chain, &job, current.as_deref(), age, rival).await?);
+                    // BatchBuilder has already read the reference to construct the job.
+                    // Observe only subsequent checks, starting before Runner resumes.
+                    observer.reads.lock().unwrap().watch(job.reference())?;
                     current = Some(job);
                     proved += 1;
                     release.send(()).map_err(|_| anyhow::anyhow!("proof request dropped"))?;
@@ -304,6 +312,7 @@ async fn scenario(
             outcome,
             end,
             recorded,
+            reads.numbered_mask(job.reference())?,
         ]);
         if outcome == 1 {
             return Ok(rows);

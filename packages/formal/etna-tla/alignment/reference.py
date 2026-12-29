@@ -30,7 +30,7 @@ NATIVE = {(255, 0, 0), (255, 1, 2), (256, 0, 2), (256, 1, 0), (257, 0, 2),
 DRIVEN = GRID - NATIVE
 CROSSINGS = {(255, 1, 0), (255, 1, 2)}
 Row = namedtuple("Row", "age delay rival step p h proofs check_age history_reads attempts "
-                        "submissions mined_age contract_history receipt outcome checkpoint parent")
+                        "submissions mined_age contract_history receipt outcome checkpoint parent canonical_reads")
 
 
 def index(histories, expected=GRID):
@@ -93,6 +93,7 @@ def controls(logs):
             if row.receipt == 3:
                 # Move the history check to the wrong side of the failed receipt.
                 yield changed(rows, i, history_reads=1)
+                yield changed(rows, i, canonical_reads=1)
                 # Preserve the settled tip while replacing the retained job.
                 yield changed(rows, i+1, proofs=1, check_age=3, mined_age=4, history_reads=0,
                               contract_history=0, p=row.rival)
@@ -127,7 +128,7 @@ def build(client, pin):
     for name in ("estimate::decodes_nested_call_context", "estimate::holds_one_successful_estimate",
                  "estimate::only_first_quote_gets_margin",
                  "estimate::requires_matching_covered_estimate_without_submission",
-                 "reference_rpc::classifies_history_pins"):
+                 "reference_rpc::classifies_history_pins", "reference_rpc::classifies_numbered_reads"):
         if "1 passed" not in run([executable, "--exact", name], client):
             raise SystemExit(f"Missing reference check {name}")
     return executable

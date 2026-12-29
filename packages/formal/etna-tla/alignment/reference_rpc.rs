@@ -1,4 +1,4 @@
-//! Observe the two independent uses of EIP-2935 on a disposable L1.
+//! Observe canonical reference reads and both uses of EIP-2935 on a disposable L1.
 use std::sync::{Arc, Mutex};
 
 use alloy::{
@@ -7,7 +7,7 @@ use alloy::{
     transports::TransportFut,
 };
 use alloy_consensus::Transaction;
-use alloy_eips::{BlockId, eip2935::HISTORY_STORAGE_ADDRESS};
+use alloy_eips::{BlockId, BlockNumberOrTag, eip2935::HISTORY_STORAGE_ADDRESS};
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_provider::{Provider, ProviderBuilder, RootProvider};
 use alloy_rpc_types::TransactionRequest;
@@ -29,9 +29,35 @@ alloy::sol! {
 pub(super) struct Reads {
     pub(super) receipt: Option<LandingReceipt>,
     calls: Vec<(bool, Value)>,
+    reference: Option<u64>,
+    numbered: Vec<bool>,
 }
 
 impl Reads {
+    pub(super) fn watch(&mut self, reference: u64) -> Result<()> {
+        ensure!(self.numbered.is_empty(), "old reference queried before replacement");
+        self.reference = Some(reference);
+        Ok(())
+    }
+
+    fn record_numbered(&mut self, params: &str, post: bool) {
+        if let Ok((BlockNumberOrTag::Number(number), _)) =
+            serde_json::from_str::<(BlockNumberOrTag, bool)>(params) &&
+            self.reference == Some(number)
+        {
+            self.numbered.push(post);
+        }
+    }
+
+    pub(super) fn numbered_mask(&self, reference: u64) -> Result<u64> {
+        ensure!(self.reference == Some(reference), "reference changed within step");
+        let mut mask = 0;
+        for &post in &self.numbered {
+            mask |= phase(mask, post)?;
+        }
+        Ok(mask)
+    }
+
     pub(super) async fn mask(
         &self,
         p: &RootProvider,
@@ -57,6 +83,12 @@ impl Reads {
     }
 }
 
+fn phase(mask: u64, post: bool) -> Result<u64> {
+    let bit = if post { 2 } else { 1 };
+    ensure!(bit > mask, "duplicate or out-of-order reference lookup");
+    Ok(bit)
+}
+
 fn classify(
     calls: &[(bool, Value)],
     reference: U256,
@@ -65,12 +97,8 @@ fn classify(
 ) -> Result<u64> {
     let mut mask = 0;
     for (post, params) in calls {
-        let (bit, hash) = if *post {
-            (2, after.context("history recheck without a receipt")?)
-        } else {
-            (1, before)
-        };
-        ensure!(bit > mask, "duplicate or out-of-order history lookup");
+        let bit = phase(mask, *post)?;
+        let hash = if *post { after.context("history recheck without a receipt")? } else { before };
         let (call, pin): (TransactionRequest, BlockId) = serde_json::from_value(params.clone())?;
         ensure!(
             call.input.unique_input()?.map(Bytes::as_ref) ==
@@ -91,7 +119,11 @@ pub(super) fn observe(p: &RootProvider) -> (RootProvider, Arc<Mutex<Reads>>) {
     let reads = seen.clone();
     let service = service_fn(move |packet: RequestPacket| -> TransportFut<'static> {
         for req in packet.requests() {
-            if req.method() == "eth_call" {
+            if req.method() == "eth_getBlockByNumber" {
+                let mut reads = reads.lock().unwrap();
+                let post = reads.receipt.is_some();
+                reads.record_numbered(req.params().unwrap().get(), post);
+            } else if req.method() == "eth_call" {
                 let params: Value = serde_json::from_str(req.params().unwrap().get()).unwrap();
                 if params[0]["to"] == json!(HISTORY_STORAGE_ADDRESS) {
                     let mut reads = reads.lock().unwrap();
@@ -104,6 +136,35 @@ pub(super) fn observe(p: &RootProvider) -> (RootProvider, Arc<Mutex<Reads>>) {
     });
     let rpc = RpcClient::new(service, p.client().is_local());
     (ProviderBuilder::default().connect_client(rpc), seen)
+}
+
+#[test]
+fn classifies_numbered_reads() -> Result<()> {
+    let mut reads = Reads::default();
+    let reference = r#"["0x2a",false]"#;
+    reads.record_numbered(reference, false);
+    assert!(reads.numbered_mask(42).is_err());
+    reads.watch(41)?;
+    reads.watch(42)?;
+    reads.record_numbered(r#"["finalized",false]"#, false);
+    reads.record_numbered(r#"["0x2b",false]"#, false);
+    assert_eq!(reads.numbered_mask(42)?, 0);
+    reads.record_numbered(reference, false);
+    assert_eq!(reads.numbered_mask(42)?, 1);
+    assert!(reads.watch(43).is_err());
+    assert!(reads.numbered_mask(43).is_err());
+    reads.record_numbered(reference, true);
+    assert_eq!(reads.numbered_mask(42)?, 3);
+    reads.record_numbered(reference, true);
+    assert!(reads.numbered_mask(42).is_err());
+
+    let mut recheck = Reads::default();
+    recheck.watch(42)?;
+    recheck.record_numbered(reference, true);
+    assert_eq!(recheck.numbered_mask(42)?, 2);
+    recheck.record_numbered(reference, false);
+    assert!(recheck.numbered_mask(42).is_err());
+    Ok(())
 }
 
 #[test]

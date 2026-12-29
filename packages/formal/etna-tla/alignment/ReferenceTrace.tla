@@ -9,6 +9,11 @@ Readable(a) == a \in 1..8191
 Remote(a) == a > 256
 Sendable(a) == a > 0 /\ a < 8191
 ClientReads(a) == Bit(Sendable(a) /\ Remote(a))
+\* Independent masks for numbered block requests and history calls.
+\* The low bit samples before sending. The high bit samples after failure.
+ReadPhases(a,b) ==
+    [numbered |-> Bit(Sendable(a)) + 2*Bit(Sendable(b)),
+     remote |-> ClientReads(a) + 2*ClientReads(b)]
 EmptyJob == [packet |-> <<>>, ref |-> 0, fresh |-> FALSE]
 
 \* Reference age at first proof return, extra blocks after the quote and
@@ -54,8 +59,8 @@ Sample(checked,reads,mined,lookups,receipt,result) ==
        <<age,delay,rival,Len(observed)+1,
          IF active THEN ticket.packet.parent.height-40 ELSE 0,
          IF active THEN ticket.packet.tip.height-40 ELSE 0,
-         Bit(active /\ ticket.fresh),checked,reads,sends,sends,mined,lookups,
-         receipt,result,Frontier'-40,inbox'.records[Frontier'].parent-40>>)
+         Bit(active /\ ticket.fresh),checked,reads.remote,sends,sends,mined,lookups,
+         receipt,result,Frontier'-40,inbox'.records[Frontier'].parent-40,reads.numbered>>)
 
 Recheck ==
     /\ phase = "check" /\ UNCHANGED <<vars,history,head>>
@@ -63,7 +68,7 @@ Recheck ==
        IN IF current /\ Sendable(AgeAtCheck)
           THEN /\ phase' = "quoted" /\ UNCHANGED <<ticket,observed>>
           ELSE /\ phase' = "build" /\ ticket' = EmptyJob
-               /\ Sample(AgeAtCheck,IF current THEN ClientReads(AgeAtCheck) ELSE 0,0,0,0,2)
+               /\ Sample(AgeAtCheck,ReadPhases(IF current THEN AgeAtCheck ELSE 0,0),0,0,0,2)
 
 \* A quote for the next block can precede a change of lookup path.
 \* When it does, let either gas outcome occur. The second estimate is
@@ -76,9 +81,7 @@ Mine ==
            exhausted == shortGas /\ ~Remote(quoted) /\ Remote(mined)
            failed == expired \/ exhausted
            retry == failed /\ Sendable(mined)
-           \* Bit 0 is a lookup at proof return or retry. Bit 1 is a
-           \* recheck against the snapshot after a failed receipt.
-           reads == ClientReads(AgeAtCheck) + (IF failed THEN 2*ClientReads(mined) ELSE 0)
+           reads == ReadPhases(AgeAtCheck,IF failed THEN mined ELSE 0)
        IN /\ head' = ticket.ref+mined
           /\ VerdictAtL1(ticket.packet,ticket.packet,TRUE) = "ok"
           /\ IF failed THEN UNCHANGED <<c,inbox>> ELSE SettleAtPin(ticket.packet.tip,head')
@@ -92,7 +95,7 @@ Mine ==
 Idle ==
     /\ phase = "build" /\ Frontier = Applied
     /\ UNCHANGED <<vars,history,ticket,head>>
-    /\ phase' = "done" /\ Sample(0,0,0,0,0,1)
+    /\ phase' = "done" /\ Sample(0,ReadPhases(0,0),0,0,0,1)
 
 ReferenceNext ==
     /\ UNCHANGED <<age,delay,rival,shortGas>>
@@ -122,6 +125,7 @@ ReferencePoll(i) ==
        /\ SubSeq(row,12,14) = <<at,Bit(at \in 257..8191),receipt>>
        /\ row[15] = CASE idle -> 1 [] receipt = 1 -> 3 [] receipt = 3 -> 4 [] OTHER -> 2
        /\ row[16] = tip /\ row[17] = IF tip = 4 /\ rival = 2 THEN 2 ELSE 0
+       /\ row[18] = Bit(submitted) + 2*Bit(receipt = 3)
 
 ReferenceOrder ==
     /\ SwitchOrigin /\ Len(observed) <= 3

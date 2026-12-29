@@ -287,8 +287,10 @@ uses the same lander with two polling intervals. At `7de6b358ee`,
 Rust chooses nine more inputs with 47 polls. TLC rejects 617 altered
 histories per revision. A second outage after a successful wait or
 landing checks that the retry delay returns to the poll interval.
-Keeping the deadline across a temporary status failure and resetting it
-on a checkpoint change produce different poll times.
+In temporary copies of all three clients, removing that reset left
+the original 16 histories unchanged. TLC rejected both new histories
+in each copy. Keeping the deadline across a temporary status failure
+and resetting it on a checkpoint change produce different poll times.
 
 The [continuous polling test](TLA.md#when-does-the-lander-retry-on-its-own)
 separates provider timeouts from the runner's retry delay. At both
@@ -331,8 +333,8 @@ different proof requests.
 | Input source                     | Histories | Runner steps | Altered histories rejected by TLC |
 | -------------------------------- | --------: | -----------: | --------------------------------: |
 | TLC to Rust                      |        16 |           36 |                                   |
-| Rust to TLC                      |        15 |           34 |                               485 |
-| Controlled first estimate to TLC |         2 |            4 |                                57 |
+| Rust to TLC                      |        15 |           34 |                               520 |
+| Controlled first estimate to TLC |         2 |            4 |                                61 |
 
 Counts are per revision. The first two rows partition the 31 schedules.
 The last row repeats the two changes of lookup path with a larger
@@ -467,7 +469,7 @@ A syntax error, a timeout or a different violation fails the check.
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
 | ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
-| ReferenceTrace       |      14 | Rebuild a usable job after a gas failure     | `ReferenceOrder`   |
+| ReferenceTrace       |      17 | Rebuild a usable job after a gas failure     | `ReferenceOrder`   |
 | CollectionTrace      |      14 | Carry the wait into a new generation         | `CollectionOrder`  |
 | RunnerLoopTrace      |      12 | Start the retry delay before the timeout     | `LoopOrder`        |
 | RemoteArchiveTrace   |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
@@ -485,7 +487,7 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 255 changes exercise 33 projections. The 35 baseline runs include
+These 258 changes exercise 33 projections. The 35 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
