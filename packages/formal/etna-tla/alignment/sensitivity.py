@@ -94,11 +94,18 @@ SUITES = {
         ("count a refused quote as a send", r"UNCHANGED <<sends,pool>>", r"sends' = sends+1 /\ UNCHANGED pool"),
         ("require a fee tick before resolution", "THEN AfterEstimate(0)", 'THEN "tick"'),
         ("skip the second fee tick", "n < rounds", r"n = 0 /\ n < rounds"),
-        ("keep the evicted transaction", 'pool\' = 0 /\\ phase\' = "renew"', 'pool\' = 1 /\\ phase\' = "renew"'),
+        ("keep the original in the retry pool", 'pool\' = 0 /\\ phase\' = "renew"', 'pool\' = 1 /\\ phase\' = "renew"'),
         ("forget the original broadcast", "sends' = sends + 1", "sends' = 1"),
         ("charge twice for a replacement", "paid' = paid + 1", "paid' = paid + sends"),
         ("mine two nonces", "nonce' = nonce + 1", "nonce' = nonce + sends"),
-        ("confirm the original hash after eviction", "receipt' = pool", "receipt' = 1"),
+        ("always confirm the original", "receipt' = pool", "receipt' = 1"),
+        ("always confirm the latest broadcast", "receipt' = pool", "receipt' = sends"),
+        ("drop the original at RPC switch", "IF TwoPools THEN pool ELSE 0", "0"),
+        ("hide the other pool's pending tip", "PeerPreview'-40", "0"),
+        ("mine the retry when the original wins", "pool' = peerPool", "pool' = pool"),
+        ("ignore relay into the original pool", "4 -> pool' = pool /\\ peerPool' = pool",
+         "4 -> pool' = peerPool /\\ peerPool' = pool"),
+        ("omit the original receipt request", r"IF 1 \in polled", "IF FALSE"),
         ("omit the idle check", "Sample(7,2,1)", "Sample(7,0,1)"),
         ("expose the new tip too early", "finalTag' = inbox.records[Frontier].parent", "finalTag' = Frontier"),
     )),
@@ -547,8 +554,11 @@ def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
     if module == "ResubmitTrace":
         yield "suppress fee ticks", r'phase \in {"submit","tick","renew"}', r'phase \in {"submit","renew"}'
-        yield "never republish after eviction", r'phase \in {"submit","tick","renew"}', r'phase \in {"submit","tick"}'
+        yield "never republish after a new estimate", r'phase \in {"submit","tick","renew"}', r'phase \in {"submit","tick"}'
         yield "never mine the new version", 'phase = "mine" /\\ pool # 0', 'phase = "mine" /\\ pool = 1'
+        yield "never select the relay", 'phase = "select" /\\ pool = 2', 'phase = "select" /\\ route # 4 /\\ pool = 2'
+        yield "stop tracking the original", r"version \in {1,2}", r"version \in {2}"
+        yield "skip mining the earlier hash", 'phase = "mine" /\\ pool # 0', 'phase = "mine" /\\ route # 2 /\\ pool # 0'
         yield "never finish at the idle poll", 'Idle ==', 'Idle ==\n    /\\ FALSE'
     if module == "ThreeLanderTrace":
         yield "never admit the second bidder", r'/\ phase = "another"', r'/\ FALSE'

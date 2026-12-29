@@ -1,15 +1,16 @@
-//! Keep one Runner send alive across rejected fee bumps and optional pool eviction.
+//! Keep one Runner send alive across rejected fee bumps, eviction and competing pools.
 use std::collections::BTreeMap;
 
 use alloy_consensus::Transaction;
+use alloy_provider::RootProvider;
 use lander::tx::land_calldata;
 use serde_json::json;
 use test_harness::{anvil_request, wait_until};
 
-use super::{three_evidence as evidence, *};
+use super::{pools::Pools, three_evidence as evidence, *};
 
 const POLL: Duration = Duration::from_millis(50);
-type Sample = [u64; 18];
+type Sample = [u64; 21];
 
 #[test]
 fn checks_replacement() -> Result<()> {
@@ -70,19 +71,24 @@ struct Trace<'a> {
     case: [u64; 3],
     nonce: u64,
     balance: U256,
+    pools: Pools,
     versions: Vec<Version>,
     rows: Vec<Sample>,
 }
 
 impl Trace<'_> {
-    async fn pending(&self) -> Result<Option<Version>> {
-        let p = &self.f.anvil.provider;
+    async fn pending(&self, p: &RootProvider) -> Result<Option<Version>> {
         let pool: Pool = anvil_request(p, "txpool_content", json!([])).await?;
         ensure!(pool.queued.is_empty(), "unexpected queued transaction");
+        let sender = self.observer.sender();
+        ensure!(
+            p.get_transaction_count(sender).pending().await? ==
+                p.get_transaction_count(sender).await? + u64::from(!pool.pending.is_empty()),
+            "pending nonce does not match the transaction pool"
+        );
         if pool.pending.is_empty() {
             return Ok(None);
         }
-        let sender = self.observer.sender();
         let entries = pool.pending.get(&sender).context("missing local sender")?;
         ensure!(pool.pending.len() == 1 && entries.len() == 1, "expected a single pending landing");
         let hash = entries.values().next().context("missing pending hash")?.hash;
@@ -120,9 +126,22 @@ impl Trace<'_> {
     ) -> Result<()> {
         let p = &self.f.anvil.provider;
         let sender = self.observer.sender();
-        let pending = self.pending().await?;
+        let v = evidence::view(self.f, self.chain).await?;
+        let mut selected = (self.pending(p).await?, v.pending);
+        let mut peer = (None, 0);
+        if let Some(other) = self.pools.peer() {
+            peer = (
+                self.pending(other).await?,
+                self.pools
+                    .peer_pending(other, self.f.inbox, self.chain, sender, self.nonce, self.balance)
+                    .await?,
+            );
+            if self.pools.on_peer() {
+                std::mem::swap(&mut selected, &mut peer);
+            }
+        }
         if let Some(gas) = quote {
-            let tx = pending.context("published transaction is missing")?;
+            let tx = selected.0.context("published transaction is missing")?;
             if let Some(old) = self.versions.first() {
                 old.check_replacement(tx, gas)?;
             } else {
@@ -130,13 +149,14 @@ impl Trace<'_> {
             }
             self.versions.push(tx);
         }
-        let pool = match pending {
-            None => 0,
-            Some(tx) => {
-                ensure!(self.versions.last() == Some(&tx), "unexpected pending version");
-                self.versions.len() as u64
-            }
+        let version = |tx: Option<Version>| -> Result<u64> {
+            let Some(tx) = tx else { return Ok(0) };
+            let i =
+                self.versions.iter().position(|v| *v == tx).context("unknown pending version")?;
+            Ok(i as u64 + 1)
         };
+        let pool = version(selected.0)?;
+        let peer_pool = version(peer.0)?;
         let (covered, sends) = gate.counts();
         let estimates = gate.estimates();
         let previous = self.rows.last().map_or(0, |row| row[5]);
@@ -147,7 +167,10 @@ impl Trace<'_> {
                 self.observer.attempts.load(SeqCst) == u64::from(event != 1),
             "unexpected activity at {event}: estimates={estimates}, covered={covered}, sends={sends}"
         );
-        ensure!(matches!(event, 2 | 3 | 5) == pending.is_some(), "wrong pool at event {event}");
+        ensure!(
+            matches!(event, 2 | 3 | 5 | 10) == selected.0.is_some(),
+            "wrong pool at event {event}"
+        );
 
         let latest = p.get_transaction_count(sender).await?;
         let nonce = latest.checked_sub(self.nonce).context("nonce regressed")?;
@@ -156,6 +179,12 @@ impl Trace<'_> {
             self.balance.checked_sub(p.get_balance(sender).await?).context("balance increased")?;
         let mut receipt = 0;
         for (i, tx) in self.versions.iter().enumerate() {
+            if let Some(other) = self.pools.peer() {
+                ensure!(
+                    other.get_transaction_receipt(tx.hash).await?.is_none(),
+                    "peer mined a landing"
+                );
+            }
             if let Some(actual) = p.get_transaction_receipt(tx.hash).await? {
                 let reported = sent.context("unreported receipt")?;
                 let fee = u128::from(actual.gas_used) * actual.effective_gas_price +
@@ -174,13 +203,11 @@ impl Trace<'_> {
             }
         }
         ensure!(
-            p.get_transaction_count(sender).pending().await? == latest + u64::from(pool != 0) &&
-                nonce == u64::from(receipt != 0) &&
+            nonce == u64::from(receipt != 0) &&
                 sent.is_some() == (receipt != 0) &&
                 paid.is_zero() == (receipt == 0),
             "nonce, receipt or balance mismatch at {event}"
         );
-        let v = evidence::view(self.f, self.chain).await?;
         ensure!(v.final_block + 2 == v.block, "unexpected finality lag at {event}");
         let expected_parent = if receipt == 0 { 0 } else { self.case[0] };
         ensure!(
@@ -196,11 +223,11 @@ impl Trace<'_> {
             v.hash,
             v.included,
         )?;
-        let [prefix, rounds, evict] = self.case;
+        let [prefix, rounds, route] = self.case;
         self.rows.push([
             prefix,
             rounds,
-            evict,
+            route,
             event,
             estimates,
             covered,
@@ -210,12 +237,15 @@ impl Trace<'_> {
             receipt,
             u64::from(!paid.is_zero()),
             v.included,
-            v.pending,
+            selected.1,
             v.finalized,
             v.records,
             v.final_records,
             snapshot,
             outcome,
+            peer_pool,
+            peer.1,
+            self.pools.take_polls(),
         ]);
         Ok(())
     }
@@ -233,8 +263,12 @@ async fn before_mining<T>(
     }
 }
 
-async fn scenario(f: &ContractFixture, case: [u64; 3]) -> Result<Vec<Sample>> {
-    let [prefix, rounds, evict] = case;
+async fn scenario(
+    f: &ContractFixture,
+    case: [u64; 3],
+    peer: Option<&RootProvider>,
+) -> Result<Vec<Sample>> {
+    let [prefix, rounds, route] = case;
     let p = &f.anvil.provider;
     let mut chain = FixtureChain::new(f)?;
     chain.extend(f, 4).await?;
@@ -242,7 +276,8 @@ async fn scenario(f: &ContractFixture, case: [u64; 3]) -> Result<Vec<Sample>> {
     let base = p.get_block_number().await?;
     let (source, reads) = reference_rpc::observe(p);
     let l1 = Arc::new(RpcLandingSource::new(source, f.params.clone()));
-    let (provider, mut gate) = estimate::hold(p, false);
+    let pools = Pools::new(p, peer);
+    let (provider, mut gate) = estimate::hold(&pools.transport(), false);
     let config = TxManagerConfig {
         resubmission_timeout: Duration::from_secs(2),
         receipt_query_interval: POLL,
@@ -293,6 +328,7 @@ async fn scenario(f: &ContractFixture, case: [u64; 3]) -> Result<Vec<Sample>> {
         case,
         nonce,
         balance: p.get_balance(sender).await?,
+        pools,
         versions: Vec::new(),
         rows: Vec::new(),
     };
@@ -320,16 +356,17 @@ async fn scenario(f: &ContractFixture, case: [u64; 3]) -> Result<Vec<Sample>> {
             "rival did not extend the origin"
         );
     }
-    anvil_request::<serde_json::Value>(p, "evm_setAutomine", json!([false])).await?;
+    trace.pools.freeze(route, sender).await?;
     release.send(()).map_err(|_| anyhow::anyhow!("dropped proof gate"))?;
     let (gas, ready) = before_mining(&mut step, async { Ok((&mut gate.first).await?) }).await?;
     ready.send(()).map_err(|_| anyhow::anyhow!("dropped estimate gate"))?;
-    let queued = || {
+    let queued = |provider: RootProvider| async move {
         wait_until("pending landing", WAIT, POLL, || async {
-            Ok((p.get_transaction_count(sender).pending().await? == nonce + 1).then_some(()))
+            Ok((provider.get_transaction_count(sender).pending().await? == nonce + 1).then_some(()))
         })
+        .await
     };
-    before_mining(&mut step, queued()).await?;
+    before_mining(&mut step, queued(trace.pools.selected().clone())).await?;
     trace.sample(&gate, 2, Some(gas), 0).await?;
     for round in 1..=rounds {
         before_mining(
@@ -347,19 +384,33 @@ async fn scenario(f: &ContractFixture, case: [u64; 3]) -> Result<Vec<Sample>> {
         .await?;
         trace.sample(&gate, 3, None, 0).await?;
     }
-    if evict == 1 {
+    if route != 0 {
         let hash = trace.versions[0].hash;
-        let removed: B256 = anvil_request(p, "anvil_dropTransaction", json!([hash])).await?;
-        ensure!(
-            removed == hash && p.get_transaction_by_hash(hash).await?.is_none(),
-            "eviction failed"
-        );
+        if route == 1 {
+            let removed: B256 = anvil_request(p, "anvil_dropTransaction", json!([hash])).await?;
+            ensure!(
+                removed == hash && p.get_transaction_by_hash(hash).await?.is_none(),
+                "eviction failed"
+            );
+        } else {
+            trace.pools.switch();
+        }
         trace.sample(&gate, 4, None, 0).await?;
         let gas = before_mining(&mut step, async { Ok((&mut gate.retry).await?) }).await?;
-        before_mining(&mut step, queued()).await?;
+        before_mining(&mut step, queued(trace.pools.selected().clone())).await?;
         trace.sample(&gate, 5, Some(gas), 0).await?;
+        if route >= 2 {
+            trace.pools.select_main(route == 4, [hash, trace.versions[1].hash]).await?;
+            before_mining(&mut step, trace.pools.wait_for_polls()).await?;
+            trace.sample(&gate, 10, None, 0).await?;
+        }
     }
 
+    let winner = trace.pending(p).await?.context("no publication on the mining node")?;
+    ensure!(
+        Some(&winner) == if route == 2 { trace.versions.first() } else { trace.versions.last() },
+        "unexpected publication selected for mining"
+    );
     mine_l1_blocks(p, 1).await?;
     let settled = tokio::select! {
         result = step => result?,
@@ -368,7 +419,6 @@ async fn scenario(f: &ContractFixture, case: [u64; 3]) -> Result<Vec<Sample>> {
     ensure!(matches!(settled, StepOutcome::Settled), "unexpected result: {settled:?}");
     let sent = observer.reads.lock().unwrap().receipt.context("missing receipt")?;
     let block = base + u64::from(prefix != 0) + 1;
-    let winner = trace.versions.last().context("missing publication")?;
     let header = p.get_block_by_number(block.into()).await?.context("missing landing block")?;
     ensure!(
         sent.success &&
@@ -423,13 +473,14 @@ async fn replay(cases: &[[u64; 3]]) -> Result<()> {
     println!("\nETNA-WORKSPACE {}", env!("CARGO_MANIFEST_DIR"));
     ensure!(!cases.is_empty(), "empty resubmission schedules");
     for &case in cases {
-        let [prefix, rounds, evict] = case;
+        let [prefix, rounds, route] = case;
         ensure!(
-            matches!(prefix, 0 | 2) && rounds <= 2 && evict <= 1,
+            matches!(prefix, 0 | 2) && rounds <= 2 && route <= 4,
             "invalid resubmission schedule: {case:?}"
         );
-        let f = ContractFixture::deploy().await?;
-        let result = tokio::time::timeout(2 * WAIT, scenario(&f, case)).await;
+        let mut f = ContractFixture::deploy().await?;
+        let peer = if route >= 2 { Some(f.anvil.start_peer().await?) } else { None };
+        let result = tokio::time::timeout(2 * WAIT, scenario(&f, case, peer.as_ref())).await;
         let l2 = f.l2.stop().await;
         let anvil = f.anvil.stop().await;
         let rows = result
@@ -445,7 +496,24 @@ async fn replay(cases: &[[u64; 3]]) -> Result<()> {
 #[tokio::test]
 #[ignore = "landing resubmission on a disposable L1"]
 async fn native() -> Result<()> {
-    replay(&[[0, 0, 1], [0, 1, 0], [0, 2, 1], [2, 0, 0], [2, 1, 1], [2, 2, 0]]).await
+    replay(&[
+        [0, 0, 1],
+        [0, 0, 3],
+        [0, 1, 0],
+        [0, 1, 2],
+        [0, 1, 4],
+        [0, 2, 1],
+        [0, 2, 3],
+        [2, 0, 0],
+        [2, 0, 2],
+        [2, 0, 4],
+        [2, 1, 1],
+        [2, 1, 3],
+        [2, 2, 0],
+        [2, 2, 2],
+        [2, 2, 4],
+    ])
+    .await
 }
 
 #[tokio::test]

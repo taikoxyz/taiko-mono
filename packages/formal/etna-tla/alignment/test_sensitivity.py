@@ -29,7 +29,7 @@ class SensitivityTest(unittest.TestCase):
                 changes = list(sensitivity.progress_changes(module))
                 counts = {"ProofSuccessTrace": 3, "HostRestartTrace": 3, "SameBlockTrace": 5,
                           "PendingTrace": 5, "CollectionTrace": 3, "ReferenceTrace": 5,
-                          "ThreeLanderTrace": 5, "ResubmitTrace": 5}
+                          "ThreeLanderTrace": 5, "ResubmitTrace": 8}
                 self.assertEqual(len(changes), counts.get(module, 1))
                 for i, (_, old, new) in enumerate(changes):
                     mutated = edit(source, old, new)

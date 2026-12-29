@@ -1155,8 +1155,9 @@ python3 alignment/resubmit.py "$TLA2TOOLS_JAR" --traces
 
 Compare the histories beginning with `[[2,2,0,` and `[[2,2,1,`.
 The inputs are the prefix height (0 or 2), the number of refused
-estimates while pending (0, 1 or 2) and whether the miner evicts the
-original (0 or 1). The table shows two refusals. Compare `[[2,0,1,`
+estimates while pending (0, 1 or 2) and the pool schedule. The first
+two schedules keep (0) or drop (1) the original on one node.
+The table shows two refusals. Compare `[[2,0,1,`
 to remove the original before its first fee tick. The next estimate
 still succeeds, so the earlier refusals are optional.
 
@@ -1173,15 +1174,18 @@ still succeeds, so the earlier refusals are optional.
 
 After the three inputs, each row reports
 `event estimates covered sends pool nonce receipt paid included pending
-finalized records final_records snapshot outcome`. Estimates, covered
+finalized records final_records snapshot outcome peer_pool peer_pending
+polled`. Estimates, covered
 estimates and broadcasts are cumulative. `covered` counts the exact
 estimate refusal above. Pool and
 receipt codes are 0 for absent, 1 for original and 2 for the new hash.
 Nonce is the mined delta. Paid is 1 when the balance debit matches the
-receipt's gas and blob fees. The last seven fields use the
+receipt's gas and blob fees. The seven fields from `included` through
+`outcome` use the
 [three-lander conventions](#which-parent-survives-two-landings-in-one-block)
 starting with the three checkpoint heights, followed by the two Inbox
-masks, the checkpoint query and the runner result.
+masks, the checkpoint query and the runner result. On one node the
+last three fields stay zero.
 
 The [Rust fixture](alignment/resubmit.rs) checks the publication bytes,
 ordered blob hashes, sender and nonce in the pool. It checks that the
@@ -1191,9 +1195,54 @@ Only one hash can have a receipt. The [model](alignment/ResubmitTrace.tla)
 tracks the version and the debit. It assumes fee arithmetic, a two-block
 finality lag, the specified pool actions and weak fairness through the
 last poll and finalization. The test configures a two-second fee timer
-and a 50 ms receipt poll. It covers resubmission after explicit removal from
-one pool. It leaves replacement while another node still holds the
-original, fee ceilings and public network timing open.
+and a 50 ms receipt poll.
+
+#### Which hash wins when two pools disagree?
+
+The original can win even after a higher bid. Take the three rows
+beginning with `[2,2,2,10`, `[2,2,3,10` and `[2,2,4,10` in the
+[same run](#does-a-fee-bump-broadcast-a-second-transaction). One proof
+covers heights 1 through 4. Both nodes start at the same L1 block with
+checkpoint 2. The first node has the original. After two refused
+estimates the [test transport](alignment/pools.rs) sends the manager's
+next estimate to the empty second pool. The estimate succeeds. Both
+pending blocks now predict 4, each from a different transaction.
+
+Event 10 comes **between 5 and 6**. The test chooses the mining node
+and waits for the manager to request both receipts there. At this
+point neither version has a receipt.
+
+| Schedule | Mining node                           | `pool` | `peer_pool` | Receipt at event 6 |
+| -------: | ------------------------------------- | -----: | ----------: | ------------------ |
+|        2 | First                                 |      1 |           2 | Original           |
+|        3 | Second                                |      2 |           1 | Higher bid         |
+|        4 | First, after receiving the higher bid |      2 |           2 | Higher bid         |
+
+In schedule 4 the fixture captures the signed bytes when the manager
+broadcasts the higher bid to the second node. It submits those bytes
+directly to the first node and checks the returned hash. The manager
+itself makes two broadcasts. Compare schedules 3 and 4. The winning
+version and final checkpoint are identical. The transaction in the
+other pool distinguishes the two routes.
+
+`pool` follows the active endpoint. `peer_pool` and `peer_pending`
+describe the other node's transaction and simulated checkpoint.
+They are zero placeholders at event 1, before the state copy. Sampling
+the second node starts at event 2. At event 10, `polled` records
+receipt requests on the selected endpoint since the mining node was
+chosen. A value of 1 means the original, 2 the higher bid and 3 both
+hashes in either order. The manager
+[starts a poller for the new hash](https://github.com/base/base/blob/5f281faa8d799ed07b08ef8a25517c40c71dce85/crates/utilities/tx-manager/src/manager.rs#L1230-L1253)
+and [returns the first confirmation](https://github.com/base/base/blob/5f281faa8d799ed07b08ef8a25517c40c71dce85/crates/utilities/tx-manager/src/manager.rs#L1104-L1142).
+The fixture delays mining to observe both requests. The client has no
+such barrier.
+
+Two Anvil processes share an isolated test network. The harness copies
+the L1 state before the first broadcast and checks the parent hash,
+chain ID, nonce and balance. The runner reads checkpoints directly from
+the mining node. Only the transaction manager changes endpoints. The
+other node stays paused through finalization. The test does not model
+block import there, public gossip, fee ceilings or production timing.
 
 #### When the new key list is missing
 

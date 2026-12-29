@@ -110,7 +110,9 @@ to 3. Follow the stored links to recover the intermediate landing.
 wait for its own pending transaction. An estimate can fail while
 the original remains in the pool. If the miner removes the original,
 the next estimate succeeds and the sender broadcasts a new hash with
-the same nonce. Only the mined version costs a fee.
+the same nonce. With [two pools](TLA.md#which-hash-wins-when-two-pools-disagree),
+the original can still land after the sender broadcasts a higher bid.
+Only the mined version costs a fee.
 
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),

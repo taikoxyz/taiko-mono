@@ -98,7 +98,7 @@ under a future ruleset.
 | §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)               | Repeat with delivery delays across successive full stores      |
 | §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py) and [message delivery through withdrawal](alignment/withdrawal.py)                  | Reconcile after a generation change discards the execution     |
 | §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)                 | Exercise Beacon retrieval and multiple blobs per publication   |
-| §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [3 submitters](alignment/three_landers.py), [one L1 block](alignment/same_block.py) and [restart](alignment/overlap_trust.py) | Compare two pools that keep different versions                 |
+| §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [3 submitters](alignment/three_landers.py), [one L1 block](alignment/same_block.py) and [two L1 pools](alignment/resubmit.py) | Follow a mined block into the lagging pool                     |
 | §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Refusals](alignment/proof_service.py), [worker](alignment/proof_success.py) and [host restarts](alignment/host_restart.py)   | Restart with SGX and SP1 pending once the host accepts both    |
 | §8 Halt, recovery authority and generation switch   |     3 |    3 | [Retirement](alignment/retired.py), [interruptions](alignment/interrupted.py) and [cutover](alignment/cutover.py)             | Change the authority during installation                       |
 | §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Join with a pruned peer](alignment/pruned_join.py) and [pool with a gap](alignment/peer_gap.py)                              | Observe the full reactor handoff while sources lack a body     |
@@ -366,10 +366,15 @@ decisions and proof bytes. The senders and the compiled Inbox execute on a local
 [One landing](alignment/resubmit.py) can require several estimates and
 either one or two broadcasts. [Compare the two hashes](TLA.md#does-a-fee-bump-broadcast-a-second-transaction)
 with the same proof and nonce. On each of the three lander revisions,
-TLC supplies six histories with 48 observations. Rust supplies six
-other histories with 48 observations. TLC rejects 726 altered histories.
-The miner either keeps the pending transaction or explicitly removes it.
-The test measures the actual local fee debit. It uses a mock verifier.
+TLC supplies 15 histories with 138 observations. Rust supplies the
+other 15 with 138 observations. TLC rejects 2,517 altered histories.
+Twelve schedules keep or remove the original on one node. The other
+18 [split the two versions across pools](TLA.md#which-hash-wins-when-two-pools-disagree).
+The transaction manager checks both hashes on the chosen node before
+mining. The fixture compares the winning hash and the sender's fee
+debit with the actual receipt. It supplies the decisions, proof bytes
+and mining order and uses a mock verifier. The other node stays at the
+common parent, so these runs stop short of testing block propagation.
 
 ### Native worker restarts
 
@@ -497,7 +502,7 @@ A syntax error, a timeout or a different violation fails the check.
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
 | ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
-| ResubmitTrace        |      13 | Confirm the evicted original hash            | `ResubmitOrder`    |
+| ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
 | ThreeLanderTrace     |      19 | Emit the original parent after an overlap    | `ThreeOrder`       |
 | ReferenceTrace       |      17 | Rebuild a usable job after a gas failure     | `ReferenceOrder`   |
 | CollectionTrace      |      14 | Carry the wait into a new generation         | `CollectionOrder`  |
@@ -517,14 +522,14 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 290 changes exercise 35 projections. The 37 baseline runs include
+These 296 changes exercise 35 projections. The 37 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-Forty additional checks target progress. Fourteen remove weak fairness
-across twelve trace modules, including both replay policies. Twenty-six keep
+Forty-three additional checks target progress. Fourteen remove weak fairness
+across twelve trace modules, including both replay policies. Twenty-nine keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -539,8 +544,9 @@ job, rechecking a retained proof or polling the settled chain.
 For three accounts, four probes prevent the second admission, completion
 of a shared block, reconciliation of a refused estimate or finalization
 of the second block.
-Four resubmission probes prevent fee ticks, publication after eviction,
-mining of the second version or completion of the idle poll.
+Seven resubmission probes block a fee tick, a new broadcast, mining
+the second version, selecting the relayed version, tracking the first
+hash, mining the original after a second send or completing the idle poll.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.
