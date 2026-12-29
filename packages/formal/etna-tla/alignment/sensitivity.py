@@ -32,6 +32,7 @@ import resume_chain
 import retired
 import rollout
 import runner_loop
+import same_block
 import snapshot_archive
 import unzen_start
 import withdrawal
@@ -42,6 +43,7 @@ import withdrawal
 BASELINES = {
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "ProofPairTrace": (proof_pair.Row, proof_pair.index),
+    "SameBlockTrace": (same_block.Row, same_block.group),
     "HostRestartTrace": (host_restart.Row, host_restart.index),
     "WalTrace": (restart.WalRow, partial(restart.index, expected=restart.WAL)),
     "KeyRetryTrace": (key_retry.Row, key_retry.index),
@@ -87,6 +89,28 @@ SUITES = {
         ("ignore the competing landing", "due >= 60", "due > 100"),
         ("send the fully covered batch", "active == start < h", "active == start < h \\/ ~fresh"),
         ("forget to cap the first job", "Min(start+6,Tip)", "Tip"),
+    )),
+    "SameBlockTrace": ("Backpressure", "BlockOrder", (
+        ("put the second sender in the pool first", 'THEN 1+rivalFirst ELSE 2-rivalFirst',
+         'THEN 2-rivalFirst ELSE 1+rivalFirst'),
+        ("report the pool as included", "result,Frontier'-40", "result,Simulated'"),
+        ("hide the pending view", "blocks',Simulated'", "blocks',Frontier'-40"),
+        ("lose a consumed nonce", "consumed' = [consumed EXCEPT ![who] = @+1]",
+         "consumed' = consumed"),
+        ("reverse the two receipts", "first' = 1+rivalFirst", "first' = 2-rivalFirst"),
+        ("advance the pin between two transactions", "SettleAtPin(tx.tip, BlockPin) /\\ Receipt(who,1)",
+         "SettleAtPin(tx.tip, BlockPin+1) /\\ Receipt(who,1)"),
+        ("reuse the first pin on a later retry", "SettleAtPin(bids[1].tip, BlockPin+1)",
+         "SettleAtPin(bids[1].tip, BlockPin)"),
+        ("split the two transactions", r"UNCHANGED <<first,blocks>>",
+         r"UNCHANGED first /\ blocks' = blocks+1"),
+        ("count a covered transaction as successful", "Receipt(who,2)", "Receipt(who,1)"),
+        ("retire the batch on a gas failure", "Sample(4,3)",
+         "Sample(4,2)"),
+        ("mistake inclusion for finality", "c'.final.height-40", "Frontier'-40"),
+        ("drop the intermediate parent", "link-40,Applied'", "0,Applied'"),
+        ("lose the retry nonce", "consumed' = [consumed EXCEPT ![1] = @+1]",
+         "consumed' = consumed"),
     )),
     "HostRestartTrace": ("Backpressure", "HostOrder", (
         ("clear the batch on a lander deadline", "Retained(TRUE,1,FALSE)", "0"),
@@ -392,6 +416,7 @@ FAIRNESS = {
     "RunnerLoopTrace": "WF_loopVars(LoopNext)",
     "ProofSuccessTrace": "WF_successVars(SuccessNext)",
     "HostRestartTrace": "WF_hostVars(HostNext)",
+    "SameBlockTrace": "WF_blockVars(BlockNext)",
 }
 
 
@@ -402,6 +427,10 @@ def progress_changes(module):
         yield "never restore within deadline", r'/\ phase \in {"down","offline"}', (
             r'/\ (phase = "down" \/ (phase = "offline" /\ mode = 3))')
         yield "never resubmit after timeout", r'/\ phase = "expired"', r'/\ FALSE'
+    if module == "SameBlockTrace":
+        yield "never execute the second transaction", r'/\ phase = "inside" /\ UNCHANGED', (
+            r'/\ FALSE /\ UNCHANGED')
+        yield "never retry with a fresh estimate", r'/\ phase = "retry"', r'/\ FALSE'
     if module == "HostRestartTrace":
         # Leave all warm retries enabled while isolating each branch.
         yield "never repost after a cold restart", r'/\ Active /\ ~task', r'/\ FALSE'

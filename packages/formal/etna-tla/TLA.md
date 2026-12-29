@@ -838,8 +838,73 @@ still sets the gas limit. In the example above the first limit was
 181,117 and the second was 188,734. The successful retry used 186,310.
 These are measurements for that job and local configuration. TLC treats
 the first receipt as an input to the comparison and does no gas arithmetic.
-The model groups catch-up into one step. These runs leave open two
-landings in the same L1 block, a third competitor and votes during catch-up.
+The model groups catch-up into one step. This comparison mines each
+receipt separately. The next one orders the two senders in one block.
+
+#### Can two landings share one L1 block?
+
+Use the [native worker setup](#who-publishes-a-successful-worker-result)
+and the [same revision pairs](COVERAGE.md#native-worker-restarts).
+
+```sh
+python3 alignment/same_block.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
+```
+
+The [local runner](alignment/same_block.rs) has a job for (0, 2].
+The rival sends the same proof or gets a separate proof for (0, 1].
+Both senders receive gas estimates against an empty pool. The fixture
+[holds the replies](alignment/estimate.rs) and releases them one at a time.
+Only the disposable Anvil miner uses FIFO ordering. The comparison
+checks both signed gas limits, the two distinct transactions, their
+canonical block hash and receipt indices 0 and 1.
+
+| First sender | Rival tip | Local receipt   | Rival receipt   | Local decision        |
+| ------------ | --------: | --------------- | --------------- | --------------------- |
+| Local        |    1 or 2 | Success         | Already settled | Settled               |
+| Rival        |         2 | Already settled | Success         | Rebuild               |
+| Rival        |         1 | Success         | Success         | Settled with parent 1 |
+| Rival        |         1 | Out of gas      | Success         | Retry the same job    |
+
+In [the model](alignment/SameBlockTrace.tla), `MineFirst` and `MineSecond`
+share an L1 pin. Only the second transaction can read the intermediate
+state. No observation, app step or finality update can occur between
+them. A retry uses a later pin. TLC exports five histories for four
+inputs. It leaves gas arithmetic to execution. The [driver](alignment/same_block.py)
+passes only the rival tip and order to Rust. The first local receipt
+selects the path to compare when the prefix lands first. Both local
+runs took the retry path. Two successes in the same block remain
+a model outcome.
+
+Read the 19 columns in groups.
+
+1. `prefix rival_first event` identify the run and sample. Events
+   1–3 follow both estimates and then each admission to the pool.
+   `pending rival_pending` count outstanding nonces. The last column
+   `simulated` reads the pending Inbox explicitly. For a prefix queued
+   first it already reports 1 at event 2. The canonical `included`
+   value at the latest block hash is still 0.
+2. Event 4 follows mining. Both `nonce rival_nonce` increase by one
+   even if a call reverted. `first` identifies the sender at index 0
+   (1 local, 2 rival). `local rival` keep the original receipts.
+   The codes are 0 before mining, 1 for success, 2 for
+   `AlreadySettled()` and 3 for traced gas exhaustion. `blocks`
+   counts distinct blocks containing the original pair.
+3. `outcome` records the runner decision (0 between decisions,
+   1 settled, 2 rebuild, 3 retryable revert). For a retry, event 5
+   waits for the prefix to become final. Event 6 checks the next
+   nonce, a fresh estimate, unchanged proof and blob hashes, and
+   `included finalized parent = 2 1 1`. The prefix record must still
+   match the intermediate leaf of the full batch.
+4. At each sample `head checkpoint` must agree across all four apps.
+   Each Comet node and the first EL must reach that height. The
+   [sampler](alignment/proof_service.rs) requires at least one app to
+   report backpressure for `blocked = 1`. Event 7 requires finality at
+   2, adoption of that checkpoint and a height of 4.
+
+This comparison fixes miner ordering and the local finality schedule.
+It makes no prediction about public mempools or the frequency of a
+retry. Under weak fairness, `BlockProgress` checks that two queued
+transactions eventually lead to the final sample in this schedule.
 
 #### When the new key list is missing
 

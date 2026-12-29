@@ -151,7 +151,7 @@ def estimate_dependencies(client):
     lock.write_text("[[package]]".join(packages))
 
 
-def build(client, pin):
+def stage_race(client, pin):
     tests = proof_success.stage_native(client, pin)
     estimate_dependencies(client)
     for name in ("overlap_trust.rs", "join_landing.rs", "estimate.rs"):
@@ -163,6 +163,11 @@ def build(client, pin):
     with target.open("a") as out:
         out.write('\nuse support as contracts_support;\n#[path = "formal/join_landing.rs"]\n'
                   'mod join_landing;\n')
+    return target
+
+
+def build(client, pin):
+    stage_race(client, pin)
     build_comet(client)
     executable = build_test(client, "lander", "formal_trust")
     for name in ("estimate::holds_one_successful_estimate",

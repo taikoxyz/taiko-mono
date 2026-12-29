@@ -62,8 +62,9 @@ records and the restarted validator's trust before or after L1 finality.
 The rival can land before the runner rechecks the job, just before
 gas estimation or after estimation but before broadcast. The last
 case distinguishes a covered range from a failed call that consumes
-a nonce and requires another estimate. The fixture mines each receipt
-in a separate L1 block.
+a nonce and requires another estimate. After these runs with separate
+receipts, [two senders share a block](TLA.md#can-two-landings-share-one-l1-block).
+The comparison also checks which checkpoint is visible before mining.
 
 For startup, the first comparison follows the launcher's signing gate
 with controlled L1 and EL responses. The second runs one EL and
@@ -80,21 +81,21 @@ domain. Both builds support only ruleset 0. The comparison covers a pause
 or continued operation after cancellation. It cannot establish execution
 under a future ruleset.
 
-| SPEC and behavior                                   | Model | Code | Example evidence                                                                                                            | Next gap                                                       |
-| --------------------------------------------------- | ----: | ---: | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [ProposalWait](alignment/wait_vote.py) and [online vote relay](alignment/delivery.py)                                       | Delay a vote across multiple consensus rounds                  |
-| §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization via HTTP](alignment/anchor_rpc.py) and [checkpoint checks](alignment/client.py)                          | Delay the L1 backend during live consensus with a real EL      |
-| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Delayed validator return](alignment/handover_delay.py) and [late votes](alignment/delivery.py)                             | Change power during a multi-round handover                     |
-| §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)             | Repeat with delivery delays across successive full stores      |
-| §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py) and [message delivery through withdrawal](alignment/withdrawal.py)                | Reconcile after a generation change discards the execution     |
-| §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)               | Exercise Beacon retrieval and multiple blobs per publication   |
-| §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [Competing landings](alignment/overlap.py) and [trust after restart](alignment/overlap_trust.py)                            | Order both transactions within one L1 block                    |
-| §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Refusals](alignment/proof_service.py), [worker](alignment/proof_success.py) and [host restarts](alignment/host_restart.py) | Restart with SGX and SP1 pending once the host accepts both    |
-| §8 Halt, recovery authority and generation switch   |     3 |    3 | [Retirement](alignment/retired.py), [interruptions](alignment/interrupted.py) and [cutover](alignment/cutover.py)           | Change the authority during installation                       |
-| §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Join with a pruned peer](alignment/pruned_join.py) and [pool with a gap](alignment/peer_gap.py)                            | Observe the full reactor handoff while sources lack a body     |
-| §9.1 Consensus history, WAL and app restart         |     3 |    3 | [Store and block pool](alignment/pruned_peer.py), [CommitStorage](alignment/storage.py) and [WAL](alignment/restart.py)     | Exercise an evidence request while the retained range advances |
-| §10 Initial startup                                 |     3 |    3 | [Fresh start](alignment/startup.py), [signing gate](alignment/unzen_start.py) and [first landing](alignment/live_switch.py) | Switch a quorum after an Unzen proof and L2 upgrade            |
-| §10.1 Protocol upgrade                              |     3 |    3 | [Inbox schedule and ABCI](alignment/upgrade.py) and [two binaries on one home](alignment/rollout.py)                        | Cross a supported ruleset change under a mixed-version quorum  |
+| SPEC and behavior                                   | Model | Code | Example evidence                                                                                                              | Next gap                                                       |
+| --------------------------------------------------- | ----: | ---: | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [ProposalWait](alignment/wait_vote.py) and [online vote relay](alignment/delivery.py)                                         | Delay a vote across multiple consensus rounds                  |
+| §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization via HTTP](alignment/anchor_rpc.py) and [checkpoint checks](alignment/client.py)                            | Delay the L1 backend during live consensus with a real EL      |
+| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Delayed validator return](alignment/handover_delay.py) and [late votes](alignment/delivery.py)                               | Change power during a multi-round handover                     |
+| §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)               | Repeat with delivery delays across successive full stores      |
+| §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py) and [message delivery through withdrawal](alignment/withdrawal.py)                  | Reconcile after a generation change discards the execution     |
+| §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)                 | Exercise Beacon retrieval and multiple blobs per publication   |
+| §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [Competing landings](alignment/overlap.py), [one L1 block](alignment/same_block.py) and [restart](alignment/overlap_trust.py) | Follow three competitors across two L1 blocks                  |
+| §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Refusals](alignment/proof_service.py), [worker](alignment/proof_success.py) and [host restarts](alignment/host_restart.py)   | Restart with SGX and SP1 pending once the host accepts both    |
+| §8 Halt, recovery authority and generation switch   |     3 |    3 | [Retirement](alignment/retired.py), [interruptions](alignment/interrupted.py) and [cutover](alignment/cutover.py)             | Change the authority during installation                       |
+| §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Join with a pruned peer](alignment/pruned_join.py) and [pool with a gap](alignment/peer_gap.py)                              | Observe the full reactor handoff while sources lack a body     |
+| §9.1 Consensus history, WAL and app restart         |     3 |    3 | [Store and block pool](alignment/pruned_peer.py), [CommitStorage](alignment/storage.py) and [WAL](alignment/restart.py)       | Exercise an evidence request while the retained range advances |
+| §10 Initial startup                                 |     3 |    3 | [Fresh start](alignment/startup.py), [signing gate](alignment/unzen_start.py) and [first landing](alignment/live_switch.py)   | Switch a quorum after an Unzen proof and L2 upgrade            |
+| §10.1 Protocol upgrade                              |     3 |    3 | [Inbox schedule and ABCI](alignment/upgrade.py) and [two binaries on one home](alignment/rollout.py)                          | Cross a supported ruleset change under a mixed-version quorum  |
 
 Use the [scenario index](TLA.md#scenario-index) for individual configurations, witness names and
 runners. [ResumeChainTrace](alignment/ResumeChainTrace.tla) exercises
@@ -312,9 +313,16 @@ with 14 observations. TLC rejects 241 changed histories. A new host
 with an empty memory store needs another worker POST only when
 the original batch is still active.
 
+[Two senders in one block](TLA.md#can-two-landings-share-one-l1-block)
+use the same two version pairs. Each pair covers two TLC inputs with
+12 observations and two independent Rust inputs with 10 observations.
+TLC rejects 206 altered histories. The local transaction ran out of gas
+behind a one-block prefix and succeeded on retry. The alternative with
+two successful transactions is covered only in the model.
+
 The [newer client](#client-transport-and-paired-proof-tasks)
 defaults to SGX and SP1. The [pinned host](https://github.com/taikoxyz/raiko2/blob/e51744fafeca4759d9969d6d9a82ebe0cc60ee19/bin/raiko2/src/server/handlers/proof_api/v4/etna.rs#L66-L68)
-accepts only SGX for Etna. Both native comparisons use a development
+accepts only SGX for Etna. These native comparisons use a development
 verifier that permits the single proof. Restart during two pending
 tasks needs a host that accepts both proof types.
 
@@ -382,20 +390,22 @@ A syntax error, a timeout or a different violation fails the check.
 | OverlapTrustTrace    |      15 | Lose the first failed receipt on retry       | `OverlapOrder`     |
 | ProofSuccessTrace    |      13 | Reuse the expired host task                  | `SuccessOrder`     |
 | HostRestartTrace     |      10 | Keep a task across an in-memory restart      | `HostOrder`        |
+| SameBlockTrace       |      13 | Advance the L1 pin inside one block          | `BlockOrder`       |
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 198 changes exercise 29 projections. The 31 baseline runs include
+These 211 changes exercise 30 projections. The 32 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-Twelve additional checks target progress. Eight remove weak fairness
-across six trace modules, including both replay policies. Four keep
+Fifteen additional checks target progress. Nine remove weak fairness
+across seven trace modules, including both replay policies. Six keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
-a host restart or retirement of an already covered batch.
+a host restart, retirement of a covered batch, execution of the second
+transaction in a block or retry after a failed receipt.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

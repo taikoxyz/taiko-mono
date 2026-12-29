@@ -69,13 +69,17 @@ VerdictAtL1(proof, tx, writable) ==
            ELSE IF ~writable THEN "signal"
            ELSE "ok"
 
-Settle(tip) ==
+\* A test that mines several transactions together supplies one shared L1 pin.
+\* Other schedules retain their original distinct view for each new tip.
+SettleAtPin(tip, pin) ==
     LET h == tip.height
         entry == [parent |-> Frontier, generation |-> inbox.generation, leaf |-> tip]
     IN /\ inbox' = [inbox EXCEPT !.signal = Signal(tip),
                      !.records = [i \in DOMAIN @ \cup {h} |->
                                     IF i = h THEN entry ELSE @[i]]]
-       /\ c' = [c EXCEPT !.included = Header(h, tip.el, 102 + (h - 41))]
+       /\ c' = [c EXCEPT !.included = Header(h, tip.el, pin)]
+
+Settle(tip) == SettleAtPin(tip, 102 + (tip.height - 41))
 
 \* Other landers can act while the saved proof waits. The older sync and
 \* height-limit fixtures also submit through this path, with one tip in flight.

@@ -78,6 +78,12 @@ and landed the same proof with the next nonce. At that point the
 Inbox reported 2, only 1 was final and the online apps reached 3.
 They reached 4 once 2 was final and anchored.
 
+**Can a queued transaction already look settled?** In the
+[same-block comparison](TLA.md#can-two-landings-share-one-l1-block),
+the pending Inbox shows 1 after the rival queues a prefix. Read the
+Inbox at the latest mined hash and it still shows 0. After mining,
+both accounts have spent one nonce, even if one call reverted.
+
 **Can the same two nodes actually sign and commit after the pause?**
 In a [separate run](TLA.md#can-both-nodes-sign-after-the-pause), B receives A's signed
 proposal only after B sees finality. They commit 133. Block 134 requires another landing.
