@@ -170,6 +170,7 @@ def build_race(client, target):
     build_comet(client)
     executable = build_test(client, "lander", target)
     for name in ("estimate::holds_one_successful_estimate",
+                 "estimate::only_first_quote_gets_margin",
                  "estimate::requires_matching_covered_estimate_without_submission",
                  "distinguishes_covered_range_from_other_reverts",
                  "requires_propagated_gas_exhaustion"):

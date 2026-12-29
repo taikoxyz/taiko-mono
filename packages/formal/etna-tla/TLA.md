@@ -753,14 +753,14 @@ With `late = 2`, the local provider has a successful gas estimate.
 lands, then delivers it unchanged. TLC drives 110, 200, 101, 211, 102
 and 212. Rust chooses 100, 210, 111, 201, 112 and 202.
 
-| Rival tip | Time of competition                                      | Attempts |      Local receipts | Parent stored at 2 | Runner outcome                  |
-| --------- | -------------------------------------------------------- | -------: | ------------------: | -----------------: | ------------------------------- |
-| 1         | Before recheck or before estimation                      |        1 |           1 success |                  1 | `Settled`                       |
-| 1         | After estimation, original limit sufficient (model only) |        1 |           1 success |                  1 | `Settled`                       |
-| 1         | After estimation, original limit too low                 |        2 | 1 revert, 1 success |                  1 | Retryable error, then `Settled` |
-| 2         | Before recheck                                           |        0 |                   0 |                  0 | `Rebuild`                       |
-| 2         | Before estimation                                        |        1 |                   0 |                  0 | Retryable error, then `Rebuild` |
-| 2         | After estimation                                         |        1 |            1 revert |                  0 | `Rebuild`                       |
+| Rival tip | Time of competition                                   | Attempts |      Local receipts | Parent stored at 2 | Runner outcome                  |
+| --------- | ----------------------------------------------------- | -------: | ------------------: | -----------------: | ------------------------------- |
+| 1         | Before recheck or before estimation                   |        1 |           1 success |                  1 | `Settled`                       |
+| 1         | After estimation, sufficient limit (controlled quote) |        1 |           1 success |                  1 | `Settled`                       |
+| 1         | After estimation, original limit too low              |        2 | 1 revert, 1 success |                  1 | Retryable error, then `Settled` |
+| 2         | Before recheck                                        |        0 |                   0 |                  0 | `Rebuild`                       |
+| 2         | Before estimation                                     |        1 |                   0 |                  0 | Retryable error, then `Rebuild` |
+| 2         | After estimation                                      |        1 |            1 revert |                  0 | `Rebuild`                       |
 
 Read [the trace](alignment/OverlapTrustTrace.tla) alongside
 [the Rust fixture](alignment/overlap_trust.rs).
@@ -800,9 +800,9 @@ Read [the trace](alignment/OverlapTrustTrace.tla) alongside
    At `cut = 2` the failed transaction returns `AlreadySettled()`.
    The runner sees that the checkpoint covers the entire job and
    returns `Rebuild` on the same step.
-6. At `cut = 1` and `late = 2`, TLC permits the original gas limit to
-   suffice. The local runs instead reached event 9. Check the failed receipt and
-   the [call trace](alignment/overlap_trust.rs). An inner call used up
+6. At `cut = 1` and `late = 2`, TLC permits either first receipt.
+   With Anvil's original estimate the runs reached event 9. Check the
+   failed receipt and the [call trace](alignment/overlap_trust.rs). An inner call used up
    its gas and the enclosing calls reverted with empty output. Check
    that the runner reports a retryable error, keeps the prepared batch
    and proof bytes, estimates again and uses the next nonce. The local
@@ -886,7 +886,7 @@ histories for six inputs. It leaves gas arithmetic to execution.
 The [driver](alignment/same_block.py) supplies only the rival tip
 and timing. For timing 1 and a one-block prefix it selects the trace
 by the first local receipt. TLC also permits that estimate to suffice.
-The table describes the outcomes observed in the local runs.
+The table shows the outcomes observed with Anvil's original estimates.
 
 Read the 20 columns in groups.
 
@@ -926,6 +926,36 @@ This comparison fixes miner ordering and the local finality schedule.
 It makes no prediction about public mempools or the frequency of a
 retry. Under weak fairness, `BlockProgress` checks that a run reaches
 the final sample once the senders reach the empty pool.
+
+#### What if the first estimate already covers the prefix?
+
+Keep the same [native worker setup](#who-publishes-a-successful-worker-result)
+and [revision pairs](COVERAGE.md#native-worker-restarts). Run this
+optional comparison separately.
+
+```sh
+python3 alignment/estimate_margin.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
+```
+
+The [local test transport](alignment/estimate.rs) adds `floor(gas / 8)`
+to the first successful nonzero estimate. It leaves the rival's estimate
+and any retry unchanged. Compare the two values on each `ETNA-QUOTE`
+line with the gas limit of the signed local transaction. In one same-block
+run Anvil returned 181,105. The sender signed for 203,743 and used 186,298.
+The margin selects a branch for testing. TLC does no gas arithmetic.
+
+[The driver](alignment/estimate_margin.py) requires three Rust histories
+to match the existing TLC projections. In each, the rival lands (0, 1]
+first and the local transaction lands (0, 2] with parent 1 on its first try.
+
+- In `SameBlockTrace` input `1 1`, event 4 shows two successes.
+  Event 7 follows without the retry at events 5 and 6.
+- In `OverlapTrustTrace` inputs `1 0 2` and `1 1 2`, the local
+  transaction lands in a later block. Event 4 shows one send and
+  no revert, with or without the early restart. Event 9 is absent.
+
+Both paths end at finalized checkpoint 2. Checking only that checkpoint
+would hide the difference in receipts and nonces.
 
 #### When the new key list is missing
 

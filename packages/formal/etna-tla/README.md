@@ -247,6 +247,7 @@ and `ready_b` while `applied_b` stays at 133.
 | What if one peer has pruned part of the history?          | [Pool and full-node join](TLA.md#how-does-a-join-proceed-when-one-peer-has-pruned-blocks)       |
 | What happens after a stop on the replacement home?        | [Operator recovery](TLA.md#what-survives-an-interrupted-replacement)                            |
 | Can the lander retry a one-block refusal?                 | [Raiko2 and the Inbox](TLA.md#what-happens-when-the-worker-refuses-even-one-block)              |
+| Can a competing prefix change the gas needed to land?     | [First receipt and retry](TLA.md#what-if-the-first-estimate-already-covers-the-prefix)          |
 | What if the archive returns an older blob?                | [HTTP replay](TLA.md#can-a-missing-or-stale-blob-delay-reconstruction)                          |
 | Which signed votes make it into the next block?           | [Online vote delivery](TLA.md#which-signed-votes-reach-the-successor)                           |
 | Who can supply a temporarily missing block?               | [Block pool](TLA.md#what-if-every-remaining-peer-lacks-a-requested-block)                       |

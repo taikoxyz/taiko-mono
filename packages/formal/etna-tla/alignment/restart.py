@@ -556,6 +556,15 @@ def compare(jar, scenario, module, row_type, model, actual, logs, negative, trac
         for trace in logs.values():
             for row in trace:
                 print(" ", *row)
+    rejected = check_recorded(jar, scenario, module, row_type, logs, negative,
+                              control_batch=control_batch, control_key=control_key)
+    print(f"{label} {peer} -> TLC: {len(logs)} independent histories, "
+          f"{rejected} negative controls rejected")
+
+
+def check_recorded(jar, scenario, module, row_type, logs, negative, *,
+                   control_batch=None, control_key=None):
+    """Require the reverse projection to accept exactly the observed histories."""
     independent = set(logs.values())
     bad = list(negative(logs))
     if len(set(bad)) != len(bad) or independent.intersection(bad):
@@ -579,8 +588,7 @@ def compare(jar, scenario, module, row_type, model, actual, logs, negative, trac
         unchecked.difference_update(matched)
     if unchecked:
         raise SystemExit(f"Unchecked {scenario} histories: {len(unchecked)}")
-    print(f"{label} {peer} -> TLC: {len(logs)} independent histories, "
-          f"{len(bad)} negative controls rejected")
+    return len(bad)
 
 
 def stock_consensus(launcher, *options):

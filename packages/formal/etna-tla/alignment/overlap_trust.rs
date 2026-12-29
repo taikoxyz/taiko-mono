@@ -697,7 +697,7 @@ impl Overlap<'_> {
     }
 }
 
-async fn replay(
+async fn replay<const MARGIN: bool>(
     inputs: Inputs,
     f: &ContractFixture,
     nodes: &mut ContractConsensus,
@@ -709,7 +709,7 @@ async fn replay(
     with_worker(f, nodes, 2, None, async |f, nodes, signer, observed, _worker, _host| {
         let refused = inputs.0 == 2 && inputs.2 == 1;
         let (account, gate) = if inputs.2 == 2 || refused {
-            let (provider, ready) = estimate::hold(&f.anvil.provider);
+            let (provider, ready) = estimate::hold(&f.anvil.provider, MARGIN);
             let mut config = TxManagerConfig::default();
             if !refused {
                 config.network_timeout = 2 * WAIT;
@@ -746,7 +746,8 @@ async fn replay(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn native() -> Result<()> {
-    exercise(&[(1, 0, 0), (2, 1, 0), (1, 1, 1), (2, 0, 1), (1, 1, 2), (2, 0, 2)], replay).await
+    exercise(&[(1, 0, 0), (2, 1, 0), (1, 1, 1), (2, 0, 1), (1, 1, 2), (2, 0, 2)], replay::<false>)
+        .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -754,5 +755,11 @@ async fn native() -> Result<()> {
 async fn driven() -> Result<()> {
     let inputs: Vec<_> = serde_json::from_str(&env::var("ETNA_TRUST_INPUTS")?)?;
     ensure!(!inputs.is_empty(), "missing trust schedule");
-    exercise(&inputs, replay).await
+    exercise(&inputs, replay::<false>).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn margin() -> Result<()> {
+    exercise(&[(1, 0, 2), (1, 1, 2)], replay::<true>).await
 }

@@ -3,8 +3,12 @@ use super::*;
 
 type BlockRow = [u64; 20];
 
-async fn account(f: &ContractFixture, rival: bool) -> Result<(Arc<Account>, estimate::Ready)> {
-    let (provider, gate) = estimate::hold(&f.anvil.provider);
+async fn account(
+    f: &ContractFixture,
+    rival: bool,
+    margin: bool,
+) -> Result<(Arc<Account>, estimate::Ready)> {
+    let (provider, gate) = estimate::hold(&f.anvil.provider, margin);
     let config = TxManagerConfig { network_timeout: 2 * WAIT, ..Default::default() };
     Ok((Arc::new(Account::through(&provider, rival, config).await?), gate))
 }
@@ -455,15 +459,15 @@ impl Pair<'_> {
     }
 }
 
-async fn replay(
+async fn replay<const MARGIN: bool>(
     (prefix, timing): (u64, u64),
     f: &ContractFixture,
     nodes: &mut ContractConsensus,
 ) -> Result<Vec<BlockRow>> {
     ensure!(matches!(prefix, 1 | 2) && timing <= 2, "invalid paired submission schedule");
     with_worker(f, nodes, 2, None, async |f, nodes, signer, observed, _worker, _host| {
-        let (local, local_gate) = account(f, false).await?;
-        let (rival, rival_gate) = account(f, true).await?;
+        let (local, local_gate) = account(f, false, MARGIN).await?;
+        let (rival, rival_gate) = account(f, true, false).await?;
         ensure!(local.sender() != rival.sender(), "same account");
         let p = &f.anvil.provider;
         let initial = [
@@ -494,7 +498,7 @@ async fn replay(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn native() -> Result<()> {
-    exercise(&[(1, 0), (2, 1), (2, 2)], replay).await
+    exercise(&[(1, 0), (2, 1), (2, 2)], replay::<false>).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -502,5 +506,11 @@ async fn native() -> Result<()> {
 async fn driven() -> Result<()> {
     let cases: Vec<_> = serde_json::from_str(&env::var("ETNA_BLOCK_INPUTS")?)?;
     ensure!(!cases.is_empty(), "missing paired submission schedules");
-    exercise(&cases, replay).await
+    exercise(&cases, replay::<false>).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn margin() -> Result<()> {
+    exercise(&[(1, 1)], replay::<true>).await
 }

@@ -1,5 +1,5 @@
-//! Pause one successful estimate on the local landing account. The underlying
-//! transport still handles each request and returns its original response.
+//! Pause the first successful estimate. Only the opt-in margin cases change
+//! the local account's held quote. All requests still reach the transport.
 
 use std::sync::{
     Arc, Mutex,
@@ -9,7 +9,7 @@ use std::sync::{
 use alloy::{
     rpc::{
         client::RpcClient,
-        json_rpc::{RequestPacket, ResponsePacket},
+        json_rpc::{RequestPacket, ResponsePacket, ResponsePayload},
     },
     sol_types::SolError,
     transports::{TransportErrorKind, TransportFut},
@@ -45,7 +45,7 @@ impl Ready {
     }
 }
 
-pub(super) fn hold(p: &RootProvider) -> (RootProvider, Ready) {
+pub(super) fn hold(p: &RootProvider, margin: bool) -> (RootProvider, Ready) {
     let transport = p.client().transport().clone();
     let (tx, first) = oneshot::channel();
     let (next, retry) = oneshot::channel();
@@ -67,7 +67,7 @@ pub(super) fn hold(p: &RootProvider) -> (RootProvider, Ready) {
         }
         Box::pin(async move {
             let single = packet.as_single().is_some();
-            let reply = inner.oneshot(packet).await?;
+            let mut reply = inner.oneshot(packet).await?;
             for r in reply.responses() {
                 if estimates.contains(&r.id) &&
                     let Some(Ok(data)) = r.try_error_as::<Bytes>() &&
@@ -77,16 +77,29 @@ pub(super) fn hold(p: &RootProvider) -> (RootProvider, Ready) {
                 }
             }
             if single &&
-                let ResponsePacket::Single(r) = &reply &&
+                let ResponsePacket::Single(r) = &mut reply &&
                 estimates.contains(&r.id) &&
                 let Some(Ok(gas)) = r.try_success_as::<U64>() &&
                 !gas.is_zero()
             {
+                let original = gas.to::<u64>();
                 let pending = once.lock().unwrap().0.take();
                 if let Some(ready) = pending {
+                    let mut offered = original;
+                    if margin {
+                        offered = original.checked_add(original / 8).ok_or_else(|| {
+                            TransportErrorKind::custom_str("estimate margin overflow")
+                        })?;
+                        // Keep the matched response ID and replace only the quantity.
+                        r.payload = ResponsePayload::Success(
+                            serde_json::value::to_raw_value(&U64::from(offered))
+                                .map_err(TransportErrorKind::custom)?,
+                        );
+                        println!("ETNA-QUOTE {original} {offered}");
+                    }
                     let (release, paused) = oneshot::channel();
                     ready
-                        .send((gas.to::<u64>(), release))
+                        .send((offered, release))
                         .map_err(|_| TransportErrorKind::custom_str("estimate observer dropped"))?;
                     tokio::time::timeout(WAIT, paused)
                         .await
@@ -94,7 +107,7 @@ pub(super) fn hold(p: &RootProvider) -> (RootProvider, Ready) {
                         .map_err(|_| TransportErrorKind::custom_str("estimate gate dropped"))?;
                 } else if let Some(next) = once.lock().unwrap().1.take() {
                     // Observe a fresh estimate without delaying the retry.
-                    let _ = next.send(gas.to::<u64>());
+                    let _ = next.send(original);
                 }
             }
             Ok(reply)
@@ -106,10 +119,21 @@ pub(super) fn hold(p: &RootProvider) -> (RootProvider, Ready) {
 
 #[tokio::test]
 async fn holds_one_successful_estimate() -> anyhow::Result<()> {
+    check_quote(false, 21_000, 21_000).await
+}
+
+#[tokio::test]
+async fn only_first_quote_gets_margin() -> anyhow::Result<()> {
+    // A remainder distinguishes floor division from rounding up.
+    check_quote(false, 21_007, 21_007).await?;
+    check_quote(true, 21_007, 23_632).await
+}
+
+async fn check_quote(margin: bool, original: u64, expected: u64) -> anyhow::Result<()> {
     use serde_json::json;
     use std::time::Duration;
 
-    // The offline transport returns a chain ID, an RPC error and two distinct
+    // The offline transport returns a chain ID, an RPC error, zero and two distinct
     // estimates. Only the first successful estimate should wait for release.
     let calls = Arc::new(AtomicUsize::new(0));
     let transport = service_fn(move |packet: RequestPacket| -> TransportFut<'static> {
@@ -122,9 +146,10 @@ async fn holds_one_successful_estimate() -> anyhow::Result<()> {
                 reply["error"] = json!({"code": -32000, "message": "no estimate"});
             } else {
                 reply["result"] = json!(match i {
-                    0 => "0x7a69",
-                    2 => "0x5208",
-                    3 => "0x5209",
+                    0 => U64::from(31337),
+                    2 => U64::ZERO,
+                    3 => U64::from(original),
+                    4 => U64::from(21_001),
                     _ => unreachable!(),
                 });
             }
@@ -132,17 +157,18 @@ async fn holds_one_successful_estimate() -> anyhow::Result<()> {
         })
     });
     let p = ProviderBuilder::default().connect_client(RpcClient::new(transport, true));
-    let (p, ready) = hold(&p);
+    let (p, ready) = hold(&p, margin);
     tokio::time::timeout(Duration::from_secs(5), async {
         assert_eq!(p.get_chain_id().await?, 31337);
         let rejected = p.estimate_gas(Default::default()).await.unwrap_err();
         assert_eq!(rejected.as_error_resp().unwrap().message, "no estimate");
+        assert_eq!(p.estimate_gas(Default::default()).await?, 0);
         let mut call = Box::pin(async { p.estimate_gas(Default::default()).await });
         let (gas, release) = tokio::select! {
             value = ready.first => value?,
             result = &mut call => anyhow::bail!("estimate returned before release: {result:?}"),
         };
-        assert_eq!(gas, 21_000);
+        assert_eq!(gas, expected);
         assert_eq!(p.estimate_gas(Default::default()).await?, 21_001);
         assert_eq!(ready.retry.await?, 21_001);
         release.send(()).unwrap();
@@ -180,7 +206,7 @@ async fn requires_matching_covered_estimate_without_submission() -> anyhow::Resu
             Box::pin(async move { Ok(serde_json::from_str(&raw).unwrap()) })
         });
         let p = ProviderBuilder::default().connect_client(RpcClient::new(transport, true));
-        let (p, ready) = hold(&p);
+        let (p, ready) = hold(&p, false);
         p.client().transport().clone().oneshot(packet).await?;
         assert_eq!(ready.check_covered().is_ok(), valid, "{method} {id} {data} {submit}");
         if submit {

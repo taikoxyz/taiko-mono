@@ -172,9 +172,9 @@ altered histories. A history can include several processes and heights.
 For overlapping batches, TLC exports seven histories for six inputs.
 The first local receipt after a competing prefix selects the gas outcome.
 Both directions observed a failed receipt followed by a successful retry.
-The alternative, success with the original estimate, has model and
-matcher coverage only. A run needs an actual retry in at least one
-direction to count as evidence for that path.
+The [controlled estimate](TLA.md#what-if-the-first-estimate-already-covers-the-prefix)
+exercises first-attempt success separately. We have not observed that
+outcome for this timing with the unmodified Anvil estimate.
 
 For vote delivery TLC exports 12 possible histories for four inputs.
 The signer mask in each successor picks the one to compare. The reverse
@@ -336,6 +336,13 @@ Gas amounts, wall time and signatures can differ across runs.
   one block. A pending full batch costs the local sender no nonce.
   An earlier estimate against an empty pool needed a retry behind the
   prefix in these runs.
+
+An optional [controlled estimate](TLA.md#what-if-the-first-estimate-already-covers-the-prefix)
+uses [estimate_margin.py](alignment/estimate_margin.py) with the same
+three pairs. Per pair, Rust supplies three additional histories on
+existing inputs. TLC accepts their 17 observations and rejects 329
+altered histories. These runs change the first local estimate and stay
+outside the totals above.
 
 The [newer client](#client-transport-and-paired-proof-tasks)
 defaults to SGX and SP1. The [Etna endpoint](https://github.com/taikoxyz/raiko2/blob/141167551bf9b35a76f2afef421a6f86ba464bc0/bin/raiko2/src/server/handlers/proof_api/v4/etna.rs#L66-L68)

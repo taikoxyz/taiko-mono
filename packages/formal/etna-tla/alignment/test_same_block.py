@@ -135,20 +135,22 @@ class SameBlockTest(unittest.TestCase):
                 self.assertTrue((tests / "formal" / (module + ".rs")).is_file())
             self.assertIn('"fifo"', path.read_text())
 
-    def test_failed_rpc_observer_is_exercised_in_the_built_target(self):
+    def test_estimate_checks_run_in_both_built_targets(self):
         with patch("overlap_trust.build_comet"), \
                 patch("overlap_trust.build_test", return_value="binary") as build, \
                 patch("overlap_trust.run") as run:
             for target in ("formal_block", "formal_trust"):
-                name = "success::overlap_trust::estimate::requires_matching_covered_estimate_without_submission"
                 run.return_value = "1 passed"
                 self.assertEqual(block.overlap_trust.build_race("client", target), "binary")
                 build.assert_called_with("client", "lander", target)
-                self.assertIn(["binary", "--exact", name],
-                              [call.args[0] for call in run.call_args_list])
-                run.side_effect = lambda cmd, cwd: "0 passed" if cmd[-1] == name else "1 passed"
-                with self.assertRaisesRegex(SystemExit, "Missing landing check"):
-                    block.overlap_trust.build_race("client", target)
+                commands = [call.args[0] for call in run.call_args_list]
+                for check in ("requires_matching_covered_estimate_without_submission",
+                              "only_first_quote_gets_margin"):
+                    name = "success::overlap_trust::estimate::" + check
+                    self.assertIn(["binary", "--exact", name], commands)
+                    run.side_effect = lambda cmd, cwd: "0 passed" if cmd[-1] == name else "1 passed"
+                    with self.assertRaisesRegex(SystemExit, "Missing landing check"):
+                        block.overlap_trust.build_race("client", target)
                 run.reset_mock(side_effect=True)
 
     def test_only_schedule_inputs_go_to_rust(self):
