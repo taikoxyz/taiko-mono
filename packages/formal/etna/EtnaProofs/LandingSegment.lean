@@ -520,8 +520,10 @@ private theorem setsRead_join {rules : BoundaryRules} {verify : VerifyVote} {cha
 /-- Composition across landings. Let landing B start at the checkpoint that accepted landing A
 leaves at its terminal block p. Then B's boundary sets for p, p + 1 and p + 2 are the ones A's
 set function gives there, and A and B join into one accepted landing over (p0,h]. B opens the
-first two from header hashes, so it can list their members in another order than A. Both landings
-open one key list, `originKeys`, for the origin's fallback key hash.
+set for p, and unless p = o + 1 the set for p + 1, from a header hash, so it can list their members
+in another order than A. A landing that starts at o or o + 1 takes the set for its first block from
+the key list that it opens for the origin's fallback key hash. That list, `originKeys`, is the same
+for both landings.
 
 `setHashBinds` is a cryptographic premise, about the sets these two landings read. `postStateOpening`
 is an execution premise: the decision words opened at the terminal block's height and EL hash are

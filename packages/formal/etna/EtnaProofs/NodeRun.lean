@@ -685,7 +685,8 @@ theorem node_state_holds_4_3 {rules : Rules} {address : Hash → Nat}
 the guest checks at H, read over the landed post-states, is the node's 4.3 set at H, and the
 node's state at H − 1 holds exactly that set, in CometBFT order, to sign H. No vote of the node is
 modeled. Execution equivalence says each landed block carries the decision words of the node's
-post-state at its height. The guest premises are those of `landed_run_covered`. -/
+post-state at its height. The node's genesis and the landings open the same key list, `originKeys`,
+for the origin's fallback key hash. The guest premises are those of `landed_run_covered`. -/
 theorem node_signs_landed {rules : PerBlockGuest.BoundaryRules} {verify : PerBlockGuest.VerifyVote}
     {chainId : String} {address : Hash → Nat} {origin : GenerationOrigin}
     {originKeys : List Hash} {chainGeneration : Nat} {staking : L2Staking.State}

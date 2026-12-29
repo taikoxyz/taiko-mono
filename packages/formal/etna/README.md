@@ -163,17 +163,18 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   accepted landing every block is an ancestor, through last_block_id links, of a block whose commit
   passes `validCommit` for its own set, which signs every height between. Consecutive accepted
   landings join into one, and a run of them from the origin gets the sets `signingSet` gives from
-  the landed post-states. The joins rest on three stated premises. The landings open one key list
-  for the origin's fallback key hash. Two valid sets that the run's checks read (`setsRead`) have
-  one validator-set hash exactly when they list the same members in some order. The opening at a
-  terminal block's height and EL hash returns its executed post-state. 4.3 lists a set in seat order
-  and a CometBFT header hashes it by power and address, so the hash fixes the members and not the
-  order. The premise on this hash covers only the sets of that run, because no 256-bit hash is
-  injective on all valid sets, and the regressions use a hash that collides elsewhere.
-  `stock_hash_binds_sets` derives it for CometBFT's hash and one pair of sets, when their leaves do
-  not collide and the set's keys have distinct addresses. `landed_sets_read` lists the sets a run
-  reads: its first segment's openings and the 4.3 sets over the landed post-states. Regressions
-  cover a candidate-to-fallback switch, its missing commit, a trigger shifted by one block and the
+  the landed post-states. The joins rest on three stated premises. The landings that start at o or
+  one block above it open the same key list for the origin's fallback key hash, and later landings
+  open none. Two valid sets that the run's checks read (`setsRead`) have one validator-set hash
+  exactly when they list the same members in some order. The opening at a terminal block's height
+  and EL hash returns its executed post-state. 4.3 lists a set in seat order and a CometBFT header
+  hashes it by power and address, so the hash fixes the members and not the order. The premise on
+  this hash covers only the sets of that run, because no 256-bit hash is injective on all valid
+  sets, and the regressions use a hash that collides elsewhere. `stock_hash_binds_sets` derives it
+  for CometBFT's hash and one pair of sets, when their leaves do not collide and the set's keys have
+  distinct addresses. `landed_sets_read` proves that each 4.3 set over the landed post-states is in
+  `setsRead`, which also holds the openings that the landings supply. Regressions cover a
+  candidate-to-fallback switch, its missing commit, a trigger shifted by one block and the
   generation's first header.
 - [`L2StakingProtocol`](EtnaModel/L2StakingProtocol.lean) connects the parent staking state and
   block-start transition to validator updates. Reverted calls preserve staking state, and a no-code
@@ -215,17 +216,19 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   post-states. Stock CometBFT also accepts every other target that passes `validMembers`, if the
   addresses are injective on the target's keys too: `validMembers` rejects a repeated key, not two
   keys that share an address.
-  The node and guest agree under a second premise, execution equivalence: each landed block carries
-  the decision words of the node's post-state at its height. Then at every landed height the set
-  the guest checks is the node's 4.3 set, and the CometBFT set that the node holds for that height
-  has exactly its keys and powers. The node casts no votes in this model, so nothing here shows
-  that it signed. Regressions run six blocks that switch to the fallback key set and back, and
-  build an accepted landing from the node's blocks. A landing that opens its first two sets in
-  CometBFT's order instead of seat order is accepted too. A key registered in block 127 signs from
-  block 130, after the full store at 128. From the genesis set CometBFT accepts a target of 129
-  members. It halts on a target that lists a new key at two powers, gives a new key power 0 or sums
-  above MAX. 4.3's valid-set check rejects all four targets. EL execution other than the staking
-  calls, the ABCI transport, consensus and the hand-over at a recovery are outside the model.
+  The node and guest agree under two more premises, beside those of `landed_run_covered`. Under
+  execution equivalence each landed block carries the decision words of the node's post-state at its
+  height. The node's genesis and the landings open the same key list for the origin's fallback key
+  hash. Then at every landed height the set the guest checks is the node's 4.3 set, and the CometBFT
+  set that the node holds for that height has exactly its keys and powers. The node casts no votes
+  in this model, so nothing here shows that it signed. Regressions run six blocks that switch to the
+  fallback key set and back, and build an accepted landing from the node's blocks. A landing that
+  opens its first two sets in CometBFT's order instead of seat order is accepted too. A key
+  registered in block 127 signs from block 130, after the full store at 128. From the genesis set
+  CometBFT accepts a target of 129 members. It halts on a target that lists a new key at two powers,
+  gives a new key power 0 or sums above MAX. 4.3's valid-set check rejects all four targets. EL
+  execution other than the staking calls, the ABCI transport, consensus and the hand-over at a
+  recovery are outside the model.
 - [`CheckpointStart`](EtnaModel/CheckpointStart.lean) models a start from a landed checkpoint s
   more than two blocks above the generation's start o. The light client opens the header at s by
   its trusted Comet hash and follows last-block hashes to s − 2. It accepts three sets whose hashes

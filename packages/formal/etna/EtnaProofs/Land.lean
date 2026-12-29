@@ -313,8 +313,8 @@ theorem reachable_recoverWithFallback {rules : LandRules} {genesisHeight startHa
 
 /-- Recovery path two (RECOV-8-22). From every reachable state, the owner's
 `setFallbackKeys(keys)` with valid keys followed by `recover`, authorized as above, succeeds
-under the same bounds. The new origin record at c holds the new keys' hash, which opens to
-exactly those keys at power 1. -/
+under the same bounds. The new origin record at c holds the new keys' hash. Opened with those keys,
+it gives each of them at power 1. -/
 theorem reachable_setFallbackKeys_recover {rules : LandRules} {genesisHeight startHash : Nat}
     {inbox : Inbox} (reachable : Reachable rules genesisHeight startHash inbox) :
     ∃ generation, inbox.generation = some generation ∧
