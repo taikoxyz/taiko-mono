@@ -1,4 +1,4 @@
-"""Verify two independently estimated blob landings mined in the same L1 block."""
+"""Compare landing estimates before and after the competing transaction enters the pool."""
 
 import shutil
 from collections import namedtuple
@@ -8,15 +8,15 @@ import proof_service
 import proof_success
 from check import HERE, tlc
 from client import stage
-from devnet import build_comet, build_test, images, run_case
+from devnet import images, run_case
 from publication import parse
 from restart import compare
 
 MODULE = "SameBlockTrace"
-DRIVEN = {(1, 1), (2, 0)}
-NATIVE = {(1, 0), (2, 1)}
-Row = namedtuple("Row", "prefix rival_first event pending rival_pending nonce rival_nonce first "
-                        "local rival outcome included finalized parent head checkpoint blocked blocks simulated")
+DRIVEN = {(1, 1), (2, 0), (1, 2)}
+NATIVE = {(1, 0), (2, 1), (2, 2)}
+Row = namedtuple("Row", "prefix timing event pending rival_pending nonce rival_nonce first "
+                        "local rival outcome included finalized parent head checkpoint blocked blocks simulated quote")
 
 
 def schedule(rows, expected):
@@ -26,10 +26,15 @@ def schedule(rows, expected):
     if key not in expected or any(r[:2] != key for r in rows):
         raise SystemExit(f"Mixed or unexpected same-block history {key}")
     # The first local receipt selects the retry branch, never the final checkpoint.
-    retry = len(rows) >= 4 and rows[3].local == 3
+    retry = any(r.event == 4 and r.local == 3 for r in rows)
     if retry and key != (1, 1):
         raise SystemExit(f"Unexpected re-estimate for {key}")
-    events = [1, 2, 3, 4] + ([5, 6] if retry else []) + [7]
+    events = [1, 2]
+    if key[1] == 2:
+        events.append(8)
+    if key != (2, 2):
+        events.append(3)
+    events.extend([4, 5, 6, 7] if retry else [4, 7])
     if [r.event for r in rows] != events:
         raise SystemExit(f"Incomplete or reordered same-block history {key}")
     return key, retry
@@ -72,8 +77,12 @@ def controls(logs):
         # Reading the pending block as the mined tip falsely shows inclusion.
         yield tuple(r._replace(included=r.simulated) for r in rows)
         # Preserve both endpoints and both receipt statuses.
-        yield tuple(r._replace(blocks=2) if r.event >= 4 else r for r in rows)
-        yield tuple(r._replace(first=3-r.first) if r.event >= 4 else r for r in rows)
+        yield tuple(r._replace(blocks=2) if r.blocks else r for r in rows)
+        yield tuple(r._replace(first=3-r.first) if r.blocks else r for r in rows)
+        if rows[0][:2] == (2, 2):
+            # A pending refusal neither mines a revert nor consumes a nonce.
+            yield tuple(r._replace(quote=1) for r in rows)
+            yield tuple(r._replace(local=2, nonce=1) if r.blocks else r for r in rows)
 
 
 def sources():
@@ -109,9 +118,8 @@ def build(client, pin):
     shutil.copyfile(HERE / "same_block.rs", dest / "same_block.rs")
     with (dest / "overlap_trust.rs").open("a") as out:
         out.write('\n#[path = "same_block.rs"]\nmod same_block;\n')
-    target.rename(target.with_name("formal_block.rs"))
-    build_comet(client)
-    return build_test(client, "lander", "formal_block")
+    target = target.rename(target.with_name("formal_block.rs"))
+    return overlap_trust.build_race(client, target.stem)
 
 
 def verify(jar, work, pin, binaries, traces):

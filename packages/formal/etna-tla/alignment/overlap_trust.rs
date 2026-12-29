@@ -707,9 +707,13 @@ async fn replay(
         "invalid trust schedule"
     );
     with_worker(f, nodes, 2, None, async |f, nodes, signer, observed, _worker, _host| {
-        let (account, gate) = if inputs.2 == 2 {
+        let refused = inputs.0 == 2 && inputs.2 == 1;
+        let (account, gate) = if inputs.2 == 2 || refused {
             let (provider, ready) = estimate::hold(&f.anvil.provider);
-            let config = TxManagerConfig { network_timeout: 2 * WAIT, ..Default::default() };
+            let mut config = TxManagerConfig::default();
+            if !refused {
+                config.network_timeout = 2 * WAIT;
+            }
             (Account::through(&provider, false, config).await?, Some(ready))
         } else {
             (Account::new(f, false).await?, None)
@@ -723,7 +727,17 @@ async fn replay(
             account: Arc::new(account),
             rival: Account::new(f, true).await?,
         };
-        trace.race(observed, signer, gate).await?;
+        if refused {
+            // The rival has already mined the full range when this estimate starts.
+            let mut ready = gate.context("missing estimate observer")?;
+            tokio::select! {
+                result = trace.race(observed, signer, None) => result?,
+                _ = &mut ready.first => bail!("unexpected estimate on a covered batch"),
+            }
+            ready.check_covered()?;
+        } else {
+            trace.race(observed, signer, gate).await?;
+        }
         Ok(trace.rows)
     })
     .await

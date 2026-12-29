@@ -1,25 +1,48 @@
 //! Pause one successful estimate on the local landing account. The underlying
 //! transport still handles each request and returns its original response.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use alloy::{
     rpc::{
         client::RpcClient,
         json_rpc::{RequestPacket, ResponsePacket},
     },
+    sol_types::SolError,
     transports::{TransportErrorKind, TransportFut},
 };
-use alloy_primitives::U64;
+use alloy_primitives::{Bytes, U64};
 use alloy_provider::{Provider, ProviderBuilder, RootProvider};
 use tokio::sync::oneshot;
 use tower::{ServiceExt, service_fn};
 
-use super::WAIT;
+use super::{AlreadySettled, WAIT};
+
+#[derive(Default)]
+struct Evidence {
+    covered: AtomicUsize,
+    sends: AtomicUsize,
+}
 
 pub(super) struct Ready {
     pub(super) first: oneshot::Receiver<(u64, oneshot::Sender<()>)>,
     pub(super) retry: oneshot::Receiver<u64>,
+    evidence: Arc<Evidence>,
+}
+
+impl Ready {
+    pub(super) fn check_covered(&self) -> anyhow::Result<()> {
+        let covered = self.evidence.covered.load(Ordering::SeqCst);
+        let sends = self.evidence.sends.load(Ordering::SeqCst);
+        anyhow::ensure!(
+            covered == 1 && sends == 0,
+            "expected one AlreadySettled estimate and no submissions, saw {covered} and {sends}"
+        );
+        Ok(())
+    }
 }
 
 pub(super) fn hold(p: &RootProvider) -> (RootProvider, Ready) {
@@ -27,17 +50,35 @@ pub(super) fn hold(p: &RootProvider) -> (RootProvider, Ready) {
     let (tx, first) = oneshot::channel();
     let (next, retry) = oneshot::channel();
     let once = Arc::new(Mutex::new((Some(tx), Some(next))));
+    let evidence = Arc::new(Evidence::default());
+    let observer = evidence.clone();
     let service = service_fn(move |packet: RequestPacket| -> TransportFut<'static> {
         let inner = transport.clone();
         let once = once.clone();
+        let observer = observer.clone();
+        // Count submissions even if the transport fails or its future is cancelled.
+        let mut estimates = Vec::new();
+        for req in packet.requests() {
+            if req.method() == "eth_estimateGas" {
+                estimates.push(req.id().clone());
+            } else if req.method().starts_with("eth_send") {
+                observer.sends.fetch_add(1, Ordering::SeqCst);
+            }
+        }
         Box::pin(async move {
-            let id = match &packet {
-                RequestPacket::Single(r) if r.method() == "eth_estimateGas" => Some(r.id().clone()),
-                _ => None,
-            };
+            let single = packet.as_single().is_some();
             let reply = inner.oneshot(packet).await?;
-            if let (Some(id), ResponsePacket::Single(r)) = (id, &reply) &&
-                r.id == id &&
+            for r in reply.responses() {
+                if estimates.contains(&r.id) &&
+                    let Some(Ok(data)) = r.try_error_as::<Bytes>() &&
+                    data.as_ref() == AlreadySettled::SELECTOR
+                {
+                    observer.covered.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            if single &&
+                let ResponsePacket::Single(r) = &reply &&
+                estimates.contains(&r.id) &&
                 let Some(Ok(gas)) = r.try_success_as::<U64>() &&
                 !gas.is_zero()
             {
@@ -60,16 +101,13 @@ pub(super) fn hold(p: &RootProvider) -> (RootProvider, Ready) {
         })
     });
     let client = RpcClient::new(service, p.client().is_local());
-    (ProviderBuilder::default().connect_client(client), Ready { first, retry })
+    (ProviderBuilder::default().connect_client(client), Ready { first, retry, evidence })
 }
 
 #[tokio::test]
 async fn holds_one_successful_estimate() -> anyhow::Result<()> {
     use serde_json::json;
-    use std::{
-        sync::atomic::{AtomicUsize, Ordering},
-        time::Duration,
-    };
+    use std::time::Duration;
 
     // The offline transport returns a chain ID, an RPC error and two distinct
     // estimates. Only the first successful estimate should wait for release.
@@ -112,4 +150,43 @@ async fn holds_one_successful_estimate() -> anyhow::Result<()> {
         Ok(())
     })
     .await?
+}
+
+#[tokio::test]
+async fn requires_matching_covered_estimate_without_submission() -> anyhow::Result<()> {
+    use alloy::rpc::json_rpc::{Id, Request};
+    use serde_json::json;
+
+    let request = |method: &'static str, id| Request::new(method, Id::Number(id), ()).serialize();
+    for (method, id, data, submit, valid) in [
+        ("eth_estimateGas", 1, "0x560ff900", false, true),
+        ("eth_estimateGas", 2, "0x560ff900", false, false),
+        ("eth_call", 1, "0x560ff900", false, false),
+        ("eth_estimateGas", 1, "0x560ff90000", false, false),
+        ("eth_estimateGas", 1, "0x560ff900", true, false),
+    ] {
+        let mut packet = RequestPacket::Single(request(method, 1)?);
+        let mut reply = json!({"jsonrpc":"2.0", "id":id,
+            "error":{"code":3, "message":"execution reverted", "data":data}});
+        if submit {
+            packet = RequestPacket::Batch(vec![
+                request(method, 1)?,
+                request("eth_sendRawTransaction", 2)?,
+            ]);
+            reply = json!([{"jsonrpc":"2.0", "id":2, "result":"0x0"}, reply]);
+        }
+        let transport = service_fn(move |_: RequestPacket| -> TransportFut<'static> {
+            let raw = reply.to_string();
+            Box::pin(async move { Ok(serde_json::from_str(&raw).unwrap()) })
+        });
+        let p = ProviderBuilder::default().connect_client(RpcClient::new(transport, true));
+        let (p, ready) = hold(&p);
+        p.client().transport().clone().oneshot(packet).await?;
+        assert_eq!(ready.check_covered().is_ok(), valid, "{method} {id} {data} {submit}");
+        if submit {
+            assert_eq!(ready.evidence.covered.load(Ordering::SeqCst), 1);
+            assert_eq!(ready.evidence.sends.load(Ordering::SeqCst), 1);
+        }
+    }
+    Ok(())
 }

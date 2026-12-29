@@ -15,7 +15,11 @@ from publication import parse, provider_fixture
 from restart import compare
 
 HOST = "80c329cb947d78de99550c5c784c0299e05124cf"
-HOST_REVISIONS = (HOST, "e51744fafeca4759d9969d6d9a82ebe0cc60ee19")
+HOST_REVISIONS = (
+    HOST,
+    "e51744fafeca4759d9969d6d9a82ebe0cc60ee19",
+    "141167551bf9b35a76f2afef421a6f86ba464bc0",
+)
 MODULE = "ProofServiceTrace"
 Row = namedtuple("Row", "transient early event p h requests same included finalized "
                        "head checkpoint blocked")

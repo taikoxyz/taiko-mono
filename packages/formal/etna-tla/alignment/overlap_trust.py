@@ -166,17 +166,22 @@ def stage_race(client, pin):
     return target
 
 
-def build(client, pin):
-    stage_race(client, pin)
+def build_race(client, target):
     build_comet(client)
-    executable = build_test(client, "lander", "formal_trust")
+    executable = build_test(client, "lander", target)
     for name in ("estimate::holds_one_successful_estimate",
+                 "estimate::requires_matching_covered_estimate_without_submission",
                  "distinguishes_covered_range_from_other_reverts",
                  "requires_propagated_gas_exhaustion"):
         test = f"success::overlap_trust::{name}"
         if "1 passed" not in run([executable, "--exact", test], client):
             raise SystemExit(f"Missing landing check {test}")
     return executable
+
+
+def build(client, pin):
+    target = stage_race(client, pin)
+    return build_race(client, target.stem)
 
 
 def verify(jar, work, pin, binaries, traces):

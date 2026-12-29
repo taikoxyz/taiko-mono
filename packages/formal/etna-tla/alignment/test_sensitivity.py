@@ -21,8 +21,8 @@ class SensitivityTest(unittest.TestCase):
                 check.require_property(module, (check.HERE / f"{module}.cfg").read_text())
                 source = (check.HERE / f"{module}.tla").read_text()
                 changes = list(sensitivity.progress_changes(module))
-                extra = {"ProofSuccessTrace", "HostRestartTrace", "SameBlockTrace"}
-                self.assertEqual(len(changes), 3 if module in extra else 1)
+                counts = {"ProofSuccessTrace": 3, "HostRestartTrace": 3, "SameBlockTrace": 5}
+                self.assertEqual(len(changes), counts.get(module, 1))
                 for i, (_, old, new) in enumerate(changes):
                     mutated = edit(source, old, new)
                     self.assertEqual(fairness in mutated, i != 0)

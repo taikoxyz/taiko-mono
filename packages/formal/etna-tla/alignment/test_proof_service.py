@@ -55,27 +55,30 @@ class ProofServiceTest(unittest.TestCase):
                     proof_service.build_binaries(work, work, ("raiko2", "raiko2-sgx-service"))
 
     def test_only_the_selected_host_revision_can_supply_binaries(self):
-        original, alternate = proof_service.HOST_REVISIONS
+        original, *alternates = proof_service.HOST_REVISIONS
+        self.assertIn("141167551bf9b35a76f2afef421a6f86ba464bc0", alternates)
         with TemporaryDirectory() as directory, patch("proof_service.run") as run:
             root = Path(directory)
             with self.assertRaises(SystemExit):
                 proof_service.build_binaries(root, root, ("raiko2",), "main")
             run.assert_not_called()
             run.return_value = original
-            with self.assertRaises(SystemExit):
-                proof_service.build_binaries(root, root, ("raiko2",), alternate)
-            self.assertEqual(run.call_count, 1)
+            for alternate in alternates:
+                with self.subTest(revision=alternate), self.assertRaises(SystemExit):
+                    proof_service.build_binaries(root, root, ("raiko2",), alternate)
+            self.assertEqual(run.call_count, len(alternates))
             self.assertFalse((root / "host").exists())
 
     def test_both_drivers_keep_the_client_and_worker_pins_separate(self):
         import proof_success
-        original, alternate = proof_service.HOST_REVISIONS
+        choices = [([], proof_service.HOST)]
+        choices.extend((["--raiko2-revision", pin], pin) for pin in proof_service.HOST_REVISIONS)
         with TemporaryDirectory() as directory:
             jar = Path(directory, "tools.jar")
             jar.touch()
             args = ["compare", str(jar), "--raiko2-repo", directory, "--revision", "client"]
             for driver in (proof_service, proof_success):
-                for extra, revision in [([], original), (["--raiko2-revision", alternate], alternate)]:
+                for extra, revision in choices:
                     with (
                         self.subTest(driver=driver.__name__, revision=revision),
                         patch("sys.argv", args + extra),

@@ -1,7 +1,7 @@
-//! Two accounts estimate against one empty pool, then publish in a single L1 block.
+//! Compare gas estimates before and after a rival enters the pending block.
 use super::*;
 
-type BlockRow = [u64; 19];
+type BlockRow = [u64; 20];
 
 async fn account(f: &ContractFixture, rival: bool) -> Result<(Arc<Account>, estimate::Ready)> {
     let (provider, gate) = estimate::hold(&f.anvil.provider);
@@ -39,13 +39,14 @@ struct Pair<'a> {
     f: &'a ContractFixture,
     nodes: &'a ContractConsensus,
     prefix: u64,
-    rival_first: u64,
+    timing: u64,
     local: Arc<Account>,
     rival: Arc<Account>,
     initial: [u64; 2],
     // First transaction, original local receipt, original rival receipt.
     mined: [u64; 3],
     blocks: u64,
+    quote: u64,
     rows: Vec<BlockRow>,
 }
 
@@ -59,6 +60,27 @@ impl Pair<'_> {
         };
         let (head, checkpoint) = plateau(self.f, self.nodes, height).await?;
         let blocked = 1;
+        let providers = self.nodes.execution_providers(&self.f.l2);
+        ensure!(providers.len() == 4, "expected four execution peers");
+        let mut canonical = None;
+        for (i, provider) in providers.iter().enumerate() {
+            let tip =
+                provider.get_block_by_number(BlockNumberOrTag::Latest).await?.context("EL tip")?;
+            ensure!(
+                tip.header.number == head &&
+                    canonical.replace(tip.header.hash).is_none_or(|h| h == tip.header.hash),
+                "EL {i} disagrees at head {head}"
+            );
+            let at_two = if head == 2 {
+                tip
+            } else {
+                provider.get_block_by_number(2.into()).await?.context("EL block 2")?
+            };
+            ensure!(
+                at_two.header.number == 2 && at_two.header.hash == full.input.lastBlockHash,
+                "EL {i} disagrees with the original batch at height 2"
+            );
+        }
         // ContractFixture::checkpoint uses Provider::call, whose default is pending.
         // Pin both Inbox reads to the same mined block while transactions wait.
         let inbox = IEtnaInbox::new(self.f.inbox, p);
@@ -96,6 +118,18 @@ impl Pair<'_> {
                 "unexpected transaction pool at {event}: {pending:?}, mined {consumed:?}"
             );
         }
+        if event == 8 {
+            ensure!(pending == [0, 1] && consumed == [0, 0], "estimate without pending rival");
+        }
+        if self.quote == 2 {
+            ensure!(
+                pending[0] == 0 &&
+                    consumed[0] == 0 &&
+                    self.local.calls() == 1 &&
+                    self.local.counts.receipts.lock().unwrap().is_empty(),
+                "covered estimate submitted a transaction"
+            );
+        }
         if pending == [0, 0] {
             cut(self.f, self.nodes, included).await?;
         } else {
@@ -129,7 +163,7 @@ impl Pair<'_> {
         }
         self.rows.push([
             self.prefix,
-            self.rival_first,
+            self.timing,
             event,
             pending[0],
             pending[1],
@@ -147,39 +181,118 @@ impl Pair<'_> {
             blocked,
             self.blocks,
             simulated,
+            self.quote,
         ]);
         Ok(())
+    }
+
+    async fn admit(
+        &mut self,
+        full: &PreparedBatch,
+        index: usize,
+        release: oneshot::Sender<()>,
+        event: u64,
+    ) -> Result<()> {
+        release.send(()).map_err(|_| anyhow::anyhow!("estimate gate closed"))?;
+        let sender = [self.local.sender(), self.rival.sender()][index];
+        let expected = self.initial[index] + 1;
+        let p = &self.f.anvil.provider;
+        wait_until("pending landing nonce", WAIT, POLL, || async {
+            let nonce = p.get_transaction_count(sender).pending().await?;
+            Ok((nonce == expected).then_some(()))
+        })
+        .await?;
+        self.sample(event, 0, full).await
     }
 
     async fn queue(
         &mut self,
         full: &PreparedBatch,
-        local: estimate::Ready,
-        rival: estimate::Ready,
-    ) -> Result<(u64, u64, oneshot::Receiver<u64>)> {
-        let ((local_gas, a), (rival_gas, b)) = tokio::try_join!(local.first, rival.first)?;
-        self.sample(1, 0, full).await?;
-        let order = if self.rival_first == 1 { [(1, b), (0, a)] } else { [(0, a), (1, b)] };
-        for (index, (i, release)) in order.into_iter().enumerate() {
-            release.send(()).map_err(|_| anyhow::anyhow!("estimate gate closed"))?;
-            let sender = [self.local.sender(), self.rival.sender()][i];
-            let expected = self.initial[i] + 1;
-            let p = &self.f.anvil.provider;
-            wait_until("pending landing nonce", WAIT, POLL, || async {
-                let nonce = p.get_transaction_count(sender).pending().await?;
-                Ok((nonce == expected).then_some(()))
-            })
-            .await?;
-            self.sample(2 + index as u64, 0, full).await?;
+        start: oneshot::Sender<()>,
+        local: &mut estimate::Ready,
+        rival: oneshot::Sender<()>,
+    ) -> Result<u64> {
+        // Only timing 2 keeps SenderGate closed until the rival is pending.
+        let held = if self.timing == 2 {
+            ensure!(self.local.calls() == 0, "local estimate already started");
+            self.sample(1, 0, full).await?;
+            self.admit(full, 1, rival, 2).await?;
+            None
+        } else {
+            Some(rival)
+        };
+        start.send(()).map_err(|_| anyhow::anyhow!("sender gate closed"))?;
+        let (gas, release) = (&mut local.first).await?;
+        self.quote = 1;
+        if let Some(rival) = held {
+            self.sample(1, 0, full).await?;
+            let order = if self.timing == 0 {
+                [(0, release), (1, rival)]
+            } else {
+                [(1, rival), (0, release)]
+            };
+            for (i, (account, gate)) in order.into_iter().enumerate() {
+                self.admit(full, account, gate, 2 + i as u64).await?;
+            }
+        } else {
+            ensure!(self.prefix == 1, "local estimate accepted a covered range");
+            self.sample(8, 0, full).await?;
+            self.admit(full, 0, release, 3).await?;
         }
-        Ok((local_gas, rival_gas, local.retry))
+        Ok(gas)
+    }
+
+    async fn receipts(
+        &mut self,
+        height: u64,
+        local: Option<LandingReceipt>,
+        rival: LandingReceipt,
+    ) -> Result<()> {
+        let p = &self.f.anvil.provider;
+        let block = p.get_block_by_number(height.into()).await?.context("submission block")?;
+        let right =
+            p.get_transaction_receipt(rival.transaction_hash).await?.context("rival receipt")?;
+        self.blocks = 1 + u64::from(local.is_some_and(|r| r.block_number != rival.block_number));
+        ensure!(
+            self.blocks == 1 &&
+                rival.block_number == height &&
+                right.block_hash == Some(block.header.hash) &&
+                block.transactions.hashes().count() == 1 + usize::from(local.is_some()),
+            "unexpected canonical submission block"
+        );
+        let (first, status) = if let Some(local) = local {
+            let left = p
+                .get_transaction_receipt(local.transaction_hash)
+                .await?
+                .context("local receipt")?;
+            ensure!(
+                left.block_hash == right.block_hash &&
+                    local.transaction_hash != rival.transaction_hash,
+                "not two distinct attempts in one canonical block"
+            );
+            let first = match (left.transaction_index, right.transaction_index) {
+                (Some(0), Some(1)) => 1,
+                (Some(1), Some(0)) => 2,
+                indices => bail!("wrong transaction indices: {indices:?}"),
+            };
+            (first, classify(self.f, local).await?)
+        } else {
+            ensure!(right.transaction_index == Some(0), "wrong sole rival index");
+            (2, 0)
+        };
+        ensure!(
+            first == 1 + u64::from(self.timing != 0),
+            "actual order differs from release order"
+        );
+        self.mined = [first, status, classify(self.f, rival).await?];
+        Ok(())
     }
 
     async fn race(
         &mut self,
         observed: Arc<Observer>,
         signer: Address,
-        local_gate: estimate::Ready,
+        mut local_gate: estimate::Ready,
         rival_gate: estimate::Ready,
     ) -> Result<()> {
         let p = &self.f.anvil.provider;
@@ -235,59 +348,72 @@ impl Pair<'_> {
             early = &mut step => bail!("runner returned before estimate: {early:?}"),
         };
         ensure!(job == full && answer == proof, "job changed before estimation");
-        start.send(()).map_err(|_| anyhow::anyhow!("sender gate closed"))?;
 
-        // Drive both senders until the chosen transaction order is visible in the pool.
         let rival = self.rival.clone();
         let mut competing = Box::pin(rival.land(&other, &bytes));
-        let (gas, other_gas, retry) = tokio::select! {
-            queued = self.queue(&full, local_gate, rival_gate) => queued?,
-            early = &mut step => bail!("runner returned before mining: {early:?}"),
+        let (other_gas, release) = tokio::select! {
+            ready = rival_gate.first => ready?,
+            early = &mut competing => bail!("missing rival estimate: {early:?}"),
+        };
+        let gas = tokio::select! {
+            queued = self.queue(&full, start, &mut local_gate, release) => Some(queued?),
             early = &mut competing => bail!("rival returned before mining: {early:?}"),
+            early = &mut step => {
+                let error = early.err().context("runner succeeded before mining")?;
+                ensure!(
+                    (self.prefix, self.timing) == (2, 2) && self.quote == 0 && error.is_retryable() &&
+                        matches!(&error, LanderError::Transaction(msg)
+                            if msg == "a pending landing already covers the batch"),
+                    "unexpected estimate error: {error:?}"
+                );
+                local_gate.check_covered()?;
+                self.quote = 2;
+                self.sample(8, 4, &full).await?;
+                None
+            }
         };
         ensure!(p.get_block_number().await? == base, "L1 advanced before release");
         mine_l1_blocks(p, 1).await?;
-        let (result, other_result) = tokio::join!(step, competing);
-        other_result?;
-        let [a, b] = self.initial;
-        let local = mined_attempt(self.f, &self.local, &full, &proof, 1, a, Some(gas)).await?;
-        let rival = mined_attempt(self.f, &rival, &other, &bytes, 1, b, Some(other_gas)).await?;
-        // Keep the original pair in the observation even after a retry.
-        self.blocks = 1 + u64::from(local.block_number != rival.block_number);
-        let block = p.get_block_by_number((base + 1).into()).await?.context("paired block")?;
-        let left =
-            p.get_transaction_receipt(local.transaction_hash).await?.context("local receipt")?;
-        let right =
-            p.get_transaction_receipt(rival.transaction_hash).await?.context("rival receipt")?;
-        ensure!(
-            self.blocks == 1 &&
-                local.block_number == base + 1 &&
-                left.block_hash == Some(block.header.hash) &&
-                right.block_hash == left.block_hash &&
-                local.transaction_hash != rival.transaction_hash &&
-                block.transactions.hashes().count() == 2,
-            "not two distinct attempts in one canonical block"
-        );
-        let first = match (left.transaction_index, right.transaction_index) {
-            (Some(0), Some(1)) => 1,
-            (Some(1), Some(0)) => 2,
-            indices => bail!("wrong transaction indices: {indices:?}"),
+        let result = if gas.is_some() {
+            let (result, other_result) = tokio::join!(step, competing);
+            other_result?;
+            result
+        } else {
+            // The original step already returned a retryable estimate error.
+            // Once the rival is mined, reconciliation must discard that job.
+            drop(step);
+            competing.await?;
+            tokio::select! {
+                result = runner.step() => result,
+                _ = proofs.recv() => bail!("covered job requested another proof"),
+                _ = sends.recv() => bail!("covered job attempted another send"),
+            }
         };
-        ensure!(first == self.rival_first + 1, "actual order differs from release order");
-        self.mined = [first, classify(self.f, local).await?, classify(self.f, rival).await?];
+        let [a, b] = self.initial;
+        let local = if let Some(gas) = gas {
+            Some(mined_attempt(self.f, &self.local, &full, &proof, 1, a, Some(gas)).await?)
+        } else {
+            None
+        };
+        let rival = mined_attempt(self.f, &rival, &other, &bytes, 1, b, Some(other_gas)).await?;
+        self.receipts(base + 1, local, rival).await?;
         let outcome = match (self.mined, self.prefix, result) {
             ([1, 1, 2], _, Ok(StepOutcome::Settled)) | ([2, 1, 1], 1, Ok(StepOutcome::Settled)) => {
                 1
             }
-            ([2, 2, 1], 2, Ok(StepOutcome::Rebuild)) => 2,
+            ([2, 0 | 2, 1], 2, Ok(StepOutcome::Rebuild)) => 2,
             ([2, 3, 1], 1, Err(error))
-                if error.is_retryable() &&
+                if self.timing == 1 &&
+                    error.is_retryable() &&
                     matches!(&error, LanderError::Transaction(msg) if msg == "it reverted in its block") =>
             {
                 3
             }
             unexpected => bail!("unexpected paired outcome: {unexpected:?}"),
         };
+        if self.quote == 2 {
+            local_gate.check_covered()?;
+        }
         self.sample(4, outcome, &full).await?;
 
         if outcome == 3 {
@@ -298,8 +424,15 @@ impl Pair<'_> {
             anvil_request::<serde_json::Value>(p, "evm_setAutomine", serde_json::json!([true]))
                 .await?;
             let tip = p.get_block_number().await?;
-            let (outcome, limit) =
-                retry_current(&mut runner, &mut proofs, &mut sends, &full, &proof, retry).await?;
+            let (outcome, limit) = retry_current(
+                &mut runner,
+                &mut proofs,
+                &mut sends,
+                &full,
+                &proof,
+                local_gate.retry,
+            )
+            .await?;
             let sent =
                 mined_attempt(self.f, &self.local, &full, &proof, 2, a + 1, Some(limit)).await?;
             ensure!(
@@ -323,11 +456,11 @@ impl Pair<'_> {
 }
 
 async fn replay(
-    (prefix, rival_first): (u64, u64),
+    (prefix, timing): (u64, u64),
     f: &ContractFixture,
     nodes: &mut ContractConsensus,
 ) -> Result<Vec<BlockRow>> {
-    ensure!(matches!(prefix, 1 | 2) && rival_first <= 1, "invalid paired submission schedule");
+    ensure!(matches!(prefix, 1 | 2) && timing <= 2, "invalid paired submission schedule");
     with_worker(f, nodes, 2, None, async |f, nodes, signer, observed, _worker, _host| {
         let (local, local_gate) = account(f, false).await?;
         let (rival, rival_gate) = account(f, true).await?;
@@ -341,12 +474,13 @@ async fn replay(
             f,
             nodes,
             prefix,
-            rival_first,
+            timing,
             local,
             rival,
             initial,
             mined: [0; 3],
             blocks: 0,
+            quote: 0,
             rows: Vec::new(),
         };
         tokio::time::timeout(4 * WAIT, pair.race(observed, signer, local_gate, rival_gate))
@@ -360,7 +494,7 @@ async fn replay(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn native() -> Result<()> {
-    exercise(&[(1, 0), (2, 1)], replay).await
+    exercise(&[(1, 0), (2, 1), (2, 2)], replay).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

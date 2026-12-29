@@ -55,29 +55,34 @@ Packet(lo,hi) ==
 
 \* LAND-6.1. The proof authenticates the original packet. The verifier
 \* also binds the execution generation and the stored parent hashes.
-VerdictAtL1(proof, tx, writable) ==
+VerdictFor(proof, tx, writable, height, ledger) ==
     LET lo == tx.parent.height
         hi == tx.tip.height
-    IN IF hi <= Frontier THEN "settled"
-           ELSE IF lo < inbox.start \/ lo > Frontier THEN "range"
-           ELSE IF lo \notin DOMAIN inbox.records THEN "missing"
+    IN IF hi <= height THEN "settled"
+           ELSE IF lo < ledger.start \/ lo > height THEN "range"
+           ELSE IF lo \notin DOMAIN ledger.records THEN "missing"
            ELSE IF Len(tx.leaves) # hi-lo-1 THEN "count"
-           ELSE IF Frontier > lo /\ tx.leaves[Frontier-lo] # inbox.records[Frontier].leaf
+           ELSE IF height > lo /\ tx.leaves[height-lo] # ledger.records[height].leaf
                 THEN "frontier"
-           ELSE IF proof.generation # inbox.generation
-                   \/ proof.parent # inbox.records[lo].leaf \/ proof # tx THEN "proof"
+           ELSE IF proof.generation # ledger.generation
+                   \/ proof.parent # ledger.records[lo].leaf \/ proof # tx THEN "proof"
            ELSE IF ~writable THEN "signal"
            ELSE "ok"
 
-\* A test that mines several transactions together supplies one shared L1 pin.
-\* Other schedules retain their original distinct view for each new tip.
-SettleAtPin(tip, pin) ==
+VerdictAtL1(proof, tx, writable) == VerdictFor(proof, tx, writable, Frontier, inbox)
+
+\* A pending estimate can see the effect of a queued landing without
+\* changing the stored records or advancing the included checkpoint.
+AfterLanding(tip) ==
     LET h == tip.height
         entry == [parent |-> Frontier, generation |-> inbox.generation, leaf |-> tip]
-    IN /\ inbox' = [inbox EXCEPT !.signal = Signal(tip),
-                     !.records = [i \in DOMAIN @ \cup {h} |->
-                                    IF i = h THEN entry ELSE @[i]]]
-       /\ c' = [c EXCEPT !.included = Header(h, tip.el, pin)]
+    IN [inbox EXCEPT !.signal = Signal(tip),
+           !.records = [i \in DOMAIN @ \cup {h} |-> IF i = h THEN entry ELSE @[i]]]
+
+\* The two transactions in one L1 block share a pin.
+SettleAtPin(tip, pin) ==
+    /\ inbox' = AfterLanding(tip)
+    /\ c' = [c EXCEPT !.included = Header(tip.height, tip.el, pin)]
 
 Settle(tip) == SettleAtPin(tip, 102 + (tip.height - 41))
 

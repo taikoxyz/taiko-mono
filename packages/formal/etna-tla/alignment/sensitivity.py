@@ -94,6 +94,12 @@ SUITES = {
         ("put the second sender in the pool first", 'THEN 1+rivalFirst ELSE 2-rivalFirst',
          'THEN 2-rivalFirst ELSE 1+rivalFirst'),
         ("report the pool as included", "result,Frontier'-40", "result,Simulated'"),
+        ("report a quote before the rival enters the pool", "IF timing = 2 THEN 0 ELSE 1",
+         "1"),
+        ("estimate against the mined view", "VerdictFor(bids[1],bids[1],TRUE,rival.height,AfterLanding(rival))",
+         "VerdictAtL1(bids[1],bids[1],TRUE)"),
+        ("count an estimate refusal as a paid revert", "Sample(8,4)", "Sample(8,3)"),
+        ("omit the rebuild decision after rechecking", "Sample(4,2)", "Sample(4,0)"),
         ("hide the pending view", "blocks',Simulated'", "blocks',Frontier'-40"),
         ("lose a consumed nonce", "consumed' = [consumed EXCEPT ![who] = @+1]",
          "consumed' = consumed"),
@@ -428,6 +434,8 @@ def progress_changes(module):
             r'/\ (phase = "down" \/ (phase = "offline" /\ mode = 3))')
         yield "never resubmit after timeout", r'/\ phase = "expired"', r'/\ FALSE'
     if module == "SameBlockTrace":
+        yield "never estimate against the pool", r'/\ phase = "estimateLocal"', r'/\ FALSE'
+        yield "never reconcile the refused job", r'/\ phase = "recheck"', r'/\ FALSE'
         yield "never execute the second transaction", r'/\ phase = "inside" /\ UNCHANGED', (
             r'/\ FALSE /\ UNCHANGED')
         yield "never retry with a fresh estimate", r'/\ phase = "retry"', r'/\ FALSE'

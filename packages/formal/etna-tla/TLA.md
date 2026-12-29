@@ -580,7 +580,7 @@ The [lockfile](https://github.com/taikoxyz/raiko2/blob/80c329cb947d78de99550c5c7
 pins taiko-mono at `af50798bf4`. The client's `--revision` selects the
 client, test harness and contracts. Keep the worker's own lockfile intact.
 Use the two revision options together to reproduce the
-[second pairing](COVERAGE.md#native-worker-restarts). They also work with
+[other version pairs](COVERAGE.md#native-worker-restarts). They also work with
 the refusal and overlapping publication comparisons.
 
 ```sh
@@ -673,7 +673,7 @@ The competing send uses the same returned proof.
 
 Run this [comparison](alignment/host_restart.py) with the
 [native worker setup](#who-publishes-a-successful-worker-result).
-Use [both version options](COVERAGE.md#native-worker-restarts) for the second pair.
+Use [both version options](COVERAGE.md#native-worker-restarts) for the newer client.
 
 ```sh
 python3 alignment/host_restart.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
@@ -789,9 +789,10 @@ Read [the trace](alignment/OverlapTrustTrace.tla) alongside
 4. With `cut = 2` and `late = 1`, event 7 samples the
    [estimate error](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/tx.rs#L147-L161)
    before another [step on the same runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L174).
-   Check that both the account's pending and latest nonces stay fixed.
-   No second proof request or send follows. Event 4 records the
-   completed decision in all cases.
+   The [RPC observer](alignment/estimate.rs) requires a single matching
+   `AlreadySettled()` response to `eth_estimateGas` and no local
+   `eth_send*` request. Both pending and latest nonces stay fixed.
+   No second proof request follows. Event 4 records the completed decision.
 5. With `late = 2`, check the original estimate against the gas limit
    in the local transaction. The rival receipt precedes it by at least
    one L1 block. The local sender consumes one nonce even when its
@@ -850,61 +851,81 @@ and the [same revision pairs](COVERAGE.md#native-worker-restarts).
 python3 alignment/same_block.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
 ```
 
-The [local runner](alignment/same_block.rs) has a job for (0, 2].
-The rival sends the same proof or gets a separate proof for (0, 1].
-Both senders receive gas estimates against an empty pool. The fixture
-[holds the replies](alignment/estimate.rs) and releases them one at a time.
-Only the disposable Anvil miner uses FIFO ordering. The comparison
-checks both signed gas limits, the two distinct transactions, their
-canonical block hash and receipt indices 0 and 1.
+The [fixture](alignment/same_block.rs) gives the local runner a job
+for (0, 2]. The rival uses the same proof or gets a separate proof
+for (0, 1]. Both accounts use the stock gas estimator. The test varies
+when the local sender requests its estimate and [holds a successful
+RPC response](alignment/estimate.rs) until the sender can proceed.
+Only the disposable Anvil miner uses FIFO ordering.
 
-| First sender | Rival tip | Local receipt   | Rival receipt   | Local decision        |
-| ------------ | --------: | --------------- | --------------- | --------------------- |
-| Local        |    1 or 2 | Success         | Already settled | Settled               |
-| Rival        |         2 | Already settled | Success         | Rebuild               |
-| Rival        |         1 | Success         | Success         | Settled with parent 1 |
-| Rival        |         1 | Out of gas      | Success         | Retry the same job    |
+| `timing` | Rival tip | First in pool | Local decision                                    | Local nonces spent |
+| -------: | --------: | ------------- | ------------------------------------------------- | -----------------: |
+|        0 |    1 or 2 | Local         | Settle, then the rival reverts                    |                  1 |
+|        1 |         2 | Rival         | Rebuild after the local transaction reverts       |                  1 |
+|        1 |         1 | Rival         | Retry after the local transaction runs out of gas |                  2 |
+|        2 |         1 | Rival         | Both land in the same block                       |                  1 |
+|        2 |         2 | Rival         | Wait after a refused estimate, then rebuild       |                  0 |
 
-In [the model](alignment/SameBlockTrace.tla), `MineFirst` and `MineSecond`
-share an L1 pin. Only the second transaction can read the intermediate
-state. No observation, app step or finality update can occur between
-them. A retry uses a later pin. TLC exports five histories for four
-inputs. It leaves gas arithmetic to execution. The [driver](alignment/same_block.py)
-passes only the rival tip and order to Rust. The first local receipt
-selects the path to compare when the prefix lands first. Both local
-runs took the retry path. Two successes in the same block remain
-a model outcome.
+For 0 and 1 both estimates see an empty pool. For 2 the rival has
+already entered the pool when the local sender requests an estimate.
+In [the model](alignment/SameBlockTrace.tla), `EstimateLocal` evaluates
+the full batch against the records the rival would leave behind.
+[The same rule](Settlement.tla) evaluates the actual transaction later.
+A pending estimate cannot change the stored records.
 
-Read the 19 columns in groups.
+[LAND-6.1-2 through LAND-6.1-8](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L285)
+keep the original proof and blobs valid when the checkpoint advances
+to a matching interior leaf. The gas limit is a separate question.
+A new transaction can use that proof with a fresh estimate and nonce.
 
-1. `prefix rival_first event` identify the run and sample. Events
-   1–3 follow both estimates and then each admission to the pool.
-   `pending rival_pending` count outstanding nonces. The last column
-   `simulated` reads the pending Inbox explicitly. For a prefix queued
-   first it already reports 1 at event 2. The canonical `included`
-   value at the latest block hash is still 0.
-2. Event 4 follows mining. Both `nonce rival_nonce` increase by one
-   even if a call reverted. `first` identifies the sender at index 0
-   (1 local, 2 rival). `local rival` keep the original receipts.
-   The codes are 0 before mining, 1 for success, 2 for
-   `AlreadySettled()` and 3 for traced gas exhaustion. `blocks`
-   counts distinct blocks containing the original pair.
-3. `outcome` records the runner decision (0 between decisions,
-   1 settled, 2 rebuild, 3 retryable revert). For a retry, event 5
-   waits for the prefix to become final. Event 6 checks the next
-   nonce, a fresh estimate, unchanged proof and blob hashes, and
-   `included finalized parent = 2 1 1`. The prefix record must still
-   match the intermediate leaf of the full batch.
-4. At each sample `head checkpoint` must agree across all four apps.
-   Each Comet node and the first EL must reach that height. The
-   [sampler](alignment/proof_service.rs) requires at least one app to
-   report backpressure for `blocked = 1`. Event 7 requires finality at
+`MineFirst` and `MineSecond` share an L1 pin. No observation, app
+step or finality update can occur between them. The fixture verifies
+the canonical hash, transaction count, receipt indices, nonces and
+signed gas limits. A retry uses a later pin. TLC exports seven
+histories for six inputs. It leaves gas arithmetic to execution.
+The [driver](alignment/same_block.py) supplies only the rival tip
+and timing. For timing 1 and a one-block prefix it selects the trace
+by the first local receipt. TLC also permits that estimate to suffice.
+The table describes the outcomes observed in the local runs.
+
+Read the 20 columns in groups.
+
+1. `prefix timing event` identify the run and sample. Events 1–3
+   show the empty pool and successive admissions. `pending rival_pending`
+   count outstanding nonces. At event 2, a pending prefix already
+   gives `simulated = 1`, but the canonical `included` value read at
+   the latest block hash is still 0.
+2. Timing 2 inserts event 8 after event 2. `quote` retains the first
+   local estimate result (0 absent, 1 accepted, 2 already covered).
+   For rival tip 2, the [RPC observer](alignment/estimate.rs) checks
+   the failed `eth_estimateGas` response ID and exact `AlreadySettled()`
+   data. The [sender](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/tx.rs#L147-L156)
+   reports a retryable error. The observer counts zero local `eth_send*`
+   requests. Only the rival is mined and there is no event 3.
+   On the next step the [runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L174)
+   checks the retained job and returns `Rebuild` without a new proof.
+3. Event 4 follows mining. `nonce rival_nonce` include each mined
+   revert. `first` identifies the sender at index 0 (1 local, 2 rival).
+   `local rival` keep the original receipts (0 absent, 1 success,
+   2 already settled, 3 traced gas exhaustion). `blocks` counts
+   distinct blocks containing the original submissions.
+4. `outcome` records the runner decision (0 between decisions,
+   1 settled, 2 rebuild, 3 retryable revert, 4 estimate refused).
+   If gas ran out, event 5 waits for the prefix to become final.
+   Event 6 checks the next nonce, a fresh estimate, unchanged proof
+   and blob hashes, and `included finalized parent = 2 1 1`. The
+   prefix record must match the intermediate leaf of the full batch.
+5. All four apps must agree on `head checkpoint`. Each Comet node
+   and EL must reach that height. The four ELs must agree on the
+   head hash and on the hash at height 2 from the original batch.
+   The [sampler](alignment/proof_service.rs) requires at least one app
+   to report backpressure for `blocked = 1`. Event 7 requires finality at
    2, adoption of that checkpoint and a height of 4.
 
 This comparison fixes miner ordering and the local finality schedule.
 It makes no prediction about public mempools or the frequency of a
-retry. Under weak fairness, `BlockProgress` checks that two queued
-transactions eventually lead to the final sample in this schedule.
+retry. Under weak fairness, `BlockProgress` checks that a run reaches
+the final sample once the senders reach the empty pool.
 
 #### When the new key list is missing
 

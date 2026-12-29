@@ -80,9 +80,11 @@ They reached 4 once 2 was final and anchored.
 
 **Can a queued transaction already look settled?** In the
 [same-block comparison](TLA.md#can-two-landings-share-one-l1-block),
-the pending Inbox shows 1 after the rival queues a prefix. Read the
-Inbox at the latest mined hash and it still shows 0. After mining,
-both accounts have spent one nonce, even if one call reverted.
+the pending Inbox shows 1 after the rival queues a prefix. The latest
+mined hash still gives 0. Estimating now lets both senders land in
+one block. If the rival queued the entire batch, the local estimate
+fails and the sender spends no nonce. Compare the same race with
+an earlier estimate, where a mined revert costs one nonce.
 
 **Can the same two nodes actually sign and commit after the pause?**
 In a [separate run](TLA.md#can-both-nodes-sign-after-the-pause), B receives A's signed

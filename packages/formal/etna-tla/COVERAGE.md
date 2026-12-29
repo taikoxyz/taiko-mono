@@ -287,7 +287,7 @@ three rival heights. The same runner reaches the third job in each case.
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
 runs with the default client `7de6b358ee` and host `80c329cb94`.
-To run the second pair, set both revisions explicitly.
+For the newer client, set both revisions explicitly.
 
 ```sh
 python3 alignment/proof_success.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces \
@@ -295,34 +295,51 @@ python3 alignment/proof_success.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO"
   --raiko2-revision e51744fafeca4759d9969d6d9a82ebe0cc60ee19
 ```
 
-Both host lockfiles use `etna-core` from `af50798bf4`. The newer client
+To repeat with host `141167551b`, leave the client unchanged and
+pass `--raiko2-revision 141167551bf9b35a76f2afef421a6f86ba464bc0`.
+This host [reuses the registered SGX client](https://github.com/taikoxyz/raiko2/blob/141167551bf9b35a76f2afef421a6f86ba464bc0/bin/raiko2/src/server/state/etna.rs#L61-L73).
+The fixture uses loopback HTTP and leaves the
+[optional TLS settings](https://github.com/taikoxyz/raiko2/blob/141167551bf9b35a76f2afef421a6f86ba464bc0/crates/prover/src/gaiko2/mod.rs#L73-L79)
+unset. It does not exercise mutual TLS.
+
+All three host lockfiles use `etna-core` from `af50798bf4`. The newer client
 normally requests two proofs. This comparison selects its single SGX
 path explicitly. The [paired task comparison](#client-transport-and-paired-proof-tasks)
 checks the two-request path separately.
 
-For each pair TLC drives 8 histories with 80 observations. Rust supplies
-8 more with 80 observations. TLC rejects 1,456 altered histories, including
-swapping the two retry mechanisms while keeping both receipts. Both
-paths retain the full prepared batch across an intervening L1 block.
-The host and runner stay up while the native worker is offline.
+Each row below uses the three pairs above. The direction columns give
+histories / observations per pair. The last column counts altered Rust
+histories that TLC rejected on the reverse pass. The first row uses
+controlled worker replies. The other four run the native development
+worker. To repeat a row, substitute its script in the command above.
 
-[The lander deadline comparison](TLA.md#what-if-the-lander-times-out-first)
-keeps the worker running and optionally restarts the host. In each pair,
-TLC supplies two inputs with 13 observations. Rust supplies two others
-with 14 observations. TLC rejects 241 changed histories. A new host
-with an empty memory store needs another worker POST only when
-the original batch is still active.
+| Schedule                                                                                                                                                 | TLC to Rust | Rust to TLC | Rejected |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------: | ----------: | -------: |
+| [Worker refusal](TLA.md#what-happens-when-the-worker-refuses-even-one-block) · [proof_service.py](alignment/proof_service.py)                            |      2 / 22 |      2 / 22 |      286 |
+| [Two jobs and a worker restart](TLA.md#who-publishes-a-successful-worker-result) · [proof_success.py](alignment/proof_success.py)                        |      8 / 80 |      8 / 80 |    1,456 |
+| [Lander deadline and host restart](TLA.md#what-if-the-lander-times-out-first) · [host_restart.py](alignment/host_restart.py)                             |      2 / 13 |      2 / 14 |      241 |
+| [Competing landing and app restart](TLA.md#which-checkpoint-survives-a-competing-landing-and-a-restart) · [overlap_trust.py](alignment/overlap_trust.py) |      6 / 34 |      6 / 34 |      629 |
+| [Two senders in one block](TLA.md#can-two-landings-share-one-l1-block) · [same_block.py](alignment/same_block.py)                                        |      3 / 18 |      3 / 15 |      326 |
 
-[Two senders in one block](TLA.md#can-two-landings-share-one-l1-block)
-use the same two version pairs. Each pair covers two TLC inputs with
-12 observations and two independent Rust inputs with 10 observations.
-TLC rejects 206 altered histories. The local transaction ran out of gas
-behind a one-block prefix and succeeded on retry. The alternative with
-two successful transactions is covered only in the model.
+The 332 observations in these 42 histories agree across the three
+pairs. The comparison uses the projected fields. Individual runs check
+the gas estimate against the signed transaction where applicable.
+Gas amounts, wall time and signatures can differ across runs.
+
+- The host and lander stay up during a worker restart. When the response
+  is lost, both retry paths retain the full batch across an intervening
+  L1 block. Swapping the retry paths changes the trace even when both
+  receipts stay the same.
+- After the lander times out, restarting the host with an empty memory
+  store requires another worker POST only if the batch is still active.
+- Estimating after a pending prefix lets both transactions succeed in
+  one block. A pending full batch costs the local sender no nonce.
+  An earlier estimate against an empty pool needed a retry behind the
+  prefix in these runs.
 
 The [newer client](#client-transport-and-paired-proof-tasks)
-defaults to SGX and SP1. The [pinned host](https://github.com/taikoxyz/raiko2/blob/e51744fafeca4759d9969d6d9a82ebe0cc60ee19/bin/raiko2/src/server/handlers/proof_api/v4/etna.rs#L66-L68)
-accepts only SGX for Etna. These native comparisons use a development
+defaults to SGX and SP1. The [Etna endpoint](https://github.com/taikoxyz/raiko2/blob/141167551bf9b35a76f2afef421a6f86ba464bc0/bin/raiko2/src/server/handlers/proof_api/v4/etna.rs#L66-L68)
+still accepts only SGX. These native comparisons use a development
 verifier that permits the single proof. Restart during two pending
 tasks needs a host that accepts both proof types.
 
@@ -390,21 +407,22 @@ A syntax error, a timeout or a different violation fails the check.
 | OverlapTrustTrace    |      15 | Lose the first failed receipt on retry       | `OverlapOrder`     |
 | ProofSuccessTrace    |      13 | Reuse the expired host task                  | `SuccessOrder`     |
 | HostRestartTrace     |      10 | Keep a task across an in-memory restart      | `HostOrder`        |
-| SameBlockTrace       |      13 | Advance the L1 pin inside one block          | `BlockOrder`       |
+| SameBlockTrace       |      17 | Advance the L1 pin inside one block          | `BlockOrder`       |
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 211 changes exercise 30 projections. The 32 baseline runs include
+These 215 changes exercise 30 projections. The 32 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-Fifteen additional checks target progress. Nine remove weak fairness
-across seven trace modules, including both replay policies. Six keep
+Seventeen additional checks target progress. Nine remove weak fairness
+across seven trace modules, including both replay policies. Eight keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
-a host restart, retirement of a covered batch, execution of the second
+a host restart, retirement of a covered batch, estimation against the
+pending pool, rechecking after a refusal, execution of the second
 transaction in a block or retry after a failed receipt.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
