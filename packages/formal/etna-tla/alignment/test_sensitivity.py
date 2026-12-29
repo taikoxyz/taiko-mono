@@ -67,7 +67,22 @@ class SensitivityTest(unittest.TestCase):
                 patch("sensitivity.probe") as probe:
             sensitivity.main()
         self.assertEqual([call.args[1:] for call in probe.call_args_list],
-                         [(name, suite[0]) for name, suite in SUITES.items()])
+                         [(name, suite[0]) for name, suite in SUITES.items()] + [
+                             ("PersistenceTrace", "InitialPersistence"),
+                             ("PromotionTrace", "InitialPromotion"),
+                         ])
+
+    def test_replay_exports_require_completed_temporal_checks(self):
+        output = '"ETNA <<<<1>>>>"\nModel checking completed. No error has been found.'
+        with patch("sensitivity.subprocess.run") as run, patch("check.run", return_value=output):
+            run.return_value.returncode = 0
+            run.return_value.stdout = output
+            for module, scenario in [("PersistenceTrace", "Persistence"),
+                                     ("PromotionTrace", "InitialPromotion")]:
+                with self.assertRaisesRegex(SystemExit, "temporal"):
+                    sensitivity.probe(Path("tools.jar"), module, scenario)
+                with self.assertRaisesRegex(SystemExit, "temporal"):
+                    check.tlc(Path("tools.jar"), scenario, module=module)
 
     def test_only_a_clean_run_with_an_export_is_a_baseline(self):
         done = "Model checking completed. No error has been found."

@@ -1,5 +1,5 @@
 ------------------------- MODULE RejoinTrace -------------------------
-EXTENDS SignHistory, RosterPower, RecoveryRules, FiniteSets, TLC, TraceData, ShutdownSample
+EXTENDS SignHistory, RosterPower, RecoveryRules, FiniteSets, TLC, TraceData, ShutdownSample, BlockPersistence
 VARIABLES mode, r, history
 
 \* Keep all distances needed by the launcher and the two-block bootstrap.
@@ -45,6 +45,7 @@ TraceInit ==
     /\ mode \in 1..8
     /\ r = [stage |-> "old", generation |-> 0, domain |-> 0, peer |-> "none",
             head |-> 3, comet |-> 3,
+            disk |-> BeforeBlock(1,1), signal |-> FALSE,
             nonce |-> 0, start |-> 0, file |-> [g \in 0..2 |-> IF g = 0 THEN 3 ELSE 0],
             floor |-> 0, ready |-> FALSE, owner |-> FALSE, key |-> FALSE,
             wal |-> 0, vote |-> 0, votes |-> {}, settled |-> Cut]
@@ -140,7 +141,8 @@ MatchTarget ==
     /\ UNCHANGED history
 Observe ==
     /\ r.stage = "trusted"
-    /\ r' = [r EXCEPT !.stage = "observer", !.key = CanLoad]
+    /\ r' = [r EXCEPT !.stage = "observer", !.key = CanLoad,
+             !.disk = BeforeBlock(r.start+1,PendingHeight)]
     /\ Emit(3)
 
 \* After replay the tracked key is one of exactly three online. In a
@@ -162,15 +164,44 @@ Confirm ==
                 !.head = h, !.comet = h, !.vote = 2, !.file[r.domain] = h,
                 !.wal = 0, !.votes = {}]
     /\ Emit(IF r.stage = "restored" THEN 4 ELSE 6)
-SyncSignedHeight ==
+\* Only refine the block that lets a rebuilt observer load its key.
+\* r.comet is the block store. r.disk.state can still be zero when
+\* the launcher's /status poll sees the newly committed head.
+StorePending ==
     /\ r.stage = "observer" /\ Decides(r.votes)
-    /\ r' = [r EXCEPT !.stage = "synced", !.comet = PendingHeight,
-             !.head = PendingHeight, !.votes = {}]
+    /\ r' = [r EXCEPT !.stage = "stored", !.comet = PendingHeight,
+             !.disk = WriteBlock(@,PendingHeight), !.votes = {}]
     /\ UNCHANGED history
+StoreResponse ==
+    /\ r.stage = "stored"
+    /\ r' = [r EXCEPT !.stage = "responded", !.disk = WriteResponse(@)]
+    /\ UNCHANGED history
+CommitPending ==
+    /\ r.stage = "responded"
+    /\ r' = [r EXCEPT !.stage = "synced", !.head = PendingHeight, !.disk = WriteApplication(@)]
+    /\ UNCHANGED history
+SavePending ==
+    /\ r.stage = "synced"
+    /\ r' = [r EXCEPT !.stage = "saved", !.disk = WriteConsensus(@)]
+    /\ UNCHANGED history
+SignalKey ==
+    /\ r.stage \in {"synced","saved"} /\ ~r.signal /\ CanLoad
+    /\ r' = [r EXCEPT !.signal = TRUE]
+    /\ UNCHANGED history
+\* The restart checks the gate again and writes the ownership record
+\* before NewNode. Here key means a running signer, not the startup gauge.
+OpenPending ==
+    /\ r.stage \in {"synced","saved"} /\ r.signal /\ CanLoad
+    /\ r' = [r EXCEPT !.stage = "opening", !.owner = TRUE]
+    /\ UNCHANGED history
+InitialReplay == TraceScenario = "InitialPromotion"
+PendingReplay == DiskHandshake(r.disk, IF InitialReplay THEN r.start+1 ELSE 1)
 Reopen ==
-    /\ r.stage = "synced" /\ CanLoad
-    /\ r' = [r EXCEPT !.stage = "joined", !.key = TRUE, !.owner = TRUE]
-    /\ Emit(4)
+    /\ r.stage = "opening"
+    /\ LET h == PendingReplay
+       IN /\ r' = [r EXCEPT !.stage = IF h.result = 1 THEN "joined" ELSE "blocked",
+                    !.disk = h.disk, !.key = (h.result = 1)]
+          /\ IF h.result = 1 THEN Emit(4) ELSE UNCHANGED history
 Leave ==
     /\ r.stage = "joined" /\ Decides(Team)
     /\ \E last \in r.file[r.domain]..(Stopped+1) :
@@ -190,13 +221,16 @@ Land ==
     /\ r' = [r EXCEPT !.stage = "landed", !.settled = r.head]
     /\ Emit(7)
 
-TraceNext ==
+RejoinStep ==
     /\ UNCHANGED mode
     /\ Recover \/ Install \/ Open \/ Prefix \/ Prevote \/ Stop
           \/ FinishPrefix \/ SeeCheckpoint \/ CancelAuthorization \/ HaltPeer \/ ClosePeer
           \/ Recheck \/ Replay \/ Replace \/ LandPrefix
-          \/ MatchTarget \/ Observe \/ Collect \/ Confirm \/ SyncSignedHeight \/ Reopen
-          \/ Leave \/ AdvancePeers \/ CatchUp \/ Land
+          \/ MatchTarget \/ Observe \/ Collect \/ Confirm
+          \/ StorePending \/ StoreResponse \/ CommitPending \/ SavePending
+          \/ SignalKey \/ OpenPending \/ Reopen \/ Leave \/ AdvancePeers \/ CatchUp \/ Land
+TraceNext ==
+    /\ RejoinStep
     /\ Exporting \/ \E log \in Logs :
          Len(history') <= Len(log) /\ history' = SubSeq(log,1,Len(history'))
 HistorySafe ==
@@ -226,10 +260,24 @@ HistorySafe ==
     /\ r.stage = "waiting" => ~r.key /\ ~r.ready /\ Tip > r.settled
     /\ r.stage = "installed" => ~r.key /\ ~CanLoad /\ r.head = (IF First THEN Cut ELSE Tip-2)
     /\ r.stage = "observer" => ~r.key /\ ~CanLoad /\ r.ready /\ r.file[1] > r.head
+    /\ r.stage \in {"observer","stored","responded","synced","saved","opening","blocked"} =>
+         /\ Rebuilt /\ r.file[1] = PendingHeight /\ r.ready /\ ~r.key /\ r.vote = 0
+         /\ r.comet = r.disk.block
+         /\ r.head = (IF r.disk.app = 0 THEN r.start ELSE r.disk.app)
+         /\ CanLoad <=> r.stage \in {"synced","saved","opening","blocked"}
+         /\ r.signal => CanLoad
+         /\ r.owner <=> r.stage \in {"opening","blocked"}
+         /\ r.owner => r.signal
+    /\ r.stage = "blocked" =>
+         /\ ~InitialReplay /\ mode = 3 /\ r.head = PendingHeight /\ r.disk.state = 0
+         /\ r.disk.response = 1 /\ r.comet = r.head /\ Len(history) = 2
     /\ r.stage = "joined" => r.key /\ r.vote = (IF Rebuilt THEN 0 ELSE 2)
+    /\ Rebuilt /\ r.stage = "joined" =>
+         /\ r.signal /\ r.owner /\ r.disk.response = 1
+         /\ r.disk.state = r.head /\ r.disk.app = r.head /\ r.disk.block = r.head
     /\ r.stage = "behind" => r.head < r.comet /\ r.file[r.domain] < r.comet /\ ~r.key /\ r.vote = 0
     /\ r.stage = "landed" => r.vote = 2 /\ r.settled = Returned
-    /\ (Exporting /\ r.stage # "landed") => ENABLED TraceNext
+    /\ (Exporting /\ r.stage \notin {"landed","blocked"}) => ENABLED TraceNext
 Report ==
     IF r.stage = "landed" /\ (Exporting \/ history \in Logs)
     THEN PrintT("ETNA " \o ToString(history))

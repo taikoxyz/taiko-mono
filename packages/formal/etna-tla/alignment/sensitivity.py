@@ -15,6 +15,8 @@ import interrupted
 import live_switch
 import overlap_trust
 import peer_gap
+import persistence
+import promotion
 import proof_service
 import proof_success
 import proposer
@@ -33,6 +35,8 @@ import withdrawal
 # Use the same completeness checks as the live comparisons. A mutation
 # cannot earn credit against a baseline missing one of its schedules.
 BASELINES = {
+    "PersistenceTrace": (persistence.Row, persistence.index),
+    "PromotionTrace": (promotion.Row, promotion.index),
     "LiveSwitchTrace": (live_switch.Row, partial(live_switch.index, expected=live_switch.DRIVEN)),
     "ChargeTrace": (charge.Row, charge.group),
     "OverlapTrustTrace": (overlap_trust.Row, overlap_trust.group),
@@ -61,6 +65,25 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "PromotionTrace": ("Promotion", "PromotionOrder", (
+        ("let a pending vote open the key", "Sample(1,Gate(CanLoad'),0,0)", "Sample(1,2,0,0)"),
+        ("use the block store as app head", "Height(r'.head)", "Height(r'.disk.block)"),
+        ("release on FinalizeBlock", "Sample(3,Gate(CanLoad'),0,0)", "Sample(3,2,0,0)"),
+        ("equate a signal with restart", "IF r.signal THEN cut = 5", "IF r.signal THEN FALSE"),
+        ("omit the second gate", "Sample(7,Gate(CanLoad),0,0)", "UNCHANGED samples"),
+        ("report a failed start as joined", "IF r'.key THEN 1 ELSE 2", "1"),
+        ("forget the replay", "PendingReplay.blocks", "0"),
+    )),
+    "PersistenceTrace": ("Persistence", "PersistenceOrder", (
+        ("publish a block as state", "WriteBlock(disk, target)",
+         "WriteConsensus(WriteBlock(disk, target))"),
+        ("omit the saved response", "WriteResponse(disk)", "disk"),
+        ("expose an uncommitted head", "WriteResponse(disk)", "WriteApplication(WriteResponse(disk))"),
+        ("lose Commit", "WriteApplication(disk)", "disk"),
+        ("report a clean restart on panic", "h.result, h.blocks", "1, h.blocks"),
+        ("send a second Commit on saved replay", "h.calls, h.calls", "h.calls, h.blocks"),
+        ("skip InitChain", "h.calls, h.init", "h.calls, 0"),
+    )),
     "ProposerTrace": ("ProposerRestore", "OfferOrder", (
         ("use the preceding proposer height", "Applied+1+(142-44)", "Applied+(142-44)"),
         ("assume that the joining author always agrees", "Bit(~WrongAuthor)", "1"),
@@ -202,6 +225,10 @@ SUITES = {
         ("advance before installation", "0, at-40, 0, 0", "0, at-40, 0, 1"),
     )),
     "RejoinTrace": ("RecoveryRejoin", "HistorySafe", (
+        ("request the key before Commit", '!.stage = "responded", !.disk',
+         '!.stage = "responded", !.signal = TRUE, !.disk'),
+        ("skip consensus recovery", '!.disk = h.disk, !.key', '!.disk = r.disk, !.key'),
+        ("use the startup gauge as a running signer", '!.key = (h.result = 1)', '!.key = TRUE'),
         ("omit the peer stop", "DisconnectResults(~live)", "DisconnectResults(FALSE)"),
         ("reopen before closing", '!.peer = "closed"', '!.peer = "halted"'),
         ("drop the pending vote", '!.stage = "restored", !.vote = 1', '!.stage = "restored", !.vote = 0'),
@@ -308,9 +335,10 @@ def probe(jar, module, scenario, invariant=None, change=None):
         raise SystemExit(f"{module} {label} expected {invariant or 'clean export'}, "
                          f"got exit {result.returncode}\n{detail}")
     if invariant is None:
+        check.require_temporal(module, result.stdout)
         row, validate = BASELINES[module]
         validate(check.parse_traces(result.stdout, row))
-    print(module, label, "->", invariant or "clean export", flush=True)
+    print(module, label if change else f"{label} {scenario}", "->", invariant or "clean export", flush=True)
 
 
 def main():
@@ -328,6 +356,12 @@ def main():
             continue
         for change in changes:
             probe(jar, module, scenario, invariant, change)
+    # The same bounded inputs must also run with the first-height replay
+    # rule, even on CI workers without a Go toolchain or either patch.
+    for module, scenario in [(persistence.MODULE, persistence.INITIAL),
+                             (promotion.MODULE, promotion.INITIAL)]:
+        if not args.module or args.module == module:
+            probe(jar, module, scenario)
 
 
 if __name__ == "__main__":

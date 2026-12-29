@@ -115,6 +115,21 @@ at that revision. The last column counts distinct altered histories rejected
 within each reverse run. A returning validator can sign at different heights
 on different runs.
 
+### Restarting at a generation boundary
+
+| Question                                                                                                              | TLC to code | Code to TLC | Rejected |
+| --------------------------------------------------------------------------------------------------------------------- | ----------: | ----------: | -------: |
+| [What survives each disk write?](alignment/PersistenceTrace.tla)                                                      |     15 / 90 |    30 / 180 |    1,809 |
+| [Does the waiting key open before CometBFT saves state?](TLA.md#can-the-launcher-restart-before-cometbft-saves-state) |      6 / 46 |     12 / 92 |      654 |
+
+The [runner](alignment/persistence.py) repeats 15 disk inputs and three
+launcher inputs across directions. The 63 runs cover 45 distinct schedules.
+The Go tests use the launcher's CometBFT pin, a KVStore app on disk and
+the actual key check with a synthetic status reply. The stock histories
+include nine blocked disk restarts and two blocked starts after the key
+check in the independent direction. These selected inputs cannot
+estimate a failure rate. The counts exclude the two experimental builds.
+
 ### Ten further comparisons
 
 | Question                                                                                                     | TLC to code | Code to TLC | Rejected |
@@ -233,7 +248,9 @@ A syntax error, a timeout or a different violation fails the check.
 | AnchorRpcTrace       |       4 | Save the new height in FinalizeBlock         | `Durable`          |
 | ResumeChainTrace     |       4 | Release finality before the replay completes | `ResumeOrder`      |
 | SnapshotArchiveTrace |       6 | Execute the repeated prefix again            | `ProbeOrder`       |
-| RejoinTrace          |       3 | Omit the superseded peer's stop              | `HistorySafe`      |
+| RejoinTrace          |       6 | Start the signer before a successful open    | `HistorySafe`      |
+| PersistenceTrace     |       7 | Commit twice on saved response replay        | `PersistenceOrder` |
+| PromotionTrace       |       7 | Treat the key signal as an immediate restart | `PromotionOrder`   |
 | CutoverTrace         |       6 | Confirm the vote without a successor         | `HistorySafe`      |
 | RolloutTrace         |       5 | Apply the stop to the candidate's timestamp  | `Preserved`        |
 | HandoverDelayTrace   |       4 | Charge a key outside the signing set         | `DelaySafety`      |
@@ -253,8 +270,10 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 129 changes exercise 22 projections. They leave the Rust and
-Solidity sources untouched. The reverse comparisons separately change
+These 146 changes exercise 24 projections. The 26 baseline runs include
+both replay policies for PersistenceTrace and PromotionTrace. CI checks
+their TLA+ schedules and progress properties. Building and testing
+the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
 ## Which progress claims actually have work to do?

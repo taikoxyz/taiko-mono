@@ -92,6 +92,13 @@ B still reports height 133. Its new worker first has no target, then knows about
 checkpoint 129 but lacks its landing record. The launcher's `keyMustWait`
 still asks B to wait. Only a successful retry makes B ready.
 
+**Can a ready observer still fail to restart with its key?**
+Yes. At the [first block after checkpoint 6](TLA.md#can-the-launcher-restart-before-cometbft-saves-state),
+the app and block store can both report 7 while CometBFT's saved
+consensus state is still at 0. Both key checks pass. The v0.40.1
+handshake fails if the process restarts now. If the state save
+finishes between the first check and the restart, it succeeds.
+
 **What if the record comes from the wrong L1 block?**
 The [checkpoint comparison](TLA.md#checkpoint-checks-and-the-height-limit) exercises two replies
 to the same request. A missing record leaves the worker waiting. If the L1 adapter reports

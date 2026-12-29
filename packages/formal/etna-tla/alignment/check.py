@@ -17,7 +17,7 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 TRACE_SUPPORT = (
     HERE / "AnchorClock.tla", HERE / "UpgradeSchedule.tla", HERE / "ArchiveTrace.tla",
-    HERE / "CutoverTrace.tla", HERE / "ShutdownSample.tla",
+    HERE / "CutoverTrace.tla", HERE / "ShutdownSample.tla", HERE / "RejoinTrace.tla",
     HERE / "WaitInputs.tla", HERE / "LateInputs.tla", HERE / "SuccessorSteps.tla",
     HERE / "RosterSteps.tla", HERE / "AheadSteps.tla", HERE / "CatchUpSteps.tla",
     HERE / "PressureSteps.tla", HERE / "LanderStep.tla", HERE / "PenaltyTrace.tla",
@@ -168,6 +168,11 @@ def trace_run(jar, scenario, module, logs):
                      "-cp", str(jar), "tlc2.TLC", "-workers", "1", module]
 
 
+def require_temporal(module, output):
+    if module in {"PersistenceTrace", "PromotionTrace"} and "Finished checking temporal properties" not in output:
+        raise SystemExit(f"Incomplete temporal check for {module}")
+
+
 def tlc(jar, scenario, logs=None, *, module="SettlementTrace", row_type=Row):
     """Export histories, or constrain Next to prefixes of observed histories."""
     with trace_run(jar, scenario, module, logs) as (root, command):
@@ -175,6 +180,8 @@ def tlc(jar, scenario, logs=None, *, module="SettlementTrace", row_type=Row):
     if "Model checking completed. No error has been found." not in output:
         raise SystemExit(f"Incomplete TLC run\n{output[-1000:]}")
 
+    if logs is None:
+        require_temporal(module, output)
     return parse_traces(output, row_type)
 
 

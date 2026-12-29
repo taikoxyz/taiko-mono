@@ -2094,10 +2094,11 @@ first block causes the [v0.40.1 handshake](https://github.com/cometbft/cometbft/
 to panic. This is the first-block restart case tracked
 in [#22547](https://github.com/taikoxyz/taiko-mono/issues/22547).
 
-`SyncSignedHeight` and `Reopen` describe successful promotion. The
-trace tracks the app and block heights but has no separate height for
-Comet's saved consensus state. A match on the success path cannot rule
-out this interruption. The runner fails if the process exits here.
+The rejoin model now tracks the app, block and saved consensus heights
+through promotion. A blocked handshake ends that branch before event 4.
+The live runner still requires successful rejoin and fails if the process
+exits here. The [disk and launcher comparisons](#can-the-launcher-restart-before-cometbft-saves-state)
+separately require evidence of the blocked outcome on v0.40.1.
 
 **Two recoveries at the same undecided height**
 
@@ -2204,6 +2205,126 @@ a fixed fallback set.
 They use Anvil finality and a mock landing proof verifier. They give
 no timing guarantee or proof of general liveness, WAL durability on
 power loss, or ZK proving correctness.
+
+#### Can the launcher restart before CometBFT saves state?
+
+Yes. Take the first block at height 7 after recovery from checkpoint 6.
+The app can already report a trusted head of 7 when the block store
+holds 7 and CometBFT still has state height 0. A second key check can
+also pass. The outcome depends on when the process restarts.
+
+| Launcher poll    | Restart           | First block, v0.40.1 | Later block, v0.40.1           |
+| ---------------- | ----------------- | -------------------- | ------------------------------ |
+| After app Commit | Before state save | Handshake panics     | Replay the saved response once |
+| After app Commit | After state save  | No replay            | No replay                      |
+| After state save | After state save  | No replay            | No replay                      |
+
+Run these [two comparisons](alignment/persistence.py) with the Go version
+in the [launcher's module](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/go.mod)
+and its dependencies cached. The runner builds in a temporary directory
+with the Go workspace and module downloads disabled.
+
+```sh
+python3 alignment/persistence.py "$TLA2TOOLS_JAR" --traces
+python3 alignment/persistence.py "$TLA2TOOLS_JAR" --require-recovery
+```
+
+The first command should match the pinned behavior. The second also
+requires successful recovery. **It should exit 1 on v0.40.1** after
+both comparisons, with `TLC SuccessfulRecovery disk=False promotion=False`.
+A failure to build, an unrelated panic or a missing history fails the
+comparison itself.
+
+**First read the disk writes.** [PersistenceTrace](alignment/PersistenceTrace.tla)
+and [RejoinTrace](alignment/RejoinTrace.tla) share the [disk transitions](BlockPersistence.tla).
+The [Go test](alignment/testdata/persistence_test.go) uses the stock
+block executor, handshaker and KVStore app with separate LevelDB stores
+for the app, blocks and consensus state. One transaction per block changes
+the app hash. A new reader sees only the committed app state. The test
+checks the block ID, commit, app hash and saved results across opens.
+
+| Event | Observation                                                                            |
+| ----- | -------------------------------------------------------------------------------------- |
+| 1     | Before saving the target block. Empty stores report zero even at a nonzero checkpoint. |
+| 2     | Block and seen commit saved.                                                           |
+| 3     | FinalizeBlock response saved. The app has yet to commit.                               |
+| 4     | App Commit returned. Consensus state still has its previous height.                    |
+| 5     | Consensus state saved.                                                                 |
+| 6     | All three stores reopened before the first handshake.                                  |
+| 7, 8  | After that handshake and after a second cold restart.                                  |
+
+Each run stops the write sequence at one of events 1–5. At 3 and 4
+the test returns an error inside the Commit wrapper. Then it closes
+the stores. Read `app block state` as three independent heights and
+`response` as presence of the target result. At events 7 and 8,
+`result` is 1 for success or 2 for the exact first-block panic above.
+`replayed` counts blocks applied by the handshaker. The last three columns
+count live FinalizeBlock, Commit and InitChain calls during that handshake.
+
+For a first block above height 1, cuts 2–4 all hit the same panic on
+**both** opens. Only cut 4 can release the waiting key before state save.
+At height 1 and on later blocks, cuts 2 and 3 need one live Commit.
+Cut 4 needs the saved response and zero live commits. A second restart
+must replay zero blocks. With no saved block, an empty app can still
+receive InitChain at each restart.
+
+**Then read the two key checks.** [PromotionTrace](alignment/PromotionTrace.tla)
+uses the transitions of rejoin modes 3 and 4 through the first handshake.
+The [Go test](alignment/testdata/promotion_test.go) calls the launcher's
+`keyMustWait` with a pending height, no owner marker and synthetic
+`/status` replies. It derives the head from the disk reader. Before the
+first generation commit, [Info](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L32-L42)
+reports zero but [status](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/mod.rs#L344-L358)
+reports the checkpoint. Each poll first checks that an untrusted app
+still waits, then records the answer for a ready app.
+
+Events 1–5 use the same writes. Event 6 is the ready poll that signals
+a restart. It can precede event 5. Event 7 repeats the check on opening
+the stores, before the launcher would write the marker. Event 8 reports
+the handshake. Gate values 0, 1 and 2 mean no sample, wait and release.
+For `initial target poll cut = 7 7 4 4`, both checks release the key,
+but the handshake fails at state height zero. Replacing the last 4 with
+5 inserts the state save between the polls. The handshake succeeds.
+The model counts a signer as running only after that success.
+The Go fixture rejects a live FinalizeBlock, Commit or InitChain at
+either promotion cut. It also checks the second cold restart even
+though the promotion trace ends at the first handshake.
+
+The two progress properties assume weak fairness of the finite test
+steps, including the scripted peers. They require the unconstrained
+schedules to reach a final observation, which can be a blocked start.
+`--require-recovery` also runs the stronger `SuccessfulRecovery` properties
+on the TLC inputs and checks the Go outcomes in both directions.
+These tests isolate the observed ordering. They do not run the Rust app,
+replace a process, measure timing or simulate power loss. The
+[live rejoin run](#recovery-with-a-live-launcher-and-three-peers) observed
+one such interruption. The [later-block comparison](#crash-between-saving-a-block-and-saving-comet-state)
+checks replay against Rust.
+
+**Compare a proposed next-height rule.** Two upstream changes expect the
+configured initial height after state height zero. The runner accepts the
+reviewed `consensus/replay.go` hunks from [#6174 at 55681312](https://github.com/cometbft/cometbft/pull/6174/commits/55681312a5894818030b9a78c3463493f8376b5b)
+and [#6239 at ca65e294](https://github.com/cometbft/cometbft/pull/6239/commits/ca65e294fe6a2cb04ac4cad96c8187781ce06066).
+It checks the input and resulting file digests and builds a separate
+v0.40.1 copy for each. An updated patch needs fresh review.
+
+```sh
+for number in 6174 6239
+do
+  patch_file=$(mktemp)
+  timeout 30s gh api "repos/cometbft/cometbft/pulls/$number/files?per_page=100" \
+    --jq '.[] | select(.filename == "consensus/replay.go") | .patch' > "$patch_file" || exit 1
+  python3 alignment/persistence.py "$TLA2TOOLS_JAR" \
+    --replay-patch "$patch_file" --require-recovery || exit 1
+  rm -f "$patch_file"
+done
+```
+
+Both copies recovered the same 11 previously blocked histories in the
+independent runs. The other 31 histories were unchanged. These are
+single-file experiments on valid store prefixes. They leave the client
+pin unchanged and do not qualify a release, the other changes in
+[#22547](https://github.com/taikoxyz/taiko-mono/issues/22547) or a migration.
 
 #### From a running validator to its first vote after recovery
 
