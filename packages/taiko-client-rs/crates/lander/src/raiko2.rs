@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::{
+    error::transport_reason,
     proof::{ProofError, ProofProvider},
+    remote_signer::TlsFiles,
     types::PreparedBatch,
 };
 
@@ -41,6 +43,8 @@ pub struct Raiko2Config {
     pub url: Url,
     /// `x-api-key` value, when the service has a submit ACL.
     pub api_key: Option<String>,
+    /// Optional client identity and private trust anchors for the Raiko2 HTTPS endpoint.
+    pub tls: Option<TlsFiles>,
     /// Delay between task polls.
     pub poll_interval: Duration,
     /// Deadline of one HTTP request.
@@ -66,9 +70,18 @@ impl Raiko2ProofProvider {
             config.url.set_path(&path);
         }
         // A redirect could carry `x-api-key` to another origin; the routes are fixed.
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .timeout(config.request_timeout)
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(reqwest::redirect::Policy::none());
+        if let Some(tls) = &config.tls {
+            if config.url.scheme() != "https" {
+                return Err(crate::LanderError::Configuration(
+                    "Raiko2 mutual TLS requires an HTTPS URL".into(),
+                ));
+            }
+            builder = builder.https_only(true).tls_backend_preconfigured(tls.client_config()?);
+        }
+        let client = builder
             .build()
             .map_err(|e| crate::LanderError::Configuration(format!("Raiko2 client: {e}")))?;
         Ok(Self { client, config })
@@ -92,13 +105,15 @@ impl Raiko2ProofProvider {
         }
         let target = format!("Raiko2 {proof_type} {path}");
         // reqwest errors render the URL, which can carry credentials.
-        let response = request
-            .send()
-            .await
-            .map_err(|e| ProofError::Temporary(format!("{target}: {}", e.without_url())))?;
+        let response = request.send().await.map_err(|e| {
+            ProofError::Temporary(format!("{target}: {}", transport_reason(&e.without_url())))
+        })?;
         let status = response.status();
         let body = response.bytes().await.map_err(|e| {
-            ProofError::Temporary(format!("{target}: HTTP {status}: {}", e.without_url()))
+            ProofError::Temporary(format!(
+                "{target}: HTTP {status}: {}",
+                transport_reason(&e.without_url())
+            ))
         })?;
         if status.is_success() {
             return match serde_json::from_slice::<Envelope<Task>>(&body) {
@@ -311,10 +326,11 @@ mod tests {
     use super::*;
     use crate::test_utils::{
         chain::batch,
-        http::{Request, serve},
+        http::{Request, serve, serve_with_tls},
     };
     use serde_json::json;
     use std::{collections::HashMap, sync::Mutex};
+    use test_harness::{SignerTlsFiles, TestCa};
 
     #[tokio::test]
     async fn host_request_matches_the_raiko2_schema() {
@@ -360,15 +376,117 @@ mod tests {
         );
     }
 
-    fn provider(url: Url) -> Raiko2ProofProvider {
-        Raiko2ProofProvider::new(Raiko2Config {
+    fn provider_config(url: Url) -> Raiko2Config {
+        Raiko2Config {
             url,
             api_key: Some("key".into()),
+            tls: None,
             poll_interval: Duration::from_millis(1),
             request_timeout: Duration::from_secs(5),
             sgx_only: false,
+        }
+    }
+
+    fn provider(url: Url) -> Raiko2ProofProvider {
+        Raiko2ProofProvider::new(provider_config(url)).unwrap()
+    }
+
+    fn with_tls(url: Url, files: &SignerTlsFiles) -> crate::Result<Raiko2ProofProvider> {
+        let tls =
+            TlsFiles { ca: files.ca.clone(), cert: files.cert.clone(), key: files.key.clone() };
+        Raiko2ProofProvider::new(Raiko2Config {
+            tls: Some(tls),
+            sgx_only: true,
+            ..provider_config(url)
         })
-        .unwrap()
+    }
+
+    #[test]
+    fn tls_requires_https_and_valid_files_before_any_network_call() {
+        let ca = TestCa::generate();
+        let files = SignerTlsFiles::new(&ca, &ca);
+        let http = "http://127.0.0.1".parse().unwrap();
+        assert!(matches!(with_tls(http, &files), Err(crate::LanderError::Configuration(_))));
+        std::fs::write(&files.key, "invalid-test-material").unwrap();
+        let https = "https://127.0.0.1".parse().unwrap();
+        let err = with_tls(https, &files).unwrap_err();
+        assert!(matches!(err, crate::LanderError::Configuration(_)));
+        assert!(!err.to_string().contains("invalid-test-material"));
+    }
+
+    #[tokio::test]
+    async fn raiko2_mtls_checks_ip_and_both_identities_for_submit_and_poll() {
+        let ca = TestCa::generate();
+        let other = TestCa::generate();
+        let batch = batch().await;
+        let (url, seen) = serve_with_tls(Some((&ca, "127.0.0.1")), |r| {
+            match (r.method.as_str(), r.path.as_str()) {
+                ("POST", "/v4/proof/etna") => accepted(r),
+                ("GET", "/v4/tasks/sgx") => {
+                    let task = json!({"task_id":"sgx","status":"completed","proof":"0x07"});
+                    (200, json!({"status":"ok","data":task}))
+                }
+                other => panic!("unexpected request {other:?}"),
+            }
+        })
+        .await;
+
+        for files in [SignerTlsFiles::new(&other, &ca), SignerTlsFiles::new(&ca, &other)] {
+            let client = with_tls(url.clone(), &files).unwrap();
+            assert!(client.prove(&batch).await.is_err());
+        }
+        assert!(seen.lock().unwrap().is_empty());
+        let files = SignerTlsFiles::new(&ca, &ca);
+        let (wrong_ip, rejected) = serve_with_tls(Some((&ca, "192.0.2.2")), accepted).await;
+        let mut client = with_tls(wrong_ip.join("private-base/").unwrap(), &files).unwrap();
+        client.config.api_key = Some("private-api-key".into());
+        let Err(ProofError::Temporary(reason)) = client.prove(&batch).await else {
+            panic!("a server IP mismatch should be retryable")
+        };
+        assert!(reason.contains("certificate not valid for name"), "{reason}");
+        for secret in ["https://", "private-base", "private-api-key"] {
+            assert!(!reason.contains(secret), "{reason}");
+        }
+        assert!(rejected.lock().unwrap().is_empty());
+
+        let client = with_tls(url, &files).unwrap();
+        client.prove(&batch).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(seen.iter().all(|r| r.key.as_deref() == Some("key")));
+    }
+
+    #[tokio::test]
+    async fn truncated_response_reports_the_cause_without_the_url_key_or_body() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/private-base/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(socket);
+            let mut line = String::new();
+            while stream.read_line(&mut line).await.unwrap() > 0 && line != "\r\n" {
+                line.clear();
+            }
+            let reply = b"HTTP/1.1 503 Unavailable\r\nContent-Length: 42\r\n\r\nprivate-body";
+            stream.write_all(reply).await.unwrap();
+        });
+        let mut client = provider(url.parse().unwrap());
+        client.config.api_key = Some("private-api-key".into());
+        let Err(ProofError::Temporary(reason)) =
+            client.call("sgx", Method::GET, "v4/tasks/sgx", None).await
+        else {
+            panic!("a truncated response should be retryable")
+        };
+        assert!(reason.contains("Raiko2 sgx v4/tasks/sgx: HTTP 503"), "{reason}");
+        assert!(reason.contains("end of file before message length reached"), "{reason}");
+        for secret in ["http://", "private-base", "private-api-key", "private-body"] {
+            assert!(!reason.contains(secret), "{reason}");
+        }
     }
 
     /// Accept a submission as a task named after its proof type.

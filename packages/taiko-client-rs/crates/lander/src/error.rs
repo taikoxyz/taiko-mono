@@ -53,6 +53,18 @@ impl LanderError {
     }
 }
 
+/// Include the underlying causes of transport failures. Callers must strip URLs first and
+/// exclude protocol errors that can quote a response body.
+pub(crate) fn transport_reason(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text = format!("{text}: {cause}");
+        source = cause.source();
+    }
+    text
+}
+
 /// Render only RPC failure categories and codes; raw errors can carry endpoint credentials.
 pub(crate) fn sanitized_rpc_error(
     operation: &'static str,

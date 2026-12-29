@@ -71,6 +71,9 @@ pub struct LanderArgs {
         requires = "raiko2_url"
     )]
     pub raiko2_api_key: Option<String>,
+    /// Optional Raiko2 client identity, independent of the transaction signer.
+    #[command(flatten)]
+    pub raiko2_tls: Option<Raiko2TlsArgs>,
     /// The most blocks Raiko2 proves in one range: the lowest of the host's
     /// `[prover.etna].max_blocks`, the SGX backend's `--etna-max-blocks` (both default to 64) and
     /// the SP1 prover's limit, if SP1 is used. It caps batches with `--max-blocks` and the Inbox's
@@ -87,6 +90,21 @@ pub struct LanderArgs {
     /// Idle, receipt and Raiko2 task polling and minimum retry interval, in milliseconds.
     #[clap(long = "poll.interval", env = "LANDER_POLL_INTERVAL", default_value_t = 1000, value_parser = clap::value_parser!(u64).range(1..=3_600_000))]
     pub poll_interval_ms: u64,
+}
+
+/// Mutual TLS to an HTTPS Raiko2 service. All three PEM files are read at startup.
+#[derive(Args, Clone, Debug)]
+#[group(requires_all = ["raiko2_url", "raiko2_tls_ca", "raiko2_tls_cert", "raiko2_tls_key"])]
+pub struct Raiko2TlsArgs {
+    /// The only CA certificates trusted for the Raiko2 server.
+    #[clap(long = "raiko2.tls.ca", env = "LANDER_RAIKO2_TLS_CA", required = false)]
+    pub raiko2_tls_ca: PathBuf,
+    /// Client certificate chain for Raiko2.
+    #[clap(long = "raiko2.tls.cert", env = "LANDER_RAIKO2_TLS_CERT", required = false)]
+    pub raiko2_tls_cert: PathBuf,
+    /// Private key for the Raiko2 client certificate.
+    #[clap(long = "raiko2.tls.key", env = "LANDER_RAIKO2_TLS_KEY", required = false)]
+    pub raiko2_tls_key: PathBuf,
 }
 
 /// An op-signer that holds the landing key; its flags are only valid together.
@@ -169,6 +187,11 @@ impl LanderArgs {
         Some(Raiko2Config {
             url: self.raiko2_url.clone()?,
             api_key: self.raiko2_api_key.clone(),
+            tls: self.raiko2_tls.as_ref().map(|files| TlsFiles {
+                ca: files.raiko2_tls_ca.clone(),
+                cert: files.raiko2_tls_cert.clone(),
+                key: files.raiko2_tls_key.clone(),
+            }),
             poll_interval: self.poll_interval(),
             request_timeout: self.rpc_timeout(),
             sgx_only: self.raiko2_sgx_only,
@@ -302,11 +325,44 @@ mod tests {
                 Some(Raiko2Config {
                     url: "http://raiko2:8080".parse().unwrap(),
                     api_key: Some("secret".into()),
+                    tls: None,
                     poll_interval: Duration::from_secs(1),
                     request_timeout: Duration::from_secs(5),
                     sgx_only,
                 })
             );
+        }
+    }
+
+    #[test]
+    fn raiko2_tls_requires_all_files_and_the_url_and_is_separate_from_signer_tls() {
+        let url = "--raiko2.url=https://192.0.2.1:29090";
+        let [ca_env, cert_env, key_env] =
+            ["LANDER_RAIKO2_TLS_CA", "LANDER_RAIKO2_TLS_CERT", "LANDER_RAIKO2_TLS_KEY"];
+        let tls = [
+            ("--raiko2.tls.ca", ca_env, "/raiko/server-ca.crt"),
+            ("--raiko2.tls.cert", cert_env, "/raiko/client.crt"),
+            ("--raiko2.tls.key", key_env, "/raiko/client.key"),
+        ];
+        let missing_url = parse_settings(&[LOCAL_SIGNER], &tls, &[]).unwrap_err();
+        assert_eq!(missing_url.kind(), ErrorKind::MissingRequiredArgument);
+        for index in 0..tls.len() {
+            let mut partial = tls.to_vec();
+            let (missing_flag, _, _) = partial.remove(index);
+            let error = parse_settings(&REMOTE_SIGNER, &partial, &[url]).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+            assert!(error.to_string().contains(missing_flag));
+        }
+        for from_env in 0..=tls.len() {
+            let (env, flags) = tls.split_at(from_env);
+            let flags = [&REMOTE_SIGNER[..], flags].concat();
+            let args = parse_settings(&flags, env, &[url]).unwrap();
+            let files = args.raiko2().unwrap().tls.unwrap();
+            assert_eq!(
+                [files.ca, files.cert, files.key],
+                tls.map(|(_, _, path)| PathBuf::from(path))
+            );
+            assert_eq!(args.remote_signer.unwrap().tls().key, PathBuf::from("/tls/tls.key"));
         }
     }
 
