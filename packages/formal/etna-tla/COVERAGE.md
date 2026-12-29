@@ -50,10 +50,9 @@ key per run. It does not cover every round.
 For proof availability, level 3 combines two experiments. One uses
 controlled worker failures and external restart. The other uses a
 native worker, an admitted development identity and two successful
-Inbox publications. Both use the same host revision. Recovery from a
-failed task keeps the runner, original prepared batch and Raiko2 host
-but restarts the native worker service with a larger block budget.
-Hardware-backed proofs remain outside the comparison.
+Inbox publications. [Worker restarts](#native-worker-restarts) cover a
+larger block budget, a lost reply and recovery on either side of the
+host deadline. Hardware-backed proofs remain outside the comparison.
 
 For overlapping batches, the native worker and runner race a second
 account. The comparison checks the mined batch, the retained Inbox
@@ -88,7 +87,7 @@ under a future ruleset.
 | §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py) and [message delivery through withdrawal](alignment/withdrawal.py)                | Reconcile after a generation change discards the execution     |
 | §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)               | Exercise Beacon retrieval and multiple blobs per publication   |
 | §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [Competing landings](alignment/overlap.py) and [trust after restart](alignment/overlap_trust.py)                            | Order both transactions within one L1 block                    |
-| §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Worker refusals](alignment/proof_service.py) and [native successes](alignment/proof_success.py)                            | Restart a real worker during the second job                    |
+| §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Worker refusals](alignment/proof_service.py) and [native successes](alignment/proof_success.py)                            | Restart a host while both proof tasks are pending              |
 | §8 Halt, recovery authority and generation switch   |     3 |    3 | [Retirement](alignment/retired.py), [interruptions](alignment/interrupted.py) and [cutover](alignment/cutover.py)           | Change the authority during installation                       |
 | §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Join with a pruned peer](alignment/pruned_join.py) and [pool with a gap](alignment/peer_gap.py)                            | Observe the full reactor handoff while sources lack a body     |
 | §9.1 Consensus history, WAL and app restart         |     3 |    3 | [Store and block pool](alignment/pruned_peer.py), [CommitStorage](alignment/storage.py) and [WAL](alignment/restart.py)     | Exercise an evidence request while the retained range advances |
@@ -143,6 +142,11 @@ repeats both inputs at the two later launcher revisions below. A temporary
 refusal adds a pause inside FilePV. It leaves the 12 observations unchanged.
 
 ### Ten further comparisons
+
+This table records the original runs on [three client revisions](#revisions-and-reruns).
+The worker row covers modes 0 and 1 with the earlier observation format.
+The [expanded comparison](#native-worker-restarts) adds two modes and a
+provider call count. Its totals replace that row when rerunning the driver.
 
 | Question                                                                                                     | TLC to code | Code to TLC | Rejected |
 | ------------------------------------------------------------------------------------------------------------ | ----------: | ----------: | -------: |
@@ -275,7 +279,29 @@ separates provider timeouts from the runner's retry delay. At both
 Rust supplies 6 with 42 polls. TLC rejects 430 altered histories per run.
 The two input sets cover all nine combinations of three failure modes and
 three rival heights. The same runner reaches the third job in each case.
-A live worker outage during the second job remains open.
+
+### Native worker restarts
+
+[The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
+runs with the default client `7de6b358ee` and host `80c329cb94`.
+To run the second pair, set both revisions explicitly.
+
+```sh
+python3 alignment/proof_success.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces \
+  --revision ced0cb0a23b3c6a8549f1ea8c05b3debbb09325c \
+  --raiko2-revision e51744fafeca4759d9969d6d9a82ebe0cc60ee19
+```
+
+Both host lockfiles use `etna-core` from `af50798bf4`. The newer client
+normally requests two proofs. This comparison selects its single SGX
+path explicitly. The [paired task comparison](#client-transport-and-paired-proof-tasks)
+checks the two-request path separately.
+
+For each pair TLC drives 8 histories with 80 observations. Rust supplies
+8 more with 80 observations. TLC rejects 1,456 altered histories, including
+swapping the two retry mechanisms while keeping both receipts. Both
+paths retain the full prepared batch across an intervening L1 block.
+The host and runner stay up while the native worker is offline.
 
 ## What to track alongside the two columns
 
@@ -339,15 +365,22 @@ A syntax error, a timeout or a different violation fails the check.
 | RetiredTrace         |       5 | Initialize the skipped signing domain        | `RetiredOrder`     |
 | WithdrawalTrace      |       7 | Advance the execution ID on a failed retry   | `WithdrawalOrder`  |
 | OverlapTrustTrace    |      15 | Lose the first failed receipt on retry       | `OverlapOrder`     |
-| ProofSuccessTrace    |       7 | Report inclusion as finality                 | `SuccessOrder`     |
+| ProofSuccessTrace    |      13 | Reuse the expired host task                  | `SuccessOrder`     |
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 182 changes exercise 28 projections. The 30 baseline runs include
+These 188 changes exercise 28 projections. The 30 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
+
+Nine additional checks target progress. Seven remove weak fairness
+across five trace modules, including both replay policies. Two keep
+fairness but separately prevent recovery within the host deadline or
+resubmission after expiry. Each change must produce a completed temporal
+counterexample for the sole expected property. A timeout or a failed
+invariant cannot satisfy the check. CI runs only the unchanged exports.
 
 ## Which progress claims actually have work to do?
 

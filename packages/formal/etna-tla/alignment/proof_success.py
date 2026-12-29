@@ -1,6 +1,5 @@
-"""Compare consecutive stock Raiko2 native worker successes with the Etna runner."""
+"""Compare consecutive Raiko2 jobs across a refusal, a lost reply and a worker restart."""
 
-import argparse
 import json
 import shutil
 from collections import namedtuple
@@ -8,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import proof_service
-from check import HERE, ROOT, REVISION, changed, protocol, run, tlc
+from check import HERE, changed, protocol, run, tlc
 from client import stage
 from devnet import build_comet, build_test, images, run_case
 from publication import parse
@@ -16,14 +15,14 @@ from restart import compare
 
 PACKAGES = ("raiko2", "raiko2-sgx-prover", "raiko2-sgx-service")
 MODULE = "ProofSuccessTrace"
-DRIVEN = {(0, 0, 0), (1, 1, 0), (0, 1, 1), (1, 0, 1)}
-NATIVE = {(0, 1, 0), (1, 0, 0), (0, 0, 1), (1, 1, 1)}
-Row = namedtuple("Row", "first second narrow event p h verified sent rivals outcome "
-                        "included finalized head checkpoint blocked same")
+DRIVEN = {(0, 0, 0), (1, 1, 0), (0, 1, 1), (1, 0, 1), (0, 0, 2), (1, 1, 2), (0, 1, 3), (1, 0, 3)}
+NATIVE = {(0, 1, 0), (1, 0, 0), (0, 0, 1), (1, 1, 1), (0, 1, 2), (1, 0, 2), (0, 0, 3), (1, 1, 3)}
+Row = namedtuple("Row", "first second mode event p h verified sent rivals outcome "
+                        "included finalized head checkpoint blocked same calls")
 
 
 def actions(logs):
-    # Choose rival timing for each job and the first worker's block budget.
+    # Choose only the publisher order and the worker schedule.
     return sorted(logs)
 
 
@@ -35,9 +34,12 @@ def index(histories, expected):
         key = rows[0][:3]
         if key not in expected or key in logs or any(row[:3] != key for row in rows):
             raise SystemExit(f"Mixed or repeated native proof schedule {key}")
-        first, second, narrow = key
-        events = ([1] + [7] * narrow + [2] + [3] * first + [4, 5, 6, 2]
-                  + [3] * second + [4])
+        first, second, mode = key
+        events = [1, 7] if mode == 1 else [1]
+        events += [2] + [3] * first + [4, 5, 6]
+        if mode >= 2:
+            events += [8, 9] + ([11] if mode == 3 else []) + [10]
+        events += [2] + [3] * second + [4]
         if [row.event for row in rows] != events:
             raise SystemExit(f"Incomplete or reordered native proof history {key}")
         logs[key] = rows
@@ -54,6 +56,14 @@ def controls(logs):
         for i, row in enumerate(rows):
             if row.event == 4 and rows[i-1].event == 3:
                 yield changed(rows, i, sent=row.sent+1, outcome=1)
+            if row.event == 8:
+                # Swap host retry and lander resubmission without
+                # changing the eventual proofs or either receipt.
+                restored = next(j for j, r in enumerate(rows) if r.event == 10)
+                delta = 1 if row.mode == 2 else -1
+                yield rows[:restored] + tuple(r._replace(calls=r.calls+delta)
+                                               for r in rows[restored:])
+                yield rows[:i] + rows[restored+1:]
 
 
 def contracts(pin):
@@ -135,6 +145,8 @@ def verify(jar, work, pin, binaries, traces):
     stage_native(client, pin)
     build_comet(client)
     executable = build_test(client, "lander", "formal_service")
+    if "1 passed" not in run([executable, "--exact", "success::detect_concurrent_posts"], client):
+        raise SystemExit("Missing relay concurrency check")
     native = observe(client, executable, pins)
     driven = observe(client, executable, pins, model)
     if sources() != start:
@@ -144,21 +156,12 @@ def verify(jar, work, pin, binaries, traces):
 
 
 def main(verify_case=verify, description=__doc__):
-    parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("jar", type=Path)
-    parser.add_argument("--revision", default=REVISION)
-    parser.add_argument("--raiko2-repo", required=True, type=Path)
-    parser.add_argument("--traces", action="store_true")
-    args = parser.parse_args()
-    jar = args.jar.resolve(strict=True)
-    pin = run(["git", "rev-parse", "--verify", "--end-of-options",
-               args.revision + "^{commit}"], ROOT).strip()
-    print(f"Etna lander and contracts at {pin} with native Raiko2 at {proof_service.HOST}", flush=True)
+    args = proof_service.arguments(description)
     with TemporaryDirectory() as temp:
         work = Path(temp)
-        binaries = proof_service.build_binaries(args.raiko2_repo.resolve(strict=True),
-                                               work, PACKAGES)
-        verify_case(jar, work, pin, binaries, args.traces)
+        binaries = proof_service.build_binaries(args.raiko2_repo, work, PACKAGES,
+                                                args.raiko2_revision)
+        verify_case(args.jar, work, args.revision, binaries, args.traces)
 
 
 if __name__ == "__main__":

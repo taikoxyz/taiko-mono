@@ -11,6 +11,60 @@ from sensitivity import SUITES, edit, expected
 
 
 class SensitivityTest(unittest.TestCase):
+    def test_progress_probes_change_one_rule_in_each_temporal_module(self):
+        modules = {p.stem for p in check.HERE.glob("*Trace.cfg")
+                   if any(line.startswith("PROPERT") for line in p.read_text().splitlines())}
+        self.assertEqual(modules, set(check.PROGRESS))
+        self.assertEqual(modules, set(sensitivity.FAIRNESS))
+        for module, fairness in sensitivity.FAIRNESS.items():
+            with self.subTest(module=module):
+                check.require_property(module, (check.HERE / f"{module}.cfg").read_text())
+                source = (check.HERE / f"{module}.tla").read_text()
+                changes = list(sensitivity.progress_changes(module))
+                self.assertEqual(len(changes), 3 if module == "ProofSuccessTrace" else 1)
+                for i, (_, old, new) in enumerate(changes):
+                    mutated = edit(source, old, new)
+                    self.assertEqual(fairness in mutated, i != 0)
+                    for bad in (source.replace(old, ""), source + old):
+                        with self.assertRaises(ValueError):
+                            edit(bad, old, new)
+
+    def test_only_the_named_property_may_be_active(self):
+        good = "PROPERTY SuccessProgress\n"
+        for bad in ("", "PROPERTY Other\n", good * 2, good + "PROPERTIES Other\n",
+                    good + "  Other\n", good + "PROPERTY Other\n"):
+            with self.subTest(config=bad), self.assertRaisesRegex(SystemExit, "SuccessProgress"):
+                check.require_property("ProofSuccessTrace", bad)
+
+    def test_require_a_complete_temporal_counterexample(self):
+        lines = ["Error: Temporal properties were violated.",
+                 "Error: The following behavior constitutes a counter-example:",
+                 "State 1: <Initial predicate>",
+                 "Finished checking temporal properties in 00s"]
+        output = "\n".join(lines)
+        self.assertTrue(sensitivity.counterexample(13, output))
+        for code in (0, 12, 14):
+            self.assertFalse(sensitivity.counterexample(code, output))
+        for line in lines:
+            self.assertFalse(sensitivity.counterexample(13, output.replace(line, "")))
+        for bad in ("prefix " + output, output.replace("violated.", "violated. extra"),
+                    "Error: Bad syntax\n" + output):
+            self.assertFalse(sensitivity.counterexample(13, bad))
+
+    def test_progress_requires_the_matching_baseline_in_full_and_focused_runs(self):
+        cases = [(module, suite[0]) for module, suite in SUITES.items() if module in check.PROGRESS]
+        cases += [("PersistenceTrace", "InitialPersistence"), ("PromotionTrace", "InitialPromotion")]
+        for selected in [None, *check.PROGRESS]:
+            args = ["--module", selected] if selected else []
+            with patch("sys.argv", ["sensitivity.py", __file__, *args]), \
+                    patch("sensitivity.probe") as probe:
+                sensitivity.main()
+            actual = [(c.args[1:], c.kwargs.get("change")) for c in probe.call_args_list
+                      if len(c.args) == 3 and c.args[1] in check.PROGRESS]
+            expected = [(case, change) for case in cases if not selected or case[0] == selected
+                        for change in [None, *sensitivity.progress_changes(case[0])]]
+            self.assertEqual(actual, expected)
+
     def test_each_change_selects_one_rule_in_its_own_module(self):
         for module, (_, invariant, changes) in SUITES.items():
             with self.subTest(module=module):
@@ -80,7 +134,8 @@ class SensitivityTest(unittest.TestCase):
             for module, scenario in [("PersistenceTrace", "Persistence"),
                                      ("PromotionTrace", "InitialPromotion"),
                                      ("KeyRetryTrace", "SignerRestart"),
-                                     ("RunnerLoopTrace", "RunnerLoop")]:
+                                     ("RunnerLoopTrace", "RunnerLoop"),
+                                     ("ProofSuccessTrace", "Backpressure")]:
                 with self.assertRaisesRegex(SystemExit, "temporal"):
                     sensitivity.probe(Path("tools.jar"), module, scenario)
                 with self.assertRaisesRegex(SystemExit, "temporal"):

@@ -15,6 +15,7 @@ from publication import parse, provider_fixture
 from restart import compare
 
 HOST = "80c329cb947d78de99550c5c784c0299e05124cf"
+HOST_REVISIONS = (HOST, "e51744fafeca4759d9969d6d9a82ebe0cc60ee19")
 MODULE = "ProofServiceTrace"
 Row = namedtuple("Row", "transient early event p h requests same included finalized "
                        "head checkpoint blocked")
@@ -83,11 +84,13 @@ def stage_network(client):
     (tests / "formal_service.rs").write_text(provider_fixture(client, "proof_service.rs"))
 
 
-def build_binaries(repo, work, packages):
+def build_binaries(repo, work, packages, host=HOST):
     # Materialize the locked Git object. Never read the caller's .env or
     # build the contents of its possibly unrelated working tree.
-    revision = run(["git", "rev-parse", "--verify", HOST + "^{commit}"], repo).strip()
-    if revision != HOST:
+    if host not in HOST_REVISIONS:
+        raise SystemExit("Unknown Raiko2 revision")
+    revision = run(["git", "rev-parse", "--verify", host + "^{commit}"], repo).strip()
+    if revision != host:
         raise SystemExit("Unexpected Raiko2 revision")
     temp = work / "host"
     temp.mkdir()
@@ -114,8 +117,8 @@ def build_binaries(repo, work, packages):
     return binaries
 
 
-def build_host(repo, work):
-    return str(build_binaries(repo, work, ["raiko2"])["raiko2"])
+def build_host(repo, work, host=HOST):
+    return str(build_binaries(repo, work, ["raiko2"], host)["raiko2"])
 
 
 def observe(client, executable, pins, model=None):
@@ -144,21 +147,29 @@ def verify(jar, work, pin, service, traces):
             traces, peer="Raiko2 host", control_batch=140)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(description):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("jar", type=Path)
     parser.add_argument("--revision", default=REVISION)
     parser.add_argument("--raiko2-repo", required=True, type=Path)
+    parser.add_argument("--raiko2-revision", choices=HOST_REVISIONS, default=HOST,
+                        help="exact revision for the host and its companion binaries")
     parser.add_argument("--traces", action="store_true")
     args = parser.parse_args()
-    jar = args.jar.resolve(strict=True)
-    pin = run(["git", "rev-parse", "--verify", "--end-of-options",
-               args.revision + "^{commit}"], ROOT).strip()
-    print(f"Etna lander at {pin} with Raiko2 at {HOST}", flush=True)
+    args.jar = args.jar.resolve(strict=True)
+    args.raiko2_repo = args.raiko2_repo.resolve(strict=True)
+    args.revision = run(["git", "rev-parse", "--verify", "--end-of-options",
+                         args.revision + "^{commit}"], ROOT).strip()
+    print(f"Etna lander at {args.revision} with Raiko2 at {args.raiko2_revision}", flush=True)
+    return args
+
+
+def main():
+    args = arguments(__doc__)
     with TemporaryDirectory() as temp:
         work = Path(temp)
-        service = build_host(args.raiko2_repo.resolve(strict=True), work)
-        verify(jar, work, pin, service, args.traces)
+        service = build_host(args.raiko2_repo, work, args.raiko2_revision)
+        verify(args.jar, work, args.revision, service, args.traces)
 
 
 if __name__ == "__main__":

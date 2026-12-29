@@ -1,4 +1,4 @@
-"""Check that specific ordering errors in temporary TLA+ copies trip the intended invariants."""
+"""Check that isolated TLA+ rule changes break the intended safety or progress property."""
 
 import argparse
 import subprocess
@@ -243,7 +243,13 @@ SUITES = {
     )),
     "ProofSuccessTrace": ("Backpressure", "SuccessOrder", (
         ("prove from the old checkpoint", "packet |-> Packet(Frontier,Applied)", "packet |-> Packet(40,Applied)"),
-        ("rebuild after a temporary failure", 'IF phase = "retry" THEN ticket ELSE Fresh', 'Fresh'),
+        ("rebuild after a temporary failure", 'IF Retrying THEN ticket ELSE Fresh', 'Fresh'),
+        ("count a lost reply as verified", "Sample(8,0)", "Sample(2,0)"),
+        ("repeat the lander call after a lost reply", 'IF phase = "restored" THEN calls ELSE calls+1', 'calls+1'),
+        ("encode a new job on retransmission", "\n    /\\ ticket' = ticket", "\n    /\\ ticket' = Fresh"),
+        ("skip the retry while offline", 'THEN "offline"', 'THEN "restored"'),
+        ("hide the host timeout", "Sample(11,3)", "Sample(11,0)"),
+        ("reuse the expired host task", "calls' = calls+1 /\\ UNCHANGED", "calls' = calls /\\ UNCHANGED"),
         ("count a refused job as a proof", "Sample(7,3)", "Sample(2,0)"),
         ("lose a completed proof", "verified' = verified+1", "verified' = verified"),
         ("count the local landing twice", "sent' = sent+1", "sent' = sent+2"),
@@ -364,6 +370,24 @@ SUITES = {
 }
 
 
+FAIRNESS = {
+    "PersistenceTrace": "WF_diskVars(TraceNext)",
+    "PromotionTrace": "WF_promotionVars(PromotionNext)",
+    "KeyRetryTrace": "WF_retryVars(RetryNext)",
+    "RunnerLoopTrace": "WF_loopVars(LoopNext)",
+    "ProofSuccessTrace": "WF_successVars(SuccessNext)",
+}
+
+
+def progress_changes(module):
+    yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "ProofSuccessTrace":
+        # Keep fairness. Disable only one recovery path in each run.
+        yield "never restore within deadline", r'/\ phase \in {"down","offline"}', (
+            r'/\ (phase = "down" \/ (phase = "offline" /\ mode = 3))')
+        yield "never resubmit after timeout", r'/\ phase = "expired"', r'/\ FALSE'
+
+
 def edit(source, old, new):
     if source.count(old) != 1 or old == new:
         raise ValueError(f"Expected one distinct rule change at {old!r}")
@@ -380,6 +404,15 @@ def expected(code, output, invariant):
     return code == 12 and (prefix + "." in lines or prefix + " by the initial state:" in lines)
 
 
+def counterexample(code, output):
+    lines = output.splitlines()
+    errors = [line for line in lines if line.startswith("Error:")]
+    return (code == 13 and check.temporal_complete(output)
+            and errors == ["Error: Temporal properties were violated.",
+                           "Error: The following behavior constitutes a counter-example:"]
+            and any(line.startswith("State 1: ") for line in lines))
+
+
 def probe(jar, module, scenario, invariant=None, change=None):
     with check.trace_run(jar, scenario, module, None) as (root, command):
         label = "baseline"
@@ -389,16 +422,24 @@ def probe(jar, module, scenario, invariant=None, change=None):
             path.write_text(edit(path.read_text(), old, new))
         result = subprocess.run(command, cwd=root, text=True, timeout=180,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if not expected(result.returncode, result.stdout, invariant):
+    if change is not None and invariant is None:
+        goal = check.PROGRESS[module]
+        matched = counterexample(result.returncode, result.stdout)
+    else:
+        goal = invariant or "clean export"
+        matched = expected(result.returncode, result.stdout, invariant)
+    if not matched:
         lines = [line for line in result.stdout.splitlines() if line.startswith("Error:")]
         detail = lines[0] if lines else result.stdout[-500:]
-        raise SystemExit(f"{module} {label} expected {invariant or 'clean export'}, "
+        raise SystemExit(f"{module} {scenario} {label} expected {goal}, "
                          f"got exit {result.returncode}\n{detail}")
-    if invariant is None:
+    if change is None:
         check.require_temporal(module, result.stdout)
         row, validate = BASELINES[module]
         validate(check.parse_traces(result.stdout, row))
-    print(module, label if change else f"{label} {scenario}", "->", invariant or "clean export", flush=True)
+    if invariant is None:
+        label += f" {scenario}"
+    print(module, label, "->", goal, flush=True)
 
 
 def main():
@@ -409,9 +450,16 @@ def main():
                         help="check the complete input grids without changing any rules")
     args = parser.parse_args()
     jar = args.jar.resolve(strict=True)
+
+    def baseline(module, scenario):
+        probe(jar, module, scenario)
+        if not args.exports_only and module in check.PROGRESS:
+            for change in progress_changes(module):
+                probe(jar, module, scenario, change=change)
+
     for module in ([args.module] if args.module else SUITES):
         scenario, invariant, changes = SUITES[module]
-        probe(jar, module, scenario)
+        baseline(module, scenario)
         if args.exports_only:
             continue
         for change in changes:
@@ -421,7 +469,7 @@ def main():
     for module, scenario in [(persistence.MODULE, persistence.INITIAL),
                              (promotion.MODULE, promotion.INITIAL)]:
         if not args.module or args.module == module:
-            probe(jar, module, scenario)
+            baseline(module, scenario)
 
 
 if __name__ == "__main__":

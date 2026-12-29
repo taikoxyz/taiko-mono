@@ -54,6 +54,14 @@ fails. After the operator restarts the worker with a larger budget,
 the same runner retries the original batch despite an intervening
 L1 block.
 
+**Who retries when a successful reply gets lost?** Compare modes 2
+and 3 in [the same trace](TLA.md#who-publishes-a-successful-worker-result).
+Both keep the second batch pending at height 4. If the worker returns
+in time, the host resends the same bytes. After the host deadline,
+the lander calls the provider again with the same prepared batch.
+Look at the last column. It stays at 2 in the first case and rises
+to 3 in the second.
+
 **What if the other account publishes only block 1?**
 The [original proof](TLA.md#which-checkpoint-survives-a-competing-landing-and-a-restart)
 still covers both blocks. The Inbox checks block 1 and saves it as the

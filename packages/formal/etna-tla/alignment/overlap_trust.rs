@@ -706,7 +706,7 @@ async fn replay(
         (1..=2).contains(&inputs.0) && inputs.1 <= 1 && inputs.2 <= 2,
         "invalid trust schedule"
     );
-    with_worker(f, nodes, 2, async |f, nodes, signer, observed, _worker| {
+    with_worker(f, nodes, 2, None, async |f, nodes, signer, observed, _worker| {
         let (account, gate) = if inputs.2 == 2 {
             let (provider, ready) = estimate::hold(&f.anvil.provider);
             let config = TxManagerConfig { network_timeout: 2 * WAIT, ..Default::default() };

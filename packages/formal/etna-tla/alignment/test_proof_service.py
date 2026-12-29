@@ -1,5 +1,6 @@
 """The live proof comparison must see every request, outcome and pressure sample."""
 
+import io
 import json
 import unittest
 from unittest.mock import patch
@@ -52,6 +53,53 @@ class ProofServiceTest(unittest.TestCase):
                 run.side_effect = [proof_service.HOST, "", "", output]
                 with self.assertRaisesRegex(SystemExit, error):
                     proof_service.build_binaries(work, work, ("raiko2", "raiko2-sgx-service"))
+
+    def test_only_the_selected_host_revision_can_supply_binaries(self):
+        original, alternate = proof_service.HOST_REVISIONS
+        with TemporaryDirectory() as directory, patch("proof_service.run") as run:
+            root = Path(directory)
+            with self.assertRaises(SystemExit):
+                proof_service.build_binaries(root, root, ("raiko2",), "main")
+            run.assert_not_called()
+            run.return_value = original
+            with self.assertRaises(SystemExit):
+                proof_service.build_binaries(root, root, ("raiko2",), alternate)
+            self.assertEqual(run.call_count, 1)
+            self.assertFalse((root / "host").exists())
+
+    def test_both_drivers_keep_the_client_and_worker_pins_separate(self):
+        import proof_success
+        original, alternate = proof_service.HOST_REVISIONS
+        with TemporaryDirectory() as directory:
+            jar = Path(directory, "tools.jar")
+            jar.touch()
+            args = ["compare", str(jar), "--raiko2-repo", directory, "--revision", "client"]
+            for driver in (proof_service, proof_success):
+                for extra, revision in [([], original), (["--raiko2-revision", alternate], alternate)]:
+                    with (
+                        self.subTest(driver=driver.__name__, revision=revision),
+                        patch("sys.argv", args + extra),
+                        patch("sys.stdout", new_callable=io.StringIO) as output,
+                        patch("proof_service.run", return_value="client-pin") as resolve,
+                        patch("proof_service.build_binaries", return_value={"raiko2": jar}) as build,
+                        patch("proof_service.verify") as compare,
+                    ):
+                        if driver is proof_service:
+                            driver.main()
+                        else:
+                            driver.main(compare)
+                        self.assertIn("client^{commit}", resolve.call_args.args[0])
+                        self.assertEqual(build.call_args.args[-1], revision)
+                        self.assertEqual(compare.call_args.args[2], "client-pin")
+                        self.assertIn(revision, output.getvalue())
+            with (
+                patch("sys.argv", args + ["--raiko2-revision", "main"]),
+                patch("sys.stderr", new_callable=io.StringIO),
+                patch("proof_service.run") as run,
+            ):
+                with self.assertRaises(SystemExit):
+                    proof_service.main()
+                run.assert_not_called()
 
     def test_drivers_only_take_worker_and_rival_choices(self):
         model = index([sample(*key) for key in DRIVEN], DRIVEN)

@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 from collections import namedtuple
@@ -25,6 +26,13 @@ TRACE_SUPPORT = (
 ROOT = HERE.parents[3]
 PROTOCOL = ROOT / "packages/protocol"
 REVISION = "7de6b358ee250178aa9e867efa6304ca6768b9a6"
+PROGRESS = {
+    "PersistenceTrace": "DiskProgress",
+    "PromotionTrace": "PromotionProgress",
+    "KeyRetryTrace": "RetryProgress",
+    "RunnerLoopTrace": "LoopProgress",
+    "ProofSuccessTrace": "SuccessProgress",
+}
 Row = namedtuple("Row", "p h trial status checkpoint generation nonce "
                         "parent40 parent41 parent42 parent43 parent44 start generation42 parent45")
 
@@ -162,16 +170,32 @@ def trace_run(jar, scenario, module, logs):
         root = Path(temp)
         for path in [*HERE.parent.glob("*.tla"), *TRACE_SUPPORT, *HERE.glob(f"{module}.*")]:
             shutil.copyfile(path, root / path.name)
+        if logs is None and module in PROGRESS:
+            require_property(module, (root / f"{module}.cfg").read_text())
         (root / "TraceData.tla").write_text(trace_data(scenario, logs))
         # Concurrent JVMs otherwise extract and delete the same standard TLA+ modules.
         yield root, ["java", f"-Djava.io.tmpdir={temp}", "-Xmx256m", "-XX:+UseParallelGC",
                      "-cp", str(jar), "tlc2.TLC", "-workers", "1", module]
 
 
+def require_property(module, config):
+    # TLC does not name the violated temporal property. Allow only the
+    # single expected property and the state directives these traces use.
+    expected = f"PROPERTY {PROGRESS[module]}"
+    lines = [line.strip() for line in config.splitlines() if line.strip()]
+    state = r"(SPECIFICATION|INVARIANT) \w+|CONSTANT Scenario <- TraceScenario|CHECK_DEADLOCK FALSE"
+    if [line for line in lines if not re.fullmatch(state, line)] != [expected]:
+        raise SystemExit(f"Expected only {expected} in {module}.cfg")
+
+
+def temporal_complete(output):
+    return any(line.startswith("Finished checking temporal properties in ")
+               for line in output.splitlines())
+
+
 def require_temporal(module, output):
-    if module in {"PersistenceTrace", "PromotionTrace", "KeyRetryTrace", "RunnerLoopTrace"}:
-        if "Finished checking temporal properties" not in output:
-            raise SystemExit(f"Incomplete temporal check for {module}")
+    if module in PROGRESS and not temporal_complete(output):
+        raise SystemExit(f"Incomplete temporal check for {module}")
 
 
 def tlc(jar, scenario, logs=None, *, module="SettlementTrace", row_type=Row):

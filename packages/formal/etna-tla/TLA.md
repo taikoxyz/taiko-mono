@@ -579,6 +579,9 @@ same local prerequisites and a clone containing
 The [lockfile](https://github.com/taikoxyz/raiko2/blob/80c329cb947d78de99550c5c784c0299e05124cf/Cargo.lock)
 pins taiko-mono at `af50798bf4`. The client's `--revision` selects the
 client, test harness and contracts. Keep the worker's own lockfile intact.
+Use the two revision options together to reproduce the
+[second pairing](COVERAGE.md#native-worker-restarts). They also work with
+the refusal and overlapping publication comparisons.
 
 ```sh
 python3 alignment/proof_success.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
@@ -586,12 +589,19 @@ python3 alignment/proof_success.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO"
 
 [ProofSuccessTrace](alignment/ProofSuccessTrace.tla) uses the same local
 limit of two. One [Runner](alignment/proof_success.rs) requests (0, 2]
-and then (2, 4]. The two leading bits choose whether a competing account publishes first
-for (0, 2] and (2, 4]. The third, `narrow`, selects an initial worker
-budget of one block instead of two. TLC drives 000, 110, 011 and 101.
-Rust independently schedules 010, 100, 001 and 111.
+and then (2, 4]. The first two bits select the winning account for
+each range. A 1 means the rival wins. The third input selects the
+worker schedule. TLC supplies only these three inputs. Rust independently
+chooses the other eight combinations for reverse replay.
 
-With `narrow = 1`, event 7 follows event 1. The [stock worker](https://github.com/taikoxyz/raiko2/blob/80c329cb947d78de99550c5c784c0299e05124cf/crates/sgx-runtime/src/etna.rs#L25-L29)
+| Mode | TLC winners | Rust winners | Worker schedule                                             |
+| ---: | ----------- | ------------ | ----------------------------------------------------------- |
+|    0 | 00, 11      | 01, 10       | Return both replies normally.                               |
+|    1 | 01, 10      | 00, 11       | Refuse the first job, then raise the block budget.          |
+|    2 | 00, 11      | 01, 10       | Lose the second reply and restart within the host deadline. |
+|    3 | 01, 10      | 00, 11       | Let the host task expire before restarting the worker.      |
+
+With `mode = 1`, event 7 follows event 1. The [stock worker](https://github.com/taikoxyz/raiko2/blob/80c329cb947d78de99550c5c784c0299e05124cf/crates/sgx-runtime/src/etna.rs#L25-L29)
 refuses this two-block range with `INVALID_REQUEST`. The
 [provider](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/raiko2.rs#L145-L152)
 reports a retryable failed task. The [runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L173)
@@ -617,6 +627,40 @@ path where the runner reduces the range.
    needs finality and adoption at block 3. Event 6 reaches the bound at 4.
    Repeat events 2–4 with a distinct statement. Stop at inclusion of the
    second job, before it becomes final.
+
+**Follow the second job in modes 2 and 3.** After event 6 the
+[loopback relay](alignment/service_worker.rs) receives an ETN9 request.
+It waits for a successful native result. The fixture checks that result
+against the batch statement with a read-only call to `AnyVerifier`,
+stops the worker and drops the reply before the host receives it.
+The host treats this as a [transport error](https://github.com/taikoxyz/raiko2/blob/80c329cb947d78de99550c5c784c0299e05124cf/crates/prover/src/gaiko2/mod.rs#L315-L357)
+and [reuses the encoded request](https://github.com/taikoxyz/raiko2/blob/80c329cb947d78de99550c5c784c0299e05124cf/crates/prover/src/gaiko2/etna.rs#L125-L162).
+Mine an L1 block while the Inbox stays at 2. The next attempt finds
+the worker port closed. The fixture compares all three POST bodies
+within the host task byte for byte and rejects overlapping requests.
+
+| Event | Observable transition                                                                               | Lander provider calls (`calls`) | Proofs at the gate (`verified`) |
+| ----: | --------------------------------------------------------------------------------------------------- | ------------------------------: | ------------------------------: |
+|     8 | The completed second reply is lost.                                                                 |                               2 |                               1 |
+|     9 | The host retries while the worker is offline.                                                       |                               2 |                               1 |
+|    11 | Only in mode 3, the relay holds the next POST until the host returns a temporary error (outcome 3). |                               2 |                               1 |
+|    10 | The worker is back. A request for the original batch is waiting.                                    |                          2 or 3 |                               1 |
+|     2 | The fixture verifies the second provider reply and holds it at the gate.                            |                          2 or 3 |                               2 |
+
+In mode 2, event 10 is a retry inside the original host task. In mode 3
+the fixture sets the host deadline to 45 seconds and the runner timeout
+to 90 seconds. After event 11 it restarts the service, then calls
+`Runner.step` again. The provider call count rises to 3. The new task
+may encode the job again. `same = 1` compares the complete prepared
+batch, including its earlier L1 pin, at events 9, 11, 10 and 2. At each
+observation before publication, the four apps still report height 4
+and checkpoint 2. The limit prevents block 5.
+
+`SuccessProgress` checks that a lost reply leads to the second
+publication in the scheduled recoveries, assuming weak fairness of
+`SuccessNext`. It does not bound real time or guarantee operator
+intervention. [Separate controls](COVERAGE.md#would-the-properties-catch-a-changed-rule)
+disable each recovery path while keeping fairness.
 
 This uses a disposable devnet and the stock service in `native` mode.
 The fixture owner registers a fresh bootstrap identity with
