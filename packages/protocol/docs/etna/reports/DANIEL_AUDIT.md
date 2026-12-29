@@ -375,7 +375,7 @@ With it, all four cases revert and every existing Etna test that does not concer
 - STOR-B-22 uses 2^48 − 1 to mean "no exit", so a real height of 2^48 − 1 is ambiguous. Vector 22.b (`rules/vectors/B.md:172`) rejects reading it as an exit.
 - CONS-3.4-6 puts no upper limit on L2 heights at all.
 
-**Proposed change.** State one bound in Appendix B, next to STOR-B-22: "Every L2 height is below 2^48 − 1. At 4 s blocks the chain reaches it after about 35 million years." Change START-10-5a and START-10-11 to S < 2^48 − 1 and update vector 5a.d and the rule quoted in 11.g. Enforcing the bound in `setEtnaGenesis` is optional; `test_setEtnaGenesis_HeightBoundaries` (`EtnaInboxSwitch.t.sol:230`) would then change.
+**Proposed change.** State one bound in Appendix B, next to STOR-B-22: "Every L2 height is below 2^48 − 1. At 4 s blocks the chain reaches it after about 35 million years." Change START-10-5a and START-10-11 to S < 2^48 − 2, so that the first Etna block, S + 1, also stays below the bound, and update vector 5a.d and the rule quoted in 11.g. Enforcing the bound in `setEtnaGenesis` is optional; `test_setEtnaGenesis_HeightBoundaries` (`EtnaInboxSwitch.t.sol:230`) would then change.
 
 **Done when** one stated bound covers S, landings and exit heights.
 
@@ -786,7 +786,8 @@ contract ConsolidationPoCL2 is EtnaStakingTestBase {
         uint256 total;
         (height, total,) = staking.snapshot();
         assertEq(total, MIN_STAKE);
-        // The next block is not a boundary block, yet a new seat enters the snapshot at once.
+        // `_blockStart` first rolls one block, so this call runs at 2^48 + 257, which is not a
+        // boundary block. A new seat enters the snapshot all the same.
         _register(2, Bob, MIN_STAKE);
         _blockStart(0, 0);
         (height, total,) = staking.snapshot();
