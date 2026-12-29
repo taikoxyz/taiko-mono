@@ -81,7 +81,8 @@ BASELINES = {
 SUITES = {
     "RunnerLoopTrace": ("RunnerLoop", "LoopOrder", (
         ("start backoff before the deadline", "due + spent +", "due +"),
-        ("hide time spent inside the provider", "frontier',spent>>", "frontier',0>>"),
+        ("hide time spent inside the provider", "frontier',spent,", "frontier',0,"),
+        ("count a receipt for a refused estimate", r"sending /\ ~(fault /\ mode = 3)", "sending"),
         ("keep polling at ten seconds", "IF retry THEN delay", "IF retry THEN 10"),
         ("double past the cap", "Min(2*delay,30)", "2*delay"),
         ("keep the old delay after success", "IF retry THEN delay ELSE 10", "delay"),

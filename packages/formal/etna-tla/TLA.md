@@ -3073,6 +3073,7 @@ the remaining cases there is no competing landing.
 | Temporary provider error  | 10, 20, 40, 70                                | The original batch         |
 | Provider stays pending    | 10, 25, 50, 85                                | The original batch         |
 | Mined revert              | 10, 20, 40, 70                                | The batch and its proof    |
+| Estimate refused          | 10, 20, 40, 70                                | The batch and its proof    |
 
 In the printed Rust traces, look at mode 1, event 5 at second 85. The
 prior attempt began at 50. The runner dropped the pending request five
@@ -3083,20 +3084,32 @@ poll at second 105. The [example with checkpoint 9](alignment/test_runner_loop.p
 shows the third deadline case. TLC supplies that input and the Rust run
 still proves the entire interval `(6,12]`.
 
+Compare modes 2 and 3 at seconds 10, 20 and 40. Each poll calls the
+sender once. A mined revert returns one receipt. A refused estimate
+returns none. In mode 3 the fixture passes `AlreadySettled()` through
+[the client's error classifier](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/tx.rs#L147-L156).
+At second 70 the [runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L110-L129)
+reuses the proof if the error clears. If the rival reached 12 at second
+60, the runner discards the job without calling the sender. In both cases
+it processes the next six blocks at second 80 and polls at the tip at
+second 90. For actual RPC estimates, pool removal and account nonces,
+see [the local network test](#what-if-the-pending-rival-disappears).
+
 The observer counts one poll at each Comet status read. Rechecking L1
 after proving or a reverted receipt does not make another status call.
 `frontier` and `end` record the checkpoint at the start and end of
 that poll. The range is zero if no proof or send exposed a batch.
 `pending` measures the lifetime of a pending proof request until its
-future is dropped. Times use whole seconds on the test clock.
+future is dropped. `sends` counts calls into the sender and `receipts`
+counts returned mock receipts. Times use whole seconds on the test clock.
 
 [RunnerLoopTrace](alignment/RunnerLoopTrace.tla) uses the same
 [retention rules](alignment/LanderStep.tla) as the publication check.
 Only the failure mode and rival height cross into Rust. The timing,
 batch, proof calls, reads and receipts come from the running loop.
-For the three exported inputs, the progress property assumes continued
+For the four exported inputs, the progress property assumes continued
 polling, a stable decided tip and a backend that recovers after the three
-failures. The other six inputs check observed histories in reverse. The provider and
+failures. The other seven inputs check observed histories in reverse. The provider and
 sender are local fixtures. This run does not measure network latency
 or test a worker process restart.
 

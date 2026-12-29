@@ -11,17 +11,20 @@ class LoopTests(unittest.TestCase):
     # After two deadline retries, a rival lands half the current job during
     # the third backoff. The next invocation still proves the full batch.
     rows = tuple(loop.Row(1, 9, *values) for values in (
-        (1, 0, 0, 0, 6, 6, 1, 1, 6, 0),
-        (2, 10, 6, 6, 12, 6, 1, 0, 6, 5),
-        (3, 25, 6, 6, 12, 0, 1, 0, 6, 5),
-        (4, 50, 6, 6, 12, 0, 1, 0, 6, 5),
-        (5, 85, 9, 6, 12, 0, 1, 1, 12, 0),
-        (6, 95, 12, 12, 18, 6, 1, 1, 18, 0),
-        (7, 105, 18, 0, 0, 0, 0, 0, 18, 0),
+        (1, 0, 0, 0, 6, 6, 1, 1, 6, 0, 1),
+        (2, 10, 6, 6, 12, 6, 1, 0, 6, 5, 0),
+        (3, 25, 6, 6, 12, 0, 1, 0, 6, 5, 0),
+        (4, 50, 6, 6, 12, 0, 1, 0, 6, 5, 0),
+        (5, 85, 9, 6, 12, 0, 1, 1, 12, 0, 1),
+        (6, 95, 12, 12, 18, 6, 1, 1, 18, 0, 1),
+        (7, 105, 18, 0, 0, 0, 0, 0, 18, 0, 0),
     ))
 
     def test_only_mode_and_rival_cross_to_the_real_loop(self):
-        self.assertEqual(loop.DRIVEN | loop.NATIVE, {(m, r) for m in range(3) for r in (0, 9, 12)})
+        cases = {(m, r) for m in range(3) for r in (0, 9, 12)}
+        self.assertEqual(loop.DRIVEN | loop.NATIVE, cases | {(3, 0), (3, 12)})
+        self.assertIn((3, 0), loop.DRIVEN)
+        self.assertIn((3, 12), loop.NATIVE)
         self.assertTrue(loop.DRIVEN.isdisjoint(loop.NATIVE))
         model = {(1, 9): self.rows}
         with patch("runner_loop.lander") as run, patch("runner_loop.parse", return_value=[self.rows]):
@@ -39,6 +42,25 @@ class LoopTests(unittest.TestCase):
                           [rows[::-1]], [rows[:-1] + (rows[-1]._replace(rival=12),)]):
             with self.subTest(histories=histories), self.assertRaises(SystemExit):
                 loop.index(histories, {(1, 9)})
+
+    def test_refused_estimates_leave_no_receipt_or_new_proof(self):
+        rows = tuple(loop.Row(3, 12, *values) for values in (
+            (1, 0, 0, 0, 6, 6, 1, 1, 6, 0, 1),
+            (2, 10, 6, 6, 12, 6, 1, 1, 6, 0, 0),
+            (3, 20, 6, 6, 12, 0, 0, 1, 6, 0, 0),
+            (4, 40, 6, 6, 12, 0, 0, 1, 6, 0, 0),
+            (5, 70, 12, 0, 0, 0, 0, 0, 12, 0, 0),
+            (6, 80, 12, 12, 18, 6, 1, 1, 18, 0, 1),
+            (7, 90, 18, 0, 0, 0, 0, 0, 18, 0, 0),
+        ))
+        logs = loop.index([rows], {(3, 12)})
+        probes = list(loop.controls(logs))
+        self.assertEqual(len(probes), len(set(probes)))
+        self.assertNotIn(rows, probes)
+        for i in range(1, 4):
+            self.assertIn(loop.changed(rows, i, receipts=1), probes)
+        self.assertIn(loop.changed(rows, 2, proofs=1, reads=6), probes)
+        self.assertIn(loop.changed(rows, 4, sends=1), probes)
 
     def test_late_retry_and_suffix_rebuild_controls(self):
         rows = self.rows

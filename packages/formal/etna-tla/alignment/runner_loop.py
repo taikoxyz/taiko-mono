@@ -14,9 +14,9 @@ from wait import index as by_input
 
 MODULE = "RunnerLoopTrace"
 SCENARIO = "RunnerLoop"
-Row = namedtuple("Row", "mode rival event now frontier p h reads proofs sends end pending")
-DRIVEN = {(0, 0), (1, 9), (2, 12)}
-NATIVE = {(0, 9), (0, 12), (1, 0), (1, 12), (2, 0), (2, 9)}
+Row = namedtuple("Row", "mode rival event now frontier p h reads proofs sends end pending receipts")
+DRIVEN = {(0, 0), (1, 9), (2, 12), (3, 0)}
+NATIVE = {(0, 9), (0, 12), (1, 0), (1, 12), (2, 0), (2, 9), (3, 12)}
 
 
 def index(histories, expected=DRIVEN):
@@ -31,14 +31,14 @@ def controls(logs):
     for rows in logs.values():
         for i, row in enumerate(rows):
             yield rows[:i] + rows[i+1:]
-            for field in row._fields[3:-1]:
-                yield changed(rows, i, **{field: getattr(row, field) ^ 1})
-            yield changed(rows, i, pending=0 if row.pending else 5)
+            for field in row._fields[3:]:
+                delta = 5 if field == "pending" else 1
+                yield changed(rows, i, **{field: getattr(row, field) ^ delta})
         # Keep the whole suffix consistent after one uncapped delay.
         yield rows[:4] + tuple(row._replace(now=row.now+10) for row in rows[4:])
         if rows[0].rival == 9:
             yield changed(rows, 4, p=9, reads=3)
-        if rows[0].mode == 2:
+        if rows[0].mode in (2, 3):
             yield changed(rows, 2, proofs=1, reads=6)
 
 

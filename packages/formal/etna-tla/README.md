@@ -37,6 +37,8 @@ through the batch leaves the original range intact in either case.
 the second job fails three times. The runner waits 10, 20 and 30 seconds
 after the failures. If the provider stays silent, each five-second deadline
 also counts. The fourth attempt moves from second 70 to second 85.
+A refused estimate and a mined revert produce the same retry schedule.
+Only the mined revert returns a receipt.
 
 **What if the prover refuses a single block?**
 In the [host comparison](TLA.md#what-happens-when-the-worker-refuses-even-one-block),

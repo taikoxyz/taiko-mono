@@ -282,10 +282,12 @@ It does not establish that a worker can produce either proof.
 
 The [continuous polling test](TLA.md#when-does-the-lander-retry-on-its-own)
 separates provider timeouts from the runner's retry delay. At both
-`7de6b358ee` and `ced0cb0a23`, TLC supplies 3 histories with 21 polls and
-Rust supplies 6 with 42 polls. TLC rejects 430 altered histories per run.
-The two input sets cover all nine combinations of three failure modes and
-three rival heights. The same runner reaches the third job in each case.
+`7de6b358ee` and `ced0cb0a23`, TLC supplies 4 histories with 28 polls and
+Rust supplies 7 with 49 polls. TLC rejects 551 altered histories per run.
+Nine inputs combine provider errors, timeouts or mined reverts with
+three rival heights. Two more supply the pending estimate error and
+vary whether the rival lands. The same runner reaches the third job in
+all eleven cases. The sender fixture counts calls and receipts separately.
 
 Repeating publication, paired tasks and continuous polling with
 `--revision 74deb434137206e84d33181416d723d5c7a61aa3` gives the
@@ -435,7 +437,7 @@ A syntax error, a timeout or a different violation fails the check.
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
 | ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
-| RunnerLoopTrace      |      11 | Start the retry delay before the timeout     | `LoopOrder`        |
+| RunnerLoopTrace      |      12 | Start the retry delay before the timeout     | `LoopOrder`        |
 | RemoteArchiveTrace   |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
 | ChargeTrace          |       6 | Count a held vote in the successor           | `ChargeOrder`      |
 | DeliveryTrace        |       6 | Keep the departing key's consecutive miss    | `DeliveryOrder`    |
@@ -451,7 +453,7 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 226 changes exercise 31 projections. The 33 baseline runs include
+These 227 changes exercise 31 projections. The 33 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change

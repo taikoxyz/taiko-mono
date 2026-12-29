@@ -3,7 +3,7 @@ use super::*;
 use crate::comet::{CometSource, CometStatus, DecidedBlock};
 use tokio::{sync::Notify, time::sleep};
 
-type Row = [u64; 12];
+type Row = [u64; 13];
 
 #[derive(Default)]
 struct Seen {
@@ -43,7 +43,7 @@ impl CometSource for Tap {
         let event = seen.rows.len() as u64 + 1;
         let now = self.start.elapsed().as_secs();
         let c = state.snapshot.checkpoint_height;
-        seen.rows.push([self.mode, self.rival, event, now, c, 0, 0, 0, 0, 0, c, 0]);
+        seen.rows.push([self.mode, self.rival, event, now, c, 0, 0, 0, 0, 0, c, 0, 0]);
         if c == status.height {
             self.idle.notify_one();
         }
@@ -83,7 +83,7 @@ impl Tap {
         assert!(&job.batch == batch, "prepared batch changed across calls");
         assert_eq!(job.proof.as_ref(), sending);
 
-        let selected = sending.is_some() == (self.mode == 2);
+        let selected = sending.is_some() == matches!(self.mode, 2 | 3);
         if selected && (p, h) == (6, 12) && seen.failures < 3 {
             seen.failures += 1;
             return true;
@@ -116,22 +116,28 @@ impl LandingSender for Tap {
     }
 
     async fn land(&self, batch: &PreparedBatch, proof: &Bytes) -> Result<LandingReceipt> {
-        let revert = self.observe(batch, Some(proof));
+        let failed = self.observe(batch, Some(proof));
+        if failed && self.mode == 3 {
+            // The stock helper maps the pending estimate error before any receipt exists.
+            return Err(estimate_revert(AlreadySettled::SELECTOR));
+        }
         self.backend.control.lock().unwrap().landing =
-            if revert { Landing::Revert } else { Landing::Success };
+            if failed { Landing::Revert } else { Landing::Success };
         // The stock mock uses a fixed L1 block number for every receipt.
         let next = self.backend.chain.inbox().l1_block_number + 1;
         let mut receipt = self.backend.land(batch, proof).await?;
         receipt.block_number = next;
         self.backend.chain.state().at_l1(next);
-        self.seen.lock().unwrap().rows.last_mut().unwrap()[10] =
-            self.backend.chain.inbox().checkpoint_height;
+        let mut seen = self.seen.lock().unwrap();
+        let row = seen.rows.last_mut().unwrap();
+        row[10] = self.backend.chain.inbox().checkpoint_height;
+        row[12] += 1; // A mined revert also returned a receipt.
         Ok(receipt)
     }
 }
 
 async fn run([mode, rival]: [u64; 2]) -> Vec<Row> {
-    assert!(mode <= 2 && matches!(rival, 0 | 9 | 12));
+    assert!(matches!((mode, rival), (0..=2, 0 | 9 | 12) | (3, 0 | 12)));
     let mut f = Fixture::new(18);
     f.max_blocks = 6;
     f.config.min_blocks = 1;
@@ -173,7 +179,7 @@ async fn replay() {
     let cases: Vec<[u64; 2]> = match std::env::var("ETNA_LANDER_CASES") {
         Ok(json) => serde_json::from_str(&json).unwrap(),
         Err(std::env::VarError::NotPresent) => {
-            vec![[0, 9], [0, 12], [1, 0], [1, 12], [2, 0], [2, 9]]
+            vec![[0, 9], [0, 12], [1, 0], [1, 12], [2, 0], [2, 9], [3, 12]]
         }
         Err(error) => panic!("{error}"),
     };
