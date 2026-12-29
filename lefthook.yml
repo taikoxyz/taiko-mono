@@ -12,9 +12,8 @@ pre-commit:
       # gen-layouts.sh writes these files, and forge fmt would strip their trailing whitespace.
       exclude: '_Layout\.sol$'
       # Not `pnpm fmt:sol`: it formats the whole package, including files that are not staged.
-      run: forge fmt {staged_files} && pnpm solhint 'contracts/**/*.sol'
-      # Not `git add`: in a linked worktree, it would read `root` as the top of the repository.
-      stage_fixed: true
+      # Git sets GIT_DIR for linked worktree hooks, so git add needs the worktree root here.
+      run: forge fmt {staged_files} && pnpm solhint 'contracts/**/*.sol' && git --work-tree=../.. add -- {staged_files}
     protocol_ts:
       glob: "packages/protocol/**.{ts}"
       run: pnpm -F protocol eslint && git add {staged_files}
