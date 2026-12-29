@@ -282,9 +282,10 @@ It does not establish that a worker can produce either proof.
 
 The [collection test](TLA.md#when-can-the-lander-start-a-small-batch)
 uses the same lander with two polling intervals. At `7de6b358ee`,
-`ced0cb0a23` and `74deb43413`, eight TLC inputs produce 44 polls.
-Rust chooses eight more inputs with 42 polls. TLC rejects 551 altered
-histories per revision. The check includes the poll after landing.
+`ced0cb0a23` and `74deb43413`, nine TLC inputs produce 50 polls.
+Rust chooses nine more inputs with 47 polls. TLC rejects 617 altered
+histories per revision. A second outage after a successful wait or
+landing checks that the retry delay returns to the poll interval.
 Keeping the deadline across a temporary status failure and resetting it
 on a checkpoint change produce different poll times.
 
@@ -445,7 +446,7 @@ A syntax error, a timeout or a different violation fails the check.
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
 | ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
-| CollectionTrace      |      12 | Carry the wait into a new generation         | `CollectionOrder`  |
+| CollectionTrace      |      14 | Carry the wait into a new generation         | `CollectionOrder`  |
 | RunnerLoopTrace      |      12 | Start the retry delay before the timeout     | `LoopOrder`        |
 | RemoteArchiveTrace   |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
 | ChargeTrace          |       6 | Count a held vote in the successor           | `ChargeOrder`      |
@@ -462,7 +463,7 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 239 changes exercise 32 projections. The 34 baseline runs include
+These 241 changes exercise 32 projections. The 34 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change

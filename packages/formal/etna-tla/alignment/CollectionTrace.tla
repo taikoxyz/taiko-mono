@@ -10,16 +10,17 @@ Bit(b) == IF b THEN 1 ELSE 0
 Empty == [id |-> <<>>, started |-> 0]
 
 Init ==
-    /\ mode \in 0..7 /\ period \in {10,20}
+    /\ mode \in 0..8 /\ period \in {10,20}
     /\ now = 0 /\ delay = period /\ waiting = Empty
     /\ settled = 0 /\ history = <<>>
 
-\* External inputs change at seconds 5, period+1 and (for the longer
-\* outage) 2*period+1. The last poll observes the local landing.
+\* Mode 7 stays down for two polls. Mode 8 recovers after the first
+\* error, then has a separate outage between 2*period+1 and 3*period+1.
 Changed == now >= 5
 Second == Changed /\ now <= period
-Outage == (Second /\ mode \in {2,3,5,6,7})
+Outage == (Second /\ mode \in {2,3,5,6,7,8})
           \/ (mode = 7 /\ Changed /\ now <= 2*period)
+          \/ (mode = 8 /\ now > 2*period /\ now <= 3*period)
 Height == IF settled # 0 THEN settled ELSE IF mode = 3 /\ Changed THEN 2 ELSE 1
 Generation == Bit(mode = 5 /\ Changed)
 HashChanged == Bit(Height # 1 \/ (mode = 6 /\ Second))
@@ -33,7 +34,7 @@ Reference == CASE settled # 0 -> 30
                [] ~Changed -> 20
                [] mode < 2 \/ Second -> 21
                [] OTHER -> 22
-Done == settled # 0 /\ history[Len(history)][7] = settled
+Done == settled # 0 /\ history[Len(history)][7] = settled /\ history[Len(history)][9] = 1
 
 \* Reconcile the L1 snapshot even if the following status call fails.
 \* A successful poll can wake early for collection. A failed poll takes
@@ -64,20 +65,23 @@ Poll ==
 \* only with a twenty-second period.
 Times ==
     CASE mode = 1 -> <<0,period,2*period>>
+      [] mode = 8 -> IF period = 10 THEN <<0,10,20,25,35,45>> ELSE <<0,20,40,60,80>>
       [] mode = 7 -> IF period = 10 THEN <<0,10,20,40,50>> ELSE <<0,20,40,70,90>>
       [] mode \in {3,4,5,6} -> IF period = 10 THEN <<0,10,20,30,40,45,55>> ELSE <<0,20,40,60,65,85>>
       [] period = 10 -> <<0,10,20,25,35>>
       [] mode = 2 -> <<0,20,40,60>>
       [] OTHER -> <<0,20,25,45>>
 Target == CASE mode = 0 -> 4 [] mode = 1 -> 5 [] OTHER -> 3
+LandingPoll == IF mode = 8 /\ period = 20 THEN 3 ELSE Len(Times)-1
 CollectionOrder ==
     /\ Len(history) <= Len(Times)
     /\ \A i \in DOMAIN history :
-         LET landing == i = Len(Times)-1
+         LET landing == i = LandingPoll
              size == IF landing THEN Target-(IF mode = 3 THEN 2 ELSE 1) ELSE 0
          IN /\ history[i][4] = Times[i]
+            /\ mode = 8 => history[i][9] = Bit(i \notin {2,4})
             /\ SubSeq(history[i],11,14) = <<size,Bit(landing),size,Bit(landing)>>
-            /\ history[i][15] = (IF i >= Len(Times)-1 THEN Target
+            /\ history[i][15] = (IF i >= LandingPoll THEN Target
                                  ELSE IF mode = 3 /\ i > 1 THEN 2 ELSE 1)
     /\ Done => Len(history) = Len(Times) /\ waiting = Empty
 

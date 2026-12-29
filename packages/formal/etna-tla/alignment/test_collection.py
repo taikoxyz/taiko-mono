@@ -18,12 +18,32 @@ class CollectionTests(unittest.TestCase):
     ))
 
     def test_collection_grids_are_disjoint_and_cover_both_intervals(self):
-        both = {(mode, period) for mode in range(8) for period in (10, 20)}
+        both = {(mode, period) for mode in range(9) for period in (10, 20)}
         self.assertEqual(loop.COLLECT_DRIVEN | loop.COLLECT_NATIVE, both)
         self.assertTrue(loop.COLLECT_DRIVEN.isdisjoint(loop.COLLECT_NATIVE))
-        self.assertEqual({m for m, _ in loop.COLLECT_DRIVEN}, set(range(8)))
-        self.assertEqual({m for m, _ in loop.COLLECT_NATIVE}, set(range(8)))
+        self.assertEqual({m for m, _ in loop.COLLECT_DRIVEN}, set(range(9)))
+        self.assertEqual({m for m, _ in loop.COLLECT_NATIVE}, set(range(9)))
         self.assertIn((2, 20), loop.COLLECT_NATIVE)
+
+    def test_a_success_separates_two_outages_even_after_landing(self):
+        rows = tuple(r._replace(mode=8) for r in self.rows)
+        # With 20-second polls the second error follows the landing. It
+        # must be retained in the history, then followed by a real idle poll.
+        outage = rows[-1]._replace(available=0, tip=0)
+        complete = rows[:-1] + (outage, rows[-1]._replace(now=80, event=5))
+        key = (8, 20)
+        self.assertIn(key, loop.COLLECT_NATIVE)
+        actual = loop.collection_index([complete], {key})
+        with self.assertRaises(SystemExit):
+            loop.collection_index([complete[:-1]], {key})
+        with self.assertRaises(SystemExit):
+            loop.collection_index([loop.changed(complete, 2, sends=0)], {key})
+        for at, available in ((3, 1), (4, 0)):
+            with self.subTest(at=at), self.assertRaises(SystemExit):
+                loop.collection_index([loop.changed(complete, at, available=available)], {key})
+        edits = list(loop.collection_controls(actual))
+        self.assertIn(loop.changed(complete, -1, now=90), edits)
+        self.assertEqual(len(edits), len(set(edits)))
 
     def test_collection_sends_only_mode_and_poll_interval(self):
         client = Path("sample")

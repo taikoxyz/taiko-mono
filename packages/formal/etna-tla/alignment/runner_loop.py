@@ -50,15 +50,19 @@ def observe(client, model=None):
 
 CollectionRow = namedtuple("CollectionRow", "mode period event now l1 generation checkpoint changed "
                            "available tip reads proofs blocks sends end")
-COLLECT_DRIVEN = {(mode, (10, 20)[mode % 2]) for mode in range(8)}
-COLLECT_NATIVE = {(mode, (20, 10)[mode % 2]) for mode in range(8)}
+COLLECT_DRIVEN = {(mode, (10, 20)[mode % 2]) for mode in range(9)}
+COLLECT_NATIVE = {(mode, (20, 10)[mode % 2]) for mode in range(9)}
 
 
 def collection_index(histories, expected=COLLECT_DRIVEN | COLLECT_NATIVE):
     logs = by_input(histories, expected, inputs=lambda row: row[:2])
     for key, rows in logs.items():
+        # A failed status after settlement still needs a successful idle poll.
+        tail = [0, 1] if key == (8, 20) else [1]
+        landing = len(rows) - len(tail) - 1
         if ([r.event for r in rows] != list(range(1, len(rows)+1))
-                or len(rows) < 3 or [r.sends for r in rows] != [0]*(len(rows)-2) + [1, 0]):
+                or landing < 1 or [i for i, r in enumerate(rows) if r.sends] != [landing]
+                or rows[landing].sends != 1 or [r.available for r in rows[landing+1:]] != tail):
             raise SystemExit(f"Incomplete collection polls for {key}")
     return logs
 
@@ -75,8 +79,11 @@ def collection_controls(logs):
             yield rows[:i] + rows[i+1:]
             for field in row._fields[3:]:
                 yield changed(rows, i, **{field: getattr(row, field) ^ 1})
-        # Keep the interval between the landing and the idle poll intact.
+        if mode == 8:
+            # A stale backoff would delay every poll after the second error by ten seconds.
+            yield rows[:4] + tuple(r._replace(now=r.now+10) for r in rows[4:])
         if (mode, period) == (2, 20):
+            # Keep the interval between the landing and the idle poll intact.
             yield rows[:-2] + tuple(r._replace(now=r.now-15) for r in rows[-2:])
         if mode in (3, 4, 5, 6):
             # Keep the old deadline across a reset and finish at the

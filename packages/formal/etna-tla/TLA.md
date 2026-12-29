@@ -3069,7 +3069,7 @@ seconds. The table shows when the runner asks for a proof. The test
 provider and sender finish within the same clock tick. The last poll
 observes the new checkpoint and no further work.
 
-| Mode | What the second poll sees                                             | 10 s polls | 20 s polls |
+| Mode | What changes while collecting                                         | 10 s polls | 20 s polls |
 | ---: | --------------------------------------------------------------------- | ---------: | ---------: |
 |    0 | The tip grew to 4. Three blocks are available.                        |       25 s |       25 s |
 |    1 | The tip grew to 5. Four blocks are available.                         |       10 s |       20 s |
@@ -3079,6 +3079,7 @@ observes the new checkpoint and no further work.
 |    5 | The generation changed at height 1 and status is unavailable.         |       45 s |       65 s |
 |    6 | The checkpoint hash changed for one poll while status is unavailable. |       45 s |       65 s |
 |    7 | Two consecutive status requests fail.                                 |       40 s |       70 s |
+|    8 | A successful poll separates two failed status requests.               |       35 s |       40 s |
 
 For mode 2 with a 20-second interval, the collection deadline is second 25. The failed poll at second 20 starts a
 [retry delay](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L110-L140)
@@ -3087,7 +3088,15 @@ second 40. A second consecutive failure in mode 7 adds the capped
 30-second delay. `max_wait` bounds collection while the sources
 respond. It gives no upper bound on retries or settlement latency.
 
-To check a timer reset, compare modes 2 and 6. In both runs the
+Mode 8 distinguishes the retry delay from the collection timer. With
+10-second polls the runner fails at second 10, waits successfully at
+20, fails at 25 and lands at 35. With 20-second polls it fails at
+20, lands at 40, fails at 60 and observes an idle chain at 80.
+Carrying the previous backoff across the success would move the
+first landing to 45 or the second run's idle poll to 90. Stopping at
+the first sight of the new checkpoint would miss that last retry.
+
+To check a collection timer reset, compare modes 2 and 6. In both runs the
 checkpoint at the first and third polls is identical. The client
 [reconciles the checkpoint](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L148)
 before reading status. The intervening hash in mode 6 clears the
@@ -3097,9 +3106,9 @@ even though that status read fails. The next successful poll starts
 The fixture supplies these snapshots and status replies directly.
 It does not generate an L1 reorg or roll back any finalized state.
 
-[CollectionTrace](alignment/CollectionTrace.tla) exports all 16 inputs.
-Only `mode` and `period` from eight of them enter the Rust test.
-Rust chooses the complementary eight. In each row, `now` is the poll
+[CollectionTrace](alignment/CollectionTrace.tla) exports all 18 inputs.
+Only `mode` and `period` from nine of them enter the Rust test.
+Rust chooses the complementary nine. In each row, `now` is the poll
 time in seconds. `l1` is the L1 block number and `changed` compares
 the checkpoint block hash with the initial hash. `available = 0` tags
 a failed status read, with 0 as the placeholder for `tip`. The final

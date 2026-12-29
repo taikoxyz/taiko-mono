@@ -83,6 +83,8 @@ SUITES = {
     "CollectionTrace": ("Collection", "CollectionOrder", (
         ("reset the timer at the first L1 advance", "<<Generation,Height,HashChanged>>",
          "<<Generation,Height,HashChanged,Bit(Changed)>>"),
+        ("carry backoff through a successful poll", "Min(2*delay,30) ELSE period", "Min(2*delay,30) ELSE delay"),
+        ("stop after a failed status at the new checkpoint", r" /\ history[Len(history)][9] = 1", ""),
         ("keep the age across generations", "<<Generation,Height,HashChanged>>",
          "<<Height,HashChanged>>"),
         ("ignore a changed checkpoint hash", "<<Generation,Height,HashChanged>>",

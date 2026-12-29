@@ -48,7 +48,7 @@ impl CometSource for Tap {
             0,
             snapshot.checkpoint_height,
         ]);
-        if seen.landed {
+        if seen.landed && status.is_ok() {
             self.done.notify_one();
         }
         status
@@ -97,7 +97,7 @@ impl Tap {
         {
             let mut state = chain.state();
             state.at_l1(21);
-            state.comet_down = matches!(self.mode, 2 | 3 | 5..=7);
+            state.comet_down = matches!(self.mode, 2 | 3 | 5..=8);
             match self.mode {
                 0 => state.tip = 4,
                 1 => state.tip = 5,
@@ -124,8 +124,13 @@ impl Tap {
                 _ => {}
             }
         }
-        if self.mode == 7 {
+        if self.mode >= 7 {
             sleep_until(self.start + Duration::from_secs(2 * self.period + 1)).await;
+            if self.mode == 8 {
+                // A successful wait or settlement separates the two errors.
+                chain.state().comet_down = true;
+                sleep_until(self.start + Duration::from_secs(3 * self.period + 1)).await;
+            }
             chain.state().comet_down = false;
         }
         self.done.notified().await;
@@ -133,7 +138,7 @@ impl Tap {
 }
 
 async fn run([mode, period]: [u64; 2]) -> Vec<Row> {
-    assert!(mode <= 7 && matches!(period, 10 | 20));
+    assert!(mode <= 8 && matches!(period, 10 | 20));
     let mut f = Fixture::waiting_for(4, 3);
     f.chain.state().land(1);
     f.config.max_wait = Duration::from_secs(25);
@@ -164,7 +169,7 @@ async fn replay() {
     let cases: Vec<[u64; 2]> = match std::env::var("ETNA_LANDER_CASES") {
         Ok(json) => serde_json::from_str(&json).unwrap(),
         Err(std::env::VarError::NotPresent) => {
-            vec![[0, 20], [1, 10], [2, 20], [3, 10], [4, 20], [5, 10], [6, 20], [7, 10]]
+            vec![[0, 20], [1, 10], [2, 20], [3, 10], [4, 20], [5, 10], [6, 20], [7, 10], [8, 20]]
         }
         Err(error) => panic!("{error}"),
     };
