@@ -35,9 +35,9 @@ structure BoundaryRules where
 
 /-- The hash separates the valid sets among `read` and ignores the order their members are listed
 in. 4.3 lists a candidate in seat order, fallback keys ascend, and a header hashes CometBFT's
-order. No 256-bit hash separates every two valid sets, so each theorem names the sets it reads: the
-premise fails only on a collision between two of them. `NodeRun.stock_hash_binds_sets` derives one
-pair from collision resistance of the stock hash and distinct key addresses. -/
+order. No 256-bit hash separates every two valid sets, so each theorem names the sets it reads. For
+the stock hash the premise fails only if two of them collide or one has two keys with one address:
+`NodeRun.stock_hash_binds_sets` derives one pair otherwise. -/
 def BoundaryRules.SetHashBinds (rules : BoundaryRules) (read : List Member → Prop) : Prop :=
   ∀ members others, read members → read others →
     validMembers rules.committee members = true → validMembers rules.committee others = true →

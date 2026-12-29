@@ -304,8 +304,8 @@ example : ((bondAt forfeitRun 1).map Bond.forfeited, (bondAt forfeitRun 1).map B
     balance forfeitRun 1, seatOfBond forfeitRun 1, forfeitRun.snapshot.members) =
     (some true, some 19, some 20, none, [(0, ⟨2, 1001, 3⟩)]) := by decide +kernel
 
--- At height 2^48 - 1 a forfeiture sets no exit, because it keeps the lower of the old exit and
--- the height. A top-up in that block then seats the forfeited bond again.
+-- At height 2^48 - 1 a forfeiture sets no exit on a bond that has none, because it keeps the lower
+-- of the old exit and the height. A top-up in that block then seats the forfeited bond again.
 def lateForfeit : List (Nat × Call) :=
   [(18, .transaction 118 1 (.register keyA 11 1)), (18, .transaction 118 2 (.register keyB 27 2)),
    (noExit, .transaction 119 9 (.forfeit 1 200 124)), (noExit, .transaction 119 2 (.topUp 1 5))]

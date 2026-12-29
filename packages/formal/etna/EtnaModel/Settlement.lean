@@ -136,8 +136,9 @@ structure SignedByCommittee (guest : GuestRules) (origin : GenerationOrigin)
     (guest.chainId record.generation)
     (signingSet guest.boundary.committee origin originKeys (landedInput blocks)) blocks blk
 
-/-- No two different sets that `links` read collide: neither the fallback key sets their guests
-opened for the origin's fallbackKeysHash (keccak256), nor the validator sets their segments read. -/
+/-- The hashes bind the sets that `links` read. The key lists that their guests opened for the
+origin's fallbackKeysHash (keccak256) give one fallback key set, and the valid sets that their
+segments read have one validator-set hash exactly when they list the same members. -/
 structure HashesBind (guest : GuestRules) (origin : GenerationOrigin) (links : List Link) :
     Prop where
   fallbackKeys : ∀ link ∈ links, ∀ other ∈ links, ∀ members otherMembers,
@@ -154,8 +155,8 @@ def PostStatesOpen (guest : GuestRules) (links : List Link) : Prop :=
     guest.boundary.openParentDecision last.header.height last.elHash = some last.input
 
 /-- Consecutive certified landings lead to `record` and `signal`. Whichever landings do, the
-committee signed `record`, unless two sets that those landings read have one hash or a later landing
-opens other decision words than a terminal block left. -/
+committee signed `record`, if the hashes bind the sets that those landings read (`HashesBind`) and
+a later landing opens the decision words that a terminal block left (`PostStatesOpen`). -/
 def Settled (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) (inbox : Inbox)
     (record : Checkpoint) (signal : Signal) : Prop :=
   (∃ origin links, Lands rules guest valid inbox origin links record signal) ∧

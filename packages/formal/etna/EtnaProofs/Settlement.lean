@@ -396,8 +396,8 @@ private theorem segmentSet_originKeys {guest : GuestRules} {chainId : String}
   unfold segmentSet
   rw [same]
 
-/-- The landings that lead to a record show that the committee signed it, if no two sets that they
-read collide. -/
+/-- The landings that lead to a record show that the committee signed it, under `HashesBind` and
+`PostStatesOpen`. -/
 private theorem Lands.signed {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
     {inbox : Inbox} {origin : GenerationOrigin} {links : List Link} {record : Checkpoint}
     {signal : Signal} (lands : Lands rules guest valid inbox origin links record signal)

@@ -175,8 +175,9 @@ example : decision rules 101 (snapshotOf [packSnapshotSeat 2 1 1, packSnapshotSe
       some [⟨key 1, 1⟩] := by
   decide +kernel
 
--- Stock CometBFT halts on the update list of a target with a repeated key, a zero power or a
--- sum above MAX. It accepts 129 members, so only 4.3's valid-set check keeps them out.
+-- From the genesis set stock CometBFT halts on the update list of a target that lists a new key at
+-- two powers, gives a new key power 0 or sums above MAX. It accepts 129 members, so only 4.3's
+-- valid-set check keeps them out.
 example : (advanceValidators address genesisState [⟨key 1, 1⟩, ⟨key 1, 2⟩]).isNone = true ∧
     (advanceValidators address genesisState [⟨key 1, 0⟩]).isNone = true ∧
     (advanceValidators address genesisState

@@ -83,10 +83,12 @@ class StatementsPageTests(unittest.TestCase):
         self.assertEqual([card for card, code in shown.items() if code not in sources], [])
 
     def test_a_statement_ends_where_its_proof_starts(self):
-        statement = 'theorem t (h : a (b := 1)) : { x with y := 2 } = z'
-        for proof in (' := by simp', '\n  | [] => trivial\n  | x :: xs => by simp'):
-            code = statement + proof
-            self.assertEqual(code[:statements_page.signature_end(code)].rstrip(), statement)
+        for statement in ('theorem t (h : a (b := 1)) : { x with y := 2 } = z',
+                          'theorem t (x : Nat) :\n    let y := x + 1\n    x < y'):
+            for proof in (' := by simp', ' := by\n  let z := 1\n  simp',
+                          '\n  | [] => trivial\n  | x :: xs => by simp'):
+                code = statement + proof
+                self.assertEqual(code[:statements_page.signature_end(code)].rstrip(), statement)
 
 
 if __name__ == '__main__':

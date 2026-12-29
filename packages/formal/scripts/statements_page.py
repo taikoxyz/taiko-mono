@@ -35,13 +35,18 @@ def short(name):
 
 def signature_end(text):
     """Offset of the `:=`, or of the first `|` of a proof by cases, that starts a theorem's proof."""
-    depth = 0
-    for match in re.finditer(r'/-.*?-/|--[^\n]*|"(?:\\.|[^"\\])*"|[(\[{⟨]|[)\]}⟩]|:=|\n\s*\|(?=\s)', text, re.S):
+    depth = lets = 0
+    for match in re.finditer(
+            r'/-.*?-/|--[^\n]*|"(?:\\.|[^"\\])*"|[(\[{⟨]|[)\]}⟩]|\blet\b|:=|\n\s*\|(?=\s)', text, re.S):
         token = match[0]
         if token in '([{⟨':
             depth += 1
         elif token in ')]}⟩':
             depth -= 1
+        elif depth == 0 and token == 'let':
+            lets += 1
+        elif depth == 0 and token == ':=' and lets:
+            lets -= 1  # this `:=` belongs to a `let` of the statement
         elif depth == 0 and (token == ':=' or token.endswith('|')):
             return match.start()
     raise ValueError(f'no proof in {text[:80]!r}')

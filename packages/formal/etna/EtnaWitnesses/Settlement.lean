@@ -331,7 +331,7 @@ example : ∀ signal ∈ landedE.inbox.signals, ∃ record ∈ landedE.inbox.lan
     Settled rules guest valid landedE.inbox record signal :=
   (landed_checkpoints_signed history).2
 
--- No two sets collide here, so the committee signed each of them.
+-- The hashes bind the sets here, so the committee signed each of them.
 example : ∀ signal ∈ landedE.inbox.signals, ∃ record ∈ landedE.inbox.landings,
     ∃ origin originKeys links, Lands rules guest valid landedE.inbox origin links record signal ∧
       SignedByCommittee guest origin originKeys (landedBlocks links) record := fun signal listed ↦

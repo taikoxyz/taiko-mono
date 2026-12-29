@@ -16,7 +16,7 @@ the landed blocks' own post-states alone, across landings, recoveries and rollba
 
 Premises, each about the landings of this history alone: every landing is certified
 (`LandsCertified`) and its reference block is on this L1 chain, both in `History`; and, for the
-signature, inside `Settled`, no two sets that a chain of landings to the record reads collide
+signature, inside `Settled`, the hashes bind the sets that a chain of landings to the record reads
 (`HashesBind`) and the execution proofs bind each terminal block's decision words
 (`PostStatesOpen`). The signature holds for every such chain. The chain itself needs neither of the
 last two. None is about honesty or stake.

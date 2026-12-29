@@ -193,8 +193,9 @@ private def digest (words : List Nat) : Nat :=
 /-- One more than the value, and 0 for none. -/
 private def orZero (value : Option Nat) : Nat := value.elim 0 (· + 1)
 
-/-- The number of a key. Every key of a run has the prefix 2, and another prefix gives 0. -/
-private def keyNumber (ckPrefix ckX : Nat) : Nat := if ckPrefix = 2 then ckX else 0
+/-- The number of a key of the run, and 0 for any other key. -/
+private def keyNumber (ckPrefix ckX : Nat) : Nat :=
+  if ckPrefix = 2 ∧ ckX ≤ keyCount then ckX else 0
 
 private def bondWords (s : State) : List Nat :=
   s.bonds.size :: s.bonds.toList.flatMap fun bond ↦

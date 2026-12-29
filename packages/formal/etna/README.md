@@ -221,10 +221,10 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   that it signed. Regressions run six blocks that switch to the fallback key set and back, and
   build an accepted landing from the node's blocks. A landing that opens its first two sets in
   CometBFT's order instead of seat order is accepted too. A key registered in block 127 signs from
-  block 130, after the full store at 128. CometBFT halts on a repeated key, a zero power or a sum
-  above MAX and accepts 129 members; 4.3's valid-set check rejects all four. EL execution other
-  than the staking calls, the ABCI transport, consensus and the hand-over at a recovery are outside
-  the model.
+  block 130, after the full store at 128. From the genesis set CometBFT accepts a target of 129
+  members. It halts on a target that lists a new key at two powers, gives a new key power 0 or sums
+  above MAX. 4.3's valid-set check rejects all four targets. EL execution other than the staking
+  calls, the ABCI transport, consensus and the hand-over at a recovery are outside the model.
 - [`CheckpointStart`](EtnaModel/CheckpointStart.lean) models a start from a landed checkpoint s
   more than two blocks above the generation's start o. The light client opens the header at s by
   its trusted Comet hash and follows last-block hashes to s − 2. It accepts three sets whose hashes
@@ -277,10 +277,10 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   landed height of the new generation, whatever L2 staking state c holds. The other premises are
   those of `node_signs_landed`. The sentinel alone does not fix the keys. In a regression an anchor
   carries new fallback keys under the same sentinel, and they sign from two blocks later.
-  Regressions reject each failing check and accept a valid landing, and a fixture whose snapshot a
-  captured committee holds recovers and then lands c + 1 with a fallback commit. `Step` includes the
-  owner's `scheduleRules` and `scheduleStop` calls. Reentrancy and events are outside the model.
-  `Settlement` models voided records.
+  Regressions reject invalid ranges, leaves, proofs and checkpoint writes and accept a valid
+  landing, and a fixture whose snapshot a captured committee holds recovers and then lands c + 1
+  with a fallback commit. `Step` includes the owner's `scheduleRules` and `scheduleStop` calls.
+  Reentrancy and events are outside the model. `Settlement` models voided records.
 
 - [`SignalService`](EtnaModel/SignalService.lean) models the shared read path with a decoded
   root resolver and Merkle verifier. Both entry points require a proof, bind it to the
@@ -360,10 +360,11 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   - Each certified landing's reference block is on the Inbox's own L1 chain, so the slot 258
     record that the guest opens in it is one the Inbox held. `land` reads the block hash from L1
     itself.
-  - `HashesBind`: no two different sets that the landings leading to a record read share a
-    validator-set hash or a fallback key hash. `landed_checkpoints_signed` proves that a
-    chain of certified landings exists without it. It proves the committee's signature for every
-    such chain whose sets do not collide.
+  - `HashesBind`: the valid sets that the landings leading to a record read have one validator-set
+    hash exactly when they list the same members, and the key lists opened there for the origin's
+    fallback key hash are the same. `landed_checkpoints_signed` proves that a chain of certified
+    landings exists without this premise. It proves the committee's signature for every such chain
+    that meets this premise and `PostStatesOpen`.
   - The rollback names the state before the first bad landing as trusted, and the same upgrade
     revokes each message that became `RETRIABLE` since then (`Revokes`). The DAO discharges both
     when it writes the upgrade. RECOV-8-27a asks the upgrade for more: it revokes from the start of
