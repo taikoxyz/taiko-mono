@@ -34,6 +34,7 @@ PROGRESS = {
     "CollectionTrace": "CollectionProgress",
     "ReferenceTrace": "ReferenceProgress",
     "ThreeLanderTrace": "ThreeProgress",
+    "ResubmitTrace": "ResubmitProgress",
     "ProofSuccessTrace": "SuccessProgress",
     "HostRestartTrace": "HostProgress",
     "SameBlockTrace": "BlockProgress",

@@ -1128,6 +1128,73 @@ trace must show the actual statement and proof passed to the verifier.
 This comparison checks publication and execution order. It gives no
 guarantee about proof generation, production fees or public pool order.
 
+#### Does a fee bump broadcast a second transaction?
+
+Follow one [`TxSender::land` call](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/tx.rs#L102-L131).
+The runner requests one proof for `(0, 4]`. An optional competing
+landing advances the checkpoint to 2 during proving. The local sender
+submits its transaction and waits for a receipt. The fixture lets the
+[resubmission timer](https://github.com/base/base/blob/5f281faa8d799ed07b08ef8a25517c40c71dce85/crates/utilities/tx-manager/src/manager.rs#L1070-L1122)
+fire zero, one or two times while the original is pending. After eviction it
+fires once more to submit the new version.
+
+The [transaction manager](https://github.com/base/base/blob/5f281faa8d799ed07b08ef8a25517c40c71dce85/crates/utilities/tx-manager/src/manager.rs#L1373-L1387)
+estimates gas again for a higher fee. Anvil's pending block includes
+the sender's original transaction, so the estimate sees height 4 and
+returns `AlreadySettled`. The manager keeps waiting on the original.
+This differs from [a refusal on the first estimate](#what-if-the-pending-rival-disappears),
+which returns control to the runner.
+
+Use the [same local prerequisites](#which-parent-survives-two-landings-in-one-block)
+and run the [driver](alignment/resubmit.py). Use `--revision` to select
+a [tested commit](COVERAGE.md#resubmission-with-one-runner-call).
+
+```sh
+python3 alignment/resubmit.py "$TLA2TOOLS_JAR" --traces
+```
+
+Compare the histories beginning with `[[2,2,0,` and `[[2,2,1,`.
+The inputs are the prefix height (0 or 2), the number of refused
+estimates while pending (0, 1 or 2) and whether the miner evicts the
+original (0 or 1). The table shows two refusals. Compare `[[2,0,1,`
+to remove the original before its first fee tick. The next estimate
+still succeeds, so the earlier refusals are optional.
+
+|   Event | Original retained                     | Original evicted                               |
+| ------: | ------------------------------------- | ---------------------------------------------- |
+|       1 | Proof requested at 0                  | Same                                           |
+|       2 | Original pending above 2              | Same                                           |
+| 3 twice | Three estimates so far, one broadcast | Same                                           |
+|       4 | Skipped                               | Pending height returns to 2. No nonce spent    |
+|       5 | Skipped                               | Fourth estimate succeeds. New hash, same nonce |
+|       6 | Original receipt                      | New receipt. The original has none             |
+|       7 | Runner waits at 4                     | Same                                           |
+|    8, 9 | Finalized tip moves to 2 and then 4   | Same                                           |
+
+After the three inputs, each row reports
+`event estimates covered sends pool nonce receipt paid included pending
+finalized records final_records snapshot outcome`. Estimates, covered
+estimates and broadcasts are cumulative. `covered` counts the exact
+estimate refusal above. Pool and
+receipt codes are 0 for absent, 1 for original and 2 for the new hash.
+Nonce is the mined delta. Paid is 1 when the balance debit matches the
+receipt's gas and blob fees. The last seven fields use the
+[three-lander conventions](#which-parent-survives-two-landings-in-one-block)
+starting with the three checkpoint heights, followed by the two Inbox
+masks, the checkpoint query and the runner result.
+
+The [Rust fixture](alignment/resubmit.rs) checks the publication bytes,
+ordered blob hashes, sender and nonce in the pool. It checks that the
+new version retains the previous gas limit as a floor and at least
+doubles all three [fee caps](https://github.com/base/base/blob/5f281faa8d799ed07b08ef8a25517c40c71dce85/crates/utilities/tx-manager/src/blob_fee_policy.rs#L98-L112).
+Only one hash can have a receipt. The [model](alignment/ResubmitTrace.tla)
+tracks the version and the debit. It assumes fee arithmetic, a two-block
+finality lag, the specified pool actions and weak fairness through the
+last poll and finalization. The test configures a two-second fee timer
+and a 50 ms receipt poll. It covers resubmission after explicit removal from
+one pool. It leaves replacement while another node still holds the
+original, fee ceilings and public network timing open.
+
 #### When the new key list is missing
 
 Run `python3 check.py "$TLA2TOOLS_JAR" --scenario FallbackKeys --traces`

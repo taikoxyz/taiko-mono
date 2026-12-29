@@ -106,6 +106,12 @@ watching only finalized checkpoints sees 1 and then 4. In the
 the last proof still covers `(0, 4]`, and the record at height 4 points
 to 3. Follow the stored links to recover the intermediate landing.
 
+**Does a fee bump spend a second nonce?** Watch [one sender](TLA.md#does-a-fee-bump-broadcast-a-second-transaction)
+wait for its own pending transaction. An estimate can fail while
+the original remains in the pool. If the miner removes the original,
+the next estimate succeeds and the sender broadcasts a new hash with
+the same nonce. Only the mined version costs a fee.
+
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),
 the local estimate fails once or twice while the entire batch is pending.

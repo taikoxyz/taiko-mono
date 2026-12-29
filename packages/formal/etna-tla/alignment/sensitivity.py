@@ -27,6 +27,7 @@ import proposer
 import pruned_join
 import pruned_peer
 import reference
+import resubmit
 import rejoin
 import remote_archive
 import restart
@@ -47,6 +48,7 @@ BASELINES = {
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "CollectionTrace": (runner_loop.CollectionRow, runner_loop.collection_index),
     "ReferenceTrace": (reference.Row, reference.group),
+    "ResubmitTrace": (resubmit.Row, resubmit.index),
     "ThreeLanderTrace": (three_landers.Row, three_landers.index),
     "ProofPairTrace": (proof_pair.Row, proof_pair.index),
     "SameBlockTrace": (same_block.Row, same_block.group),
@@ -84,6 +86,22 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "ResubmitTrace": ("Backpressure", "ResubmitOrder", (
+        ("treat pending as mined", "Frontier'-40,Preview'-40", "Preview'-40,Preview'-40"),
+        ("skip the proof return check", "Sample(2,1,0)", "Sample(2,0,0)"),
+        ("price a bump on the latest block", "VerdictFor(proof,proof,TRUE,Preview,AfterLanding(proof.tip))",
+         "VerdictAtL1(proof,proof,TRUE)"),
+        ("count a refused quote as a send", r"UNCHANGED <<sends,pool>>", r"sends' = sends+1 /\ UNCHANGED pool"),
+        ("require a fee tick before resolution", "THEN AfterEstimate(0)", 'THEN "tick"'),
+        ("skip the second fee tick", "n < rounds", r"n = 0 /\ n < rounds"),
+        ("keep the evicted transaction", 'pool\' = 0 /\\ phase\' = "renew"', 'pool\' = 1 /\\ phase\' = "renew"'),
+        ("forget the original broadcast", "sends' = sends + 1", "sends' = 1"),
+        ("charge twice for a replacement", "paid' = paid + 1", "paid' = paid + sends"),
+        ("mine two nonces", "nonce' = nonce + 1", "nonce' = nonce + sends"),
+        ("confirm the original hash after eviction", "receipt' = pool", "receipt' = 1"),
+        ("omit the idle check", "Sample(7,2,1)", "Sample(7,0,1)"),
+        ("expose the new tip too early", "finalTag' = inbox.records[Frontier].parent", "finalTag' = Frontier"),
+    )),
     "ThreeLanderTrace": ("Backpressure", "ThreeOrder", (
         ("rebuild the peer unconditionally", "IF peerParent = 0 THEN bids ELSE", "IF FALSE THEN bids ELSE"),
         ("drop the held proof parent", "bids EXCEPT ![2] = Packet(Frontier,40+target)",
@@ -510,6 +528,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "ResubmitTrace": "WF_retryVars(RetryNext)",
     "PersistenceTrace": "WF_diskVars(TraceNext)",
     "PromotionTrace": "WF_promotionVars(PromotionNext)",
     "KeyRetryTrace": "WF_retryVars(RetryNext)",
@@ -526,6 +545,11 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "ResubmitTrace":
+        yield "suppress fee ticks", r'phase \in {"submit","tick","renew"}', r'phase \in {"submit","renew"}'
+        yield "never republish after eviction", r'phase \in {"submit","tick","renew"}', r'phase \in {"submit","tick"}'
+        yield "never mine the new version", 'phase = "mine" /\\ pool # 0', 'phase = "mine" /\\ pool = 1'
+        yield "never finish at the idle poll", 'Idle ==', 'Idle ==\n    /\\ FALSE'
     if module == "ThreeLanderTrace":
         yield "never admit the second bidder", r'/\ phase = "another"', r'/\ FALSE'
         yield "never finish an ordered block", "MineSecond ==", "MineSecond ==\n    /\\ FALSE"

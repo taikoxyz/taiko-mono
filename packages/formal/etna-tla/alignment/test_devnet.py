@@ -64,7 +64,8 @@ class DevnetTests(unittest.TestCase):
             for name, old in row._asdict().items():
                 self.assertIn(devnet.changed(trace, i, **{name: old - 1}), bad)
 
-    @patch.dict(os.environ, {"ETNA_CHECKPOINTS": "stale", "ETNA_STAKE_STEPS": "stale"})
+    @patch.dict(os.environ, {"ETNA_CHECKPOINTS": "stale", "ETNA_STAKE_STEPS": "stale",
+                             "ETNA_THREE_INPUTS": "stale", "ETNA_RESUBMIT_INPUTS": "stale"})
     def test_native_run_does_not_inherit_tlc_inputs(self):
         owners = set()
         for schedule in (devnet.CHECKPOINTS, None):
@@ -74,6 +75,8 @@ class DevnetTests(unittest.TestCase):
                 containers, networks = run.call_args_list
                 env = execute.call_args.args[2]
                 self.assertNotIn("ETNA_STAKE_STEPS", env)
+                self.assertNotIn("ETNA_THREE_INPUTS", env)
+                self.assertNotIn("ETNA_RESUBMIT_INPUTS", env)
                 owner = env["TAIKO_CLIENT_RS_TEST_RUN"]
                 owners.add(owner)
                 for call in (containers, networks):
