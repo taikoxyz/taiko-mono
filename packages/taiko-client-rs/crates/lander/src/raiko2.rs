@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::{
+    error::transport_reason,
     proof::{ProofError, ProofProvider},
     remote_signer::TlsFiles,
     types::PreparedBatch,
@@ -104,13 +105,15 @@ impl Raiko2ProofProvider {
         }
         let target = format!("Raiko2 {proof_type} {path}");
         // reqwest errors render the URL, which can carry credentials.
-        let response = request
-            .send()
-            .await
-            .map_err(|e| ProofError::Temporary(format!("{target}: {}", e.without_url())))?;
+        let response = request.send().await.map_err(|e| {
+            ProofError::Temporary(format!("{target}: {}", transport_reason(&e.without_url())))
+        })?;
         let status = response.status();
         let body = response.bytes().await.map_err(|e| {
-            ProofError::Temporary(format!("{target}: HTTP {status}: {}", e.without_url()))
+            ProofError::Temporary(format!(
+                "{target}: HTTP {status}: {}",
+                transport_reason(&e.without_url())
+            ))
         })?;
         if status.is_success() {
             return match serde_json::from_slice::<Envelope<Task>>(&body) {
@@ -435,7 +438,15 @@ mod tests {
         assert!(seen.lock().unwrap().is_empty());
         let files = SignerTlsFiles::new(&ca, &ca);
         let (wrong_ip, rejected) = serve_with_tls(Some((&ca, "192.0.2.2")), accepted).await;
-        assert!(with_tls(wrong_ip, &files).unwrap().prove(&batch).await.is_err());
+        let mut client = with_tls(wrong_ip.join("private-base/").unwrap(), &files).unwrap();
+        client.config.api_key = Some("private-api-key".into());
+        let Err(ProofError::Temporary(reason)) = client.prove(&batch).await else {
+            panic!("a server IP mismatch should be retryable")
+        };
+        assert!(reason.contains("certificate not valid for name"), "{reason}");
+        for secret in ["https://", "private-base", "private-api-key"] {
+            assert!(!reason.contains(secret), "{reason}");
+        }
         assert!(rejected.lock().unwrap().is_empty());
 
         let client = with_tls(url, &files).unwrap();
@@ -443,6 +454,39 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         assert!(seen.iter().all(|r| r.key.as_deref() == Some("key")));
+    }
+
+    #[tokio::test]
+    async fn truncated_response_reports_the_cause_without_the_url_key_or_body() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/private-base/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(socket);
+            let mut line = String::new();
+            while stream.read_line(&mut line).await.unwrap() > 0 && line != "\r\n" {
+                line.clear();
+            }
+            let reply = b"HTTP/1.1 503 Unavailable\r\nContent-Length: 42\r\n\r\nprivate-body";
+            stream.write_all(reply).await.unwrap();
+        });
+        let mut client = provider(url.parse().unwrap());
+        client.config.api_key = Some("private-api-key".into());
+        let Err(ProofError::Temporary(reason)) =
+            client.call("sgx", Method::GET, "v4/tasks/sgx", None).await
+        else {
+            panic!("a truncated response should be retryable")
+        };
+        assert!(reason.contains("Raiko2 sgx v4/tasks/sgx: HTTP 503"), "{reason}");
+        assert!(reason.contains("end of file before message length reached"), "{reason}");
+        for secret in ["http://", "private-base", "private-api-key", "private-body"] {
+            assert!(!reason.contains(secret), "{reason}");
+        }
     }
 
     /// Accept a submission as a task named after its proof type.

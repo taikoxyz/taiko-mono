@@ -309,6 +309,10 @@ lander polls the tasks (`GET /v4/tasks/{id}`) until all complete or one fails. T
 batch's statement, original blobs and digest; Raiko2 fetches every witness and checks the range
 natively before the SGX enclave signs it.
 
+The lander stops if the gateway returns HTTP 400 on submission. If the response has no Raiko2
+error message, check the gateway logs. A rejected client certificate is one possible cause.
+Check that the certificate is valid and that the gateway trusts its issuer.
+
 `--proof.timeout` (default 300 seconds) covers all proofs of a batch. Reposting the same job
 reattaches to a running or completed task, so neither a missed deadline nor a temporary failure of
 one proof loses the other proof.

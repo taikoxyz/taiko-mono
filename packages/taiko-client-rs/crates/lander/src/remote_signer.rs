@@ -23,7 +23,7 @@ use rustls::{
 };
 use url::Url;
 
-use crate::error::{LanderError, Result};
+use crate::error::{LanderError, Result, transport_reason};
 
 /// Deadline of one signer call: TLS handshake, request and response together.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -145,15 +145,7 @@ fn reason(error: &ClientError) -> String {
     match error {
         ClientError::Call(error) => format!("RPC error code {}", error.code()),
         ClientError::RequestTimeout => format!("no answer within {CALL_TIMEOUT:?}"),
-        ClientError::Transport(error) => {
-            let mut text = error.to_string();
-            let mut source = error.source();
-            while let Some(cause) = source {
-                text = format!("{text}: {cause}");
-                source = cause.source();
-            }
-            text
-        }
+        ClientError::Transport(error) => transport_reason(error.as_ref()),
         _ => "malformed response".into(),
     }
 }
