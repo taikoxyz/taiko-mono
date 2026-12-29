@@ -2988,6 +2988,13 @@ The runner uses a single local Git revision for both clients. It accepts
 The launcher must resolve the same unmodified CometBFT module version
 and checksum as the stock WAL test.
 
+The [later launcher change](COVERAGE.md#restart-comparison-after-the-signer-change)
+at `75399e2f88` adds a logger to `loadSigner` in `start.go`.
+The [fixture](alignment/testdata/restart_test.go) calls the selected
+revision's loader with that logger when required. It always uses a local
+key file here. The same adapter serves generation and Unzen startup.
+The launcher still reads the last vote from the chain's signing file.
+
 ```sh
 python3 alignment/restart.py "$TLA2TOOLS_JAR" --traces
 ```

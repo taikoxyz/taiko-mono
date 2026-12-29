@@ -54,7 +54,7 @@ func TestEtnaUnzenStart(t *testing.T) {
 	record, key := filepath.Join(dir, "validator-key"), filepath.Join(dir, "key.json")
 	privval.NewFilePV(rotationKey(2), key, "").Key.Save()
 	check(t, initState([]string{"--sign-state-dir", states, "--chain-id", doc.ChainID}))
-	signer, err := loadSigner(key, states, doc.ChainID)
+	signer, err := loadFixtureSigner(key, states, doc.ChainID)
 	check(t, err)
 	pv := &generationSigner{FilePV: signer, active: statePath(states, doc.ChainID)}
 

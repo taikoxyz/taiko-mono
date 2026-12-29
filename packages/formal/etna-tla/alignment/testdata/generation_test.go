@@ -117,7 +117,7 @@ func (in generationInput) openSigner(t *testing.T, r *stockReplay, doc *types.Ge
 		pv.original = raw
 	}
 	check(t, initState([]string{"--sign-state-dir", states, "--chain-id", doc.ChainID}))
-	signer, err := loadSigner(key, states, doc.ChainID)
+	signer, err := loadFixtureSigner(key, states, doc.ChainID)
 	check(t, err)
 	pv.FilePV = signer
 	if !signer.Key.PubKey.Equals(pub) || signer.LastSignState.Height != 0 || signer.LastSignState.Step != 0 {

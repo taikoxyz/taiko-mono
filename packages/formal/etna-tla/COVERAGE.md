@@ -211,6 +211,22 @@ contract sources. Its recorded upgrade starts at `b91809d780` and ends at
 `7de6b358ee`. Both later revisions fall outside that comparison.
 These comparisons do not exercise a staged-sync reorg in Reth.
 
+### Restart comparison after the signer change
+
+The five file-key runs of [the cold restart comparison](alignment/persistence.py)
+use the three revisions above plus `74954b0e2a16c4363c6ae40aa64937b3719d5a33`
+and `75399e2f88626cb248be8578d398bf4ff55af07c`. All 272 independent
+observations agree across revisions, including the blocked starts.
+Do not extrapolate these results to other comparisons.
+
+The [change from the previous revision](https://github.com/taikoxyz/taiko-mono/compare/74954b0e2a16c4363c6ae40aa64937b3719d5a33...75399e2f88626cb248be8578d398bf4ff55af07c)
+updates LIMIT-12-13 to allow a file or Google Cloud KMS behind FilePV.
+The Etna contracts and ABCI sources still match the pin. The launcher
+and dependencies changed. For a comparison at that revision, use its locked dependencies
+and pass `--revision 75399e2f88626cb248be8578d398bf4ff55af07c` to
+[restart](alignment/restart.py), [generation](alignment/generation.py)
+and [Unzen startup](alignment/unzen_start.py). All three use file keys.
+
 ## What to track alongside the two columns
 
 - **Progress assumptions.** Read [Progress and Spec](Etna.tla) together. Record the trigger,

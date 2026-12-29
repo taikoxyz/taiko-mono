@@ -12,6 +12,7 @@ import (
 
 	abcicli "github.com/cometbft/cometbft/abci/client"
 	abci "github.com/cometbft/cometbft/abci/types"
+	"github.com/cometbft/cometbft/libs/log"
 	"github.com/cometbft/cometbft/privval"
 	proto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"github.com/cometbft/cometbft/types"
@@ -28,6 +29,19 @@ func (app restartApp) Query(_ context.Context, req *abci.RequestQuery) (*abci.Re
 		panic("unexpected query: " + req.Path)
 	}
 	return &abci.ResponseQuery{Value: app.status}, nil
+}
+
+// The launcher added a logger when it gained KMS support. Keep both file-key
+// replays on the selected revision's own loader, including its state checks.
+func loadFixtureSigner(key, states, chain string) (*privval.FilePV, error) {
+	switch load := any(loadSigner).(type) {
+	case func(string, string, string) (*privval.FilePV, error):
+		return load(key, states, chain)
+	case func(string, string, string, log.Logger) (*privval.FilePV, error):
+		return load(key, states, chain, log.NewNopLogger())
+	default:
+		return nil, fmt.Errorf("unsupported loadSigner signature %T", load)
+	}
 }
 
 // A failed post-handshake read must stop startup without treating the
@@ -293,7 +307,7 @@ func (c restartCase) replay(t *testing.T) [][]int {
 			t.Fatal("application did not restart")
 		}
 	}
-	signer, err := loadSigner(key, states, c.Chain)
+	signer, err := loadFixtureSigner(key, states, c.Chain)
 	gate, diskStep := 0, 0
 	if family == 5 {
 		refused(t, err, "is missing")
