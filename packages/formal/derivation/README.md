@@ -284,7 +284,7 @@ and watches the pinned specification, the package, the shared statement gate, bo
 dependency inputs, the Anchor and Inbox contracts (`Inbox.sol`, `IInbox.sol`, `LibBlobs.sol`),
 shared corpora and workflow.
 
-The HTML gate verifies exact Lean excerpts, complete public-property entries and theorem line
-links. English explanations still require review. Rust conformance CI uses
+`statements_page.py --check` fails when the committed page differs from a fresh rendering. It does
+not judge the docstrings, so their English still requires review. Rust conformance CI uses
 `bash script/test_derivation_vectors.sh` from `packages/taiko-client-rs`; its required-test list
 must match before Cargo runs, so a renamed or missing filtered test cannot silently pass.
