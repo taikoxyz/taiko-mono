@@ -36,6 +36,7 @@ import rollout
 import runner_loop
 import same_block
 import snapshot_archive
+import three_landers
 import unzen_start
 import withdrawal
 
@@ -46,6 +47,7 @@ BASELINES = {
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "CollectionTrace": (runner_loop.CollectionRow, runner_loop.collection_index),
     "ReferenceTrace": (reference.Row, reference.group),
+    "ThreeLanderTrace": (three_landers.Row, three_landers.index),
     "ProofPairTrace": (proof_pair.Row, proof_pair.index),
     "SameBlockTrace": (same_block.Row, same_block.group),
     "PendingTrace": (pending.Row, pending.index),
@@ -82,6 +84,29 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "ThreeLanderTrace": ("Backpressure", "ThreeOrder", (
+        ("rebuild the peer unconditionally", "IF peerParent = 0 THEN bids ELSE", "IF FALSE THEN bids ELSE"),
+        ("drop the held proof parent", "bids EXCEPT ![2] = Packet(Frontier,40+target)",
+         "bids EXCEPT ![1] = Packet(Frontier,44), ![2] = Packet(Frontier,40+target)"),
+        ("show the peer as included while pending", "Frontier'-40,PendingTip'-40",
+         "PendingTip'-40,PendingTip'-40"),
+        ("claim a quote before releasing the proof", "Bit(timing < 2)", "Bit(timing <= 2)"),
+        ("pay after a covered estimate", r'timing = 2 /\ estimate = "settled"', "FALSE"),
+        ("omit the retryable response", "IF refused THEN 4 ELSE 0", "0"),
+        ("swap ordered bids", "first' = IF timing = 0 THEN 1 ELSE 2", "first' = 2"),
+        ("lose the paid nonce", "consumed EXCEPT ![who] = @+1", "consumed EXCEPT ![who] = @"),
+        ("emit the proof parent as checkpoint", "1+(Frontier-40)", "1+(tx.parent.height-40)"),
+        ("erase the paid revert", "receipts EXCEPT ![who] = 1]", "receipts EXCEPT ![who] = 0]"),
+        ("hide the intermediate record", r"4*Bit(43 \in keys)", "0"),
+        ("finalize both blocks together", "finalTag' = savedBlock", "finalTag' = BlockView"),
+        ("read the latest instead of finalized records", "Mask(finalTag'.entries)", "Mask(inbox'.records)"),
+        ("skip the paid checkpoint recheck", "THEN 2 ELSE 3,receipts'[1] = 1)", "THEN 2 ELSE 3,FALSE)"),
+        ("miss the poll after refusal", "Sample(6,2,TRUE)", "Sample(6,2,FALSE)"),
+        ("move a recheck before the receipt", "1+Bit(receipts'[1] # 0)", "1"),
+        ("forget an intermediate signal", r"DOMAIN published \cup {h}", r"(DOMAIN published \ {43}) \cup {h}"),
+        ("expose a root before finality", "Mask(finalTag'.signals)", "Mask(published')"),
+        ("collapse the terminal link", "Link(44)'", "0"),
+    )),
     "ReferenceTrace": ("Backpressure", "ReferenceOrder", (
         ("start history reads at age 256", "a > 256", "a >= 256"),
         ("skip the first history slot", "a > 256", "a > 257"),
@@ -491,6 +516,7 @@ FAIRNESS = {
     "RunnerLoopTrace": "WF_loopVars(LoopNext)",
     "CollectionTrace": "WF_vars(Poll)",
     "ReferenceTrace": "WF_referenceVars(ReferenceNext)",
+    "ThreeLanderTrace": "WF_threeVars(ThreeNext)",
     "ProofSuccessTrace": "WF_successVars(SuccessNext)",
     "HostRestartTrace": "WF_hostVars(HostNext)",
     "SameBlockTrace": "WF_blockVars(BlockNext)",
@@ -500,6 +526,11 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "ThreeLanderTrace":
+        yield "never admit the second bidder", r'/\ phase = "another"', r'/\ FALSE'
+        yield "never finish an ordered block", "MineSecond ==", "MineSecond ==\n    /\\ FALSE"
+        yield "never reconcile a declined estimate", r'phase \in {"recheck","idle"}', 'phase = "idle"'
+        yield "never expose the finalized tip", r'phase \in {"lag","final"}', 'phase = "lag"'
     if module == "ReferenceTrace":
         yield "never mine the quoted publication", "Mine ==", "Mine ==\n    /\\ FALSE"
         yield "never rebuild an expired publication", 'Frontier < Applied', r'Frontier < Applied /\ First'

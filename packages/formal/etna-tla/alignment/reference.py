@@ -110,7 +110,7 @@ def match_artifacts(out, bytecode):
             raise SystemExit(f"{name} creation bytecode differs from the staged lander")
 
 
-def build(client, pin):
+def build(client, pin, *, extra=(), checks=()):
     tests = client / "crates/lander/tests"
     with protocol(pin) as work:
         run(["forge", "build", "--offline", "contracts/layer1/etna/impl/EtnaInbox.sol",
@@ -123,12 +123,18 @@ def build(client, pin):
     (tests / "formal").mkdir()
     for name in ("included.rs", "estimate.rs", "reference_rpc.rs"):
         shutil.copyfile(HERE / name, tests / "formal" / name)
-    shutil.copyfile(HERE / "reference.rs", tests / "formal_reference.rs")
+    target = tests / "formal_reference.rs"
+    shutil.copyfile(HERE / "reference.rs", target)
+    for module in extra:
+        shutil.copyfile(HERE / f"{module}.rs", tests / "formal" / f"{module}.rs")
+        with target.open("a") as out:
+            out.write(f'\n#[path = "formal/{module}.rs"]\nmod {module};\n')
     executable = build_test(client, "lander", "formal_reference")
     for name in ("estimate::decodes_nested_call_context", "estimate::holds_one_successful_estimate",
                  "estimate::only_first_quote_gets_margin",
                  "estimate::requires_matching_covered_estimate_without_submission",
-                 "reference_rpc::classifies_history_pins", "reference_rpc::classifies_numbered_reads"):
+                 "reference_rpc::classifies_history_pins", "reference_rpc::classifies_numbered_reads",
+                 *checks):
         if "1 passed" not in run([executable, "--exact", name], client):
             raise SystemExit(f"Missing reference check {name}")
     return executable

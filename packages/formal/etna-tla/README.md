@@ -99,6 +99,13 @@ one block. If the rival queued the entire batch, the local estimate
 fails and the sender spends no nonce. Compare the same race with
 an earlier estimate, where a mined revert costs one nonce.
 
+**Can finality skip a stored landing?** Three accounts publish up to
+1, 3 and 4. The last two transactions share one L1 block. A reader
+watching only finalized checkpoints sees 1 and then 4. In the
+[three-lander comparison](TLA.md#which-parent-survives-two-landings-in-one-block),
+the last proof still covers `(0, 4]`, and the record at height 4 points
+to 3. Follow the stored links to recover the intermediate landing.
+
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),
 the local estimate fails once or twice while the entire batch is pending.

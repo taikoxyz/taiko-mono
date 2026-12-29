@@ -1023,6 +1023,111 @@ transaction after the specified refusals. The test calls `Runner::step`
 explicitly. It leaves the duration of a pending transaction, replacement
 fees and indefinite retries outside the comparison.
 
+#### Which parent survives two landings in one block?
+
+A lander prepares a proof for `(0, 4]`. Another account lands height 1
+while the proof is in flight. In the next L1 block a third account
+lands height 3 before the original transaction executes. Look at
+[the two events and writes](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L362-L371).
+The last transaction still carries the full range. It emits
+`Landed(0, 3, 4)` and the stored path back from 4 is **4 → 3 → 1 → 0**.
+The finalized checkpoint moves from 1 to 4 in one step. Sampling
+that checkpoint alone would miss height 3.
+
+Use the Rust, Go, Forge and [local devnet](#repeat-the-checkpoint-sequence-on-a-local-devnet)
+prerequisites and the pinned lander images. Run the [comparison](alignment/three_landers.py)
+with `--revision` to select a [tested revision](COVERAGE.md#three-landers-in-two-blocks).
+
+```sh
+python3 alignment/three_landers.py "$TLA2TOOLS_JAR" --traces
+```
+
+The four inputs are `prefix target parent timing`. The first account
+lands `prefix` (1 or 2) alone. The peer prepares through `target` (3
+or 4) from `parent` (0 before that landing, or the new prefix after it).
+The local runner always starts at 0. Find `[[1,3,0,1,` in the
+JSON output for this example. Compare the four histories starting
+with `[[1,4,0,` to see how costs change at an identical tip and parent.
+
+| Timing | Order in the second block                 | Local result if the peer targets 3 | Local result if the peer targets 4      |
+| -----: | ----------------------------------------- | ---------------------------------- | --------------------------------------- |
+|      0 | Local first, both quoted before admission | Settles, peer pays for a revert    | Settles, peer pays for a revert         |
+|      1 | Peer first, both quoted before admission  | Settles with parent 3              | Pays for a revert and rebuilds          |
+|      2 | Peer pending before local estimate        | Settles with parent 3              | Estimate refused, rebuilds after mining |
+|      3 | Peer mined before local proof returns     | Outside the two-block bound        | Rebuilds without an estimate            |
+
+Read [the projection](alignment/ThreeLanderTrace.tla) next to
+[the Rust test](alignment/three_landers.rs). After the inputs, each row has
+`event block local_pool peer_pool local_nonce peer_nonce quote first
+local_receipt peer_receipt outcome included pending finalized records
+final_records parent3 parent4 snapshot signals final_signals`.
+
+- Events 1 and 2 bracket the prefix landing. Event 3 has one transaction
+  pending. Event 4 shows both pending or the
+  [refused estimate](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/tx.rs#L147-L156).
+  Timing 3 skips event 4. The pool and nonce columns count pending and
+  mined transactions per account. Quote codes 0, 1 and 2 mean no
+  estimate, an accepted estimate and a refusal.
+- At event 5, inspect [the receipt checks](alignment/three_evidence.rs).
+  `first` is 1 for local or 2 for the peer, zero before mining.
+  Receipt code 0 means no receipt, 1 means a paid `AlreadySettled`
+  revert and `1 + c` means success at checkpoint `c`. Here `c` is
+  positive because the first block already advanced the checkpoint.
+  The fixture checks both balances and fees, transaction positions,
+  proof bytes, ordered blob hashes and the exact verifier call.
+- Event 6 occurs only when [the runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L174)
+  kept the job after a declined estimate. Event 7 is the idle poll.
+  Outcomes 0 through 4 mean no poll result, waiting, rebuild, settled
+  and retryable estimate refusal. Compare the [checks before sending
+  and after a paid revert](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L255-L289).
+- Events 8 and 9 advance the finalized tag with two empty L1 blocks.
+  `block` counts L1 blocks since the initial sample. Bit `h-1` in each
+  record mask denotes a stored landing at `h`. For the example, compare
+  `records = 13` at event 5 with `final_records = 0, 1, 13` at events
+  5, 8 and 9. The fixture pins both sets of records by canonical L1 hash.
+  `parent3` and `parent4` give the latest stored links, zero if absent.
+- Compare `snapshot` at events 5, 6 and 7. It records
+  [the runner's calls](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/l1.rs#L64-L95)
+  since the preceding sample. Zero means no read. Codes 1 and 2 mean
+  it read the checkpoint and the corresponding landing at one canonical
+  L1 hash before or after obtaining a local receipt. For `[[1,4,0,1,`,
+  the runner checks again after the paid revert at event 5 and once more
+  at event 7. With `[[1,4,0,2,` the first query after mining comes at event 6.
+- `signals` and `final_signals` are separate masks from
+  [SignalService](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/shared/signal/EtnaSignalService.sol#L60-L79).
+  Compare them with the two Inbox masks. The event carries the EL
+  hash and state root. The stored checkpoint returns a zero hash and
+  the actual root. Each successful transaction must emit
+  `CheckpointSaved` before `Landed`. The test checks every root against
+  its L2 header and requires `SS_CHECKPOINT_NOT_FOUND` for gaps.
+
+[Lean's landing rule](https://github.com/taikoxyz/taiko-mono/blob/52c2f99a1fb4e5c8e04542a757976252aa616c8d/packages/formal/etna/EtnaModel/Land.lean#L68-L98)
+writes the execution checkpoint as the parent for one successful call.
+Here `Execute` applies the shared [settlement rules](Settlement.tla)
+at each transaction in order. `SaveSignal` retains each successful
+write, even when another write follows in the same block.
+`ThreeOrder` checks the observable rows.
+`ThreeProgress` assumes weak fairness in this fixed schedule, including
+proof return, FIFO mining and a two-block lag to finality. The first
+finalized snapshot is an RPC observation. The test does not poll a
+validator between the two finalized tips.
+
+The four inputs matter when reading a trace. Removing them leaves
+12 distinct observation sequences for 28 schedules. For example, when
+the local transaction runs first, a peer targeting 3 and a peer
+targeting 4 can both pay for the same revert. Changing the peer's
+proof parent alone preserves every projected result. The Rust test
+checks the [prepared range](alignment/three_landers.rs) against the
+inputs and compares the [mined calldata and blob hashes](alignment/included.rs)
+with that batch, including for reverts. The offline rows alone cannot
+establish which range was submitted.
+
+Only the disposable Anvil miner uses FIFO. The fixture supplies decisions
+and opaque proof bytes. The mock accepts multiple statements, so the
+trace must show the actual statement and proof passed to the verifier.
+This comparison checks publication and execution order. It gives no
+guarantee about proof generation, production fees or public pool order.
+
 #### When the new key list is missing
 
 Run `python3 check.py "$TLA2TOOLS_JAR" --scenario FallbackKeys --traces`

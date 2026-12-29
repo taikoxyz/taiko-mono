@@ -29,6 +29,7 @@ alloy::sol! {
 pub(super) struct Reads {
     pub(super) receipt: Option<LandingReceipt>,
     calls: Vec<(bool, Value)>,
+    pub(super) other_calls: Vec<(bool, Value)>,
     reference: Option<u64>,
     numbered: Vec<bool>,
 }
@@ -125,10 +126,12 @@ pub(super) fn observe(p: &RootProvider) -> (RootProvider, Arc<Mutex<Reads>>) {
                 reads.record_numbered(req.params().unwrap().get(), post);
             } else if req.method() == "eth_call" {
                 let params: Value = serde_json::from_str(req.params().unwrap().get()).unwrap();
+                let mut reads = reads.lock().unwrap();
+                let post = reads.receipt.is_some();
                 if params[0]["to"] == json!(HISTORY_STORAGE_ADDRESS) {
-                    let mut reads = reads.lock().unwrap();
-                    let post = reads.receipt.is_some();
                     reads.calls.push((post, params));
+                } else {
+                    reads.other_calls.push((post, params));
                 }
             }
         }

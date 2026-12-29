@@ -33,6 +33,7 @@ PROGRESS = {
     "RunnerLoopTrace": "LoopProgress",
     "CollectionTrace": "CollectionProgress",
     "ReferenceTrace": "ReferenceProgress",
+    "ThreeLanderTrace": "ThreeProgress",
     "ProofSuccessTrace": "SuccessProgress",
     "HostRestartTrace": "HostProgress",
     "SameBlockTrace": "BlockProgress",
