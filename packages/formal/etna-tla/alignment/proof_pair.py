@@ -1,14 +1,13 @@
 """Match the lander's concurrent SGX and SP1 requests against an HTTP fixture."""
 
 import argparse
-import shutil
 from collections import namedtuple
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from check import HERE, ROOT, changed, run, tlc
+from check import ROOT, changed, run, tlc
 from client import stage
-from publication import dual_provider, lander, parse
+from publication import lander, parse, provider_fixture
 from restart import compare
 from wait import index as by_input
 
@@ -65,11 +64,9 @@ def main():
     print(f"Etna lander proof tasks at {pin}", flush=True)
     with TemporaryDirectory() as temp:
         client = stage(Path(temp), pin)
-        if not dual_provider(client):
-            raise SystemExit(f"Lander at {pin} predates paired proof requests")
         tests = client / "crates/lander/src/runner/tests"
         tests.mkdir(exist_ok=True)
-        shutil.copyfile(HERE / "proof_pair.rs", tests / "proof_pair.rs")
+        (tests / "proof_pair.rs").write_text(provider_fixture(client, "proof_pair.rs"))
         with tests.with_suffix(".rs").open("a") as out:
             out.write("\nmod proof_pair;\n")
         native = observe(client)

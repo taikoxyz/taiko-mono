@@ -43,35 +43,46 @@ def parse(output, workspace, row_type=Row):
         raise SystemExit(f"Malformed lander observation: {error}") from error
 
 
-def dual_provider(client):
+def provider_options(client):
     src = client / "crates/lander/src"
     errors = [line.strip() for line in (src / "proof.rs").read_text().splitlines()
               if line.strip().startswith("ResourceLimit")]
-    options = [line.strip() for line in (src / "raiko2.rs").read_text().splitlines()
-               if line.strip().startswith("pub sgx_only:")]
-    if errors == ["ResourceLimit,"] and not options:
-        return False
-    if errors == ["ResourceLimit(String),"] and options == ["pub sgx_only: bool,"]:
-        return True
+    fields = [line.strip() for line in (src / "raiko2.rs").read_text().splitlines()]
+    sgx = [line for line in fields if line.startswith("pub sgx_only:")]
+    tls = [line for line in fields if line.startswith("pub tls:")]
+    if errors == ["ResourceLimit,"] and not sgx and not tls:
+        return False, False
+    if (errors == ["ResourceLimit(String),"] and sgx == ["pub sgx_only: bool,"]
+            and tls in ([], ["pub tls: Option<TlsFiles>,"])):
+        return True, bool(tls)
     raise SystemExit("Unrecognized lander proof interface")
 
 
 def provider_fixture(client, name):
-    # Keep the worker comparison on its original single SGX task. Only
-    # adapt test code, never the provider or Runner from the Git archive.
+    # Only adapt test initializers in the temporary archive. The worker runs
+    # one SGX task and the paired fixture selects its own task set per case.
+    dual, tls = provider_options(client)
+    if name == "proof_pair.rs" and not dual:
+        raise SystemExit("Lander predates paired proof requests")
+    text = (HERE / name).read_text()
+    if not dual:
+        return text
     changes = {
         "publication.rs": [('ProofError::ResourceLimit', 'ProofError::ResourceLimit("too large".into())')],
-        "proof_service.rs": [
-            ("ProofError::ResourceLimit", "ProofError::ResourceLimit(_)"),
-            ("api_key: None,", "api_key: None,\n        sgx_only: true,"),
-        ],
-    }
-    text = (HERE / name).read_text()
-    if dual_provider(client):
-        for old, new in changes[name]:
-            if text.count(old) != 1:
-                raise SystemExit(f"Unrecognized {name} fixture at {old}")
-            text = text.replace(old, new)
+        "proof_service.rs": [("ProofError::ResourceLimit", "ProofError::ResourceLimit(_)")],
+        "proof_pair.rs": [],
+    }[name]
+    if name == "proof_service.rs" or (name == "proof_pair.rs" and tls):
+        options = ["api_key: None,"]
+        if tls:
+            options.append("tls: None,")
+        if name == "proof_service.rs":
+            options.append("sgx_only: true,")
+        changes.append((options[0], "\n        ".join(options)))
+    for old, new in changes:
+        if text.count(old) != 1:
+            raise SystemExit(f"Unrecognized {name} fixture at {old}")
+        text = text.replace(old, new)
     return text
 
 

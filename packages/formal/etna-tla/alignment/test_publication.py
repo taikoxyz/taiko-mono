@@ -42,14 +42,16 @@ class PublicationTests(unittest.TestCase):
         self.assertIn((self.first, self.retry._replace(job_l1=21)), bad)
         self.assertNotIn((self.first, self.retry), bad)
 
-    def test_provider_fixtures_follow_both_interfaces_without_changing_client_sources(self):
+    def test_provider_fixtures_follow_known_interfaces_without_changing_client_sources(self):
         with TemporaryDirectory() as tmp:
             client = Path(tmp)
             src = client / "crates/lander/src"
             src.mkdir(parents=True)
-            for dual in (False, True):
+            for dual, tls in [(False, False), (True, False), (True, True)]:
                 proof = "    ResourceLimit(String)," if dual else "    ResourceLimit,"
                 provider = "    pub sgx_only: bool," if dual else ""
+                if tls:
+                    provider += "\n    pub tls: Option<TlsFiles>,"
                 (src / "proof.rs").write_text(proof)
                 (src / "raiko2.rs").write_text(provider)
                 observer = publication.provider_fixture(client, "publication.rs")
@@ -58,7 +60,15 @@ class PublicationTests(unittest.TestCase):
                     self.assertIn('Some(ProofError::ResourceLimit("too large".into()))', observer)
                     self.assertIn("Err(ProofError::ResourceLimit(_))", service)
                     self.assertEqual(service.count("sgx_only: true,"), 1)
+                    pair = publication.provider_fixture(client, "proof_pair.rs")
+                    self.assertEqual(pair.count("sgx_only: mode == 7,"), 1)
+                    for text in [pair, service]:
+                        self.assertEqual(text.count("tls: None,"), int(tls))
+                    if not tls:
+                        self.assertEqual(pair, (publication.HERE / "proof_pair.rs").read_text())
                 else:
+                    with self.assertRaisesRegex(SystemExit, "predates paired"):
+                        publication.provider_fixture(client, "proof_pair.rs")
                     for name, result in [("publication.rs", observer), ("proof_service.rs", service)]:
                         self.assertEqual(result, (publication.HERE / name).read_text())
                 self.assertEqual((src / "proof.rs").read_text(), proof)
@@ -76,3 +86,17 @@ class PublicationTests(unittest.TestCase):
                 (src / "raiko2.rs").write_text("pub sgx_only: bool," if option else "")
                 with self.subTest(variant=variant), self.assertRaisesRegex(SystemExit, "interface"):
                     publication.provider_fixture(client, "publication.rs")
+
+    def test_unrecognized_tls_options_fail_even_for_paired_requests(self):
+        with TemporaryDirectory() as tmp:
+            client = Path(tmp)
+            src = client / "crates/lander/src"
+            src.mkdir(parents=True)
+            tls = "pub tls: Option<TlsFiles>,"
+            dual = "pub sgx_only: bool,"
+            for paired, fields in [(False, [tls]), (True, [dual, "pub tls: bool,"]),
+                                   (True, [dual, tls, tls])]:
+                (src / "proof.rs").write_text("ResourceLimit(String)," if paired else "ResourceLimit,")
+                (src / "raiko2.rs").write_text("\n".join(fields))
+                with self.subTest(fields=fields), self.assertRaisesRegex(SystemExit, "interface"):
+                    publication.provider_fixture(client, "proof_pair.rs")

@@ -268,7 +268,7 @@ TLC rejects 406 changed histories on each. That test supplies one
 provider reply per call.
 
 The [paired task test](TLA.md#when-can-two-proof-tasks-release-one-batch)
-uses the newer client by default. TLC supplies 8 histories with 34
+defaults to `ced0cb0a23`. TLC supplies 8 histories with 34
 observations. Rust supplies 7 more with 31 observations, reversing
 the order in which the server releases its replies. TLC rejects 374
 changed histories. A temporary failure leads to two new requests
@@ -283,11 +283,33 @@ Rust supplies 6 with 42 polls. TLC rejects 430 altered histories per run.
 The two input sets cover all nine combinations of three failure modes and
 three rival heights. The same runner reaches the third job in each case.
 
+Repeating publication, paired tasks and continuous polling with
+`--revision 74deb434137206e84d33181416d723d5c7a61aa3` gives the
+same projected histories and control counts as `ced0cb0a23`.
+The [client change](https://github.com/taikoxyz/taiko-mono/compare/8d0fdae789e77fce502531553ad29bdccc7959ec...74deb434137206e84d33181416d723d5c7a61aa3)
+adds an optional TLS configuration. The lander crate tests mutual TLS
+separately from these HTTP histories.
+
+Two more comparisons use the same three client revisions. For
+`7de6b358ee`, `ced0cb0a23` and `74deb43413`, pass the full revision
+to each driver with `--revision`. The counts below are per revision.
+
+- In [the local ABCI app](alignment/client.py), the five suites match
+  all 303 observations from 56 TLC histories. The Rust tests supply
+  34 histories with 223 observations. Those observations agree across
+  the revisions. TLC rejects 135 altered histories. These runs call the
+  app directly with a mock L1 and execution engine.
+- For [the Inbox](alignment/check.py), [missed votes](alignment/bond.py)
+  and [withdrawal](alignment/withdrawal.py), Forge matches 141 TLC histories.
+  TLC accepts 37 histories from Forge and rejects 458 altered histories.
+  The same results hold at `8d0fdae789e77fce502531553ad29bdccc7959ec` for
+  these three contract drivers.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
 runs with the default client `7de6b358ee` and host `80c329cb94`.
-For the newer client, set both revisions explicitly.
+For other pairs, set both revisions explicitly.
 
 ```sh
 python3 alignment/proof_success.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces \
@@ -300,14 +322,16 @@ pass `--raiko2-revision 141167551bf9b35a76f2afef421a6f86ba464bc0`.
 This host [reuses the registered SGX client](https://github.com/taikoxyz/raiko2/blob/141167551bf9b35a76f2afef421a6f86ba464bc0/bin/raiko2/src/server/state/etna.rs#L61-L73).
 The fixture uses loopback HTTP and leaves the
 [optional TLS settings](https://github.com/taikoxyz/raiko2/blob/141167551bf9b35a76f2afef421a6f86ba464bc0/crates/prover/src/gaiko2/mod.rs#L73-L79)
-unset. It does not exercise mutual TLS.
+unset. To run the fourth pair, use the same host and pass
+`--revision 74deb434137206e84d33181416d723d5c7a61aa3`.
+The fixture also leaves the client's `tls` field unset.
 
-All three host lockfiles use `etna-core` from `af50798bf4`. The newer client
-normally requests two proofs. This comparison selects its single SGX
-path explicitly. The [paired task comparison](#client-transport-and-paired-proof-tasks)
+All three host lockfiles use `etna-core` from `af50798bf4`. Both newer
+clients normally request two proofs. These comparisons select the
+single SGX path explicitly. The [paired task comparison](#client-transport-and-paired-proof-tasks)
 checks the two-request path separately.
 
-Each row below uses the three pairs above. The direction columns give
+Each row below uses the four pairs above. The direction columns give
 histories / observations per pair. The last column counts altered Rust
 histories that TLC rejected on the reverse pass. The first row uses
 controlled worker replies. The other four run the native development
@@ -321,7 +345,7 @@ worker. To repeat a row, substitute its script in the command above.
 | [Competing landing and app restart](TLA.md#which-checkpoint-survives-a-competing-landing-and-a-restart) · [overlap_trust.py](alignment/overlap_trust.py) |      6 / 34 |      6 / 34 |      629 |
 | [Two senders in one block](TLA.md#can-two-landings-share-one-l1-block) · [same_block.py](alignment/same_block.py)                                        |      3 / 18 |      3 / 15 |      326 |
 
-The 332 observations in these 42 histories agree across the three
+The 332 observations in these 42 histories agree across all four
 pairs. The comparison uses the projected fields. Individual runs check
 the gas estimate against the signed transaction where applicable.
 Gas amounts, wall time and signatures can differ across runs.
@@ -339,13 +363,13 @@ Gas amounts, wall time and signatures can differ across runs.
 
 An optional [controlled estimate](TLA.md#what-if-the-first-estimate-already-covers-the-prefix)
 uses [estimate_margin.py](alignment/estimate_margin.py) with the same
-three pairs. Per pair, Rust supplies three additional histories on
+four pairs. Per pair, Rust supplies three additional histories on
 existing inputs. TLC accepts their 17 observations and rejects 329
 altered histories. These runs change the first local estimate and stay
 outside the totals above.
 
-The [newer client](#client-transport-and-paired-proof-tasks)
-defaults to SGX and SP1. The [Etna endpoint](https://github.com/taikoxyz/raiko2/blob/141167551bf9b35a76f2afef421a6f86ba464bc0/bin/raiko2/src/server/handlers/proof_api/v4/etna.rs#L66-L68)
+The [newer clients](#client-transport-and-paired-proof-tasks)
+default to SGX and SP1. The [Etna endpoint](https://github.com/taikoxyz/raiko2/blob/141167551bf9b35a76f2afef421a6f86ba464bc0/bin/raiko2/src/server/handlers/proof_api/v4/etna.rs#L66-L68)
 still accepts only SGX. These native comparisons use a development
 verifier that permits the single proof. Restart during two pending
 tasks needs a host that accepts both proof types.

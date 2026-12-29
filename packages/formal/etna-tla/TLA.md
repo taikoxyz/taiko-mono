@@ -582,6 +582,8 @@ client, test harness and contracts. Keep the worker's own lockfile intact.
 Use the two revision options together to reproduce the
 [other version pairs](COVERAGE.md#native-worker-restarts). They also work with
 the refusal and overlapping publication comparisons.
+On clients that accept a TLS configuration, the temporary test
+initializer sets `tls: None` for the loopback HTTP connection.
 
 ```sh
 python3 alignment/proof_success.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
@@ -2930,6 +2932,10 @@ Run the [paired task comparison](alignment/proof_pair.py) with the
 Use a local Git history containing the [two-task provider change](https://github.com/taikoxyz/taiko-mono/compare/771b9d458cf640d634e31bc85609576b28177b1e...ced0cb0a23b3c6a8549f1ea8c05b3debbb09325c).
 The command defaults to `ced0cb0a23b3c6a8549f1ea8c05b3debbb09325c`.
 The ordinary publication comparison still defaults to `7de6b358ee`.
+To use the [client with optional TLS](https://github.com/taikoxyz/taiko-mono/compare/8d0fdae789e77fce502531553ad29bdccc7959ec...74deb434137206e84d33181416d723d5c7a61aa3),
+add `--revision 74deb434137206e84d33181416d723d5c7a61aa3`.
+The [fixture adapter](alignment/publication.py) keeps the local HTTP
+transport and the per-case proof selection. The client source stays intact.
 
 ```sh
 python3 alignment/proof_pair.py "$TLA2TOOLS_JAR" --traces
