@@ -135,11 +135,11 @@ class SameBlockTest(unittest.TestCase):
                 self.assertTrue((tests / "formal" / (module + ".rs")).is_file())
             self.assertIn('"fifo"', path.read_text())
 
-    def test_estimate_checks_run_in_both_built_targets(self):
+    def test_estimate_checks_run_in_all_race_targets(self):
         with patch("overlap_trust.build_comet"), \
                 patch("overlap_trust.build_test", return_value="binary") as build, \
                 patch("overlap_trust.run") as run:
-            for target in ("formal_block", "formal_trust"):
+            for target in ("formal_block", "formal_trust", "formal_pending"):
                 run.return_value = "1 passed"
                 self.assertEqual(block.overlap_trust.build_race("client", target), "binary")
                 build.assert_called_with("client", "lander", target)

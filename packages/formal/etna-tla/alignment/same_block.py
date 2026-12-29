@@ -1,6 +1,5 @@
 """Compare landing estimates before and after the competing transaction enters the pool."""
 
-import shutil
 from collections import namedtuple
 
 import overlap_trust
@@ -112,14 +111,8 @@ def fifo(client):
 
 
 def build(client, pin):
-    target = overlap_trust.stage_race(client, pin)
     fifo(client)
-    dest = target.parent / "formal"
-    shutil.copyfile(HERE / "same_block.rs", dest / "same_block.rs")
-    with (dest / "overlap_trust.rs").open("a") as out:
-        out.write('\n#[path = "same_block.rs"]\nmod same_block;\n')
-    target = target.rename(target.with_name("formal_block.rs"))
-    return overlap_trust.build_race(client, target.stem)
+    return overlap_trust.build_peer(client, pin, "same_block")
 
 
 def verify(jar, work, pin, binaries, traces):

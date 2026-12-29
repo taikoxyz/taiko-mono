@@ -959,6 +959,70 @@ first and the local transaction lands (0, 2] with parent 1 on its first try.
 Both paths end at finalized checkpoint 2. Checking only that checkpoint
 would hide the difference in receipts and nonces.
 
+#### What if the pending rival disappears?
+
+Use the [native worker setup](#who-publishes-a-successful-worker-result)
+and the [client and host revisions](COVERAGE.md#native-worker-restarts).
+
+```sh
+python3 alignment/pending.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
+```
+
+Two accounts hold the same proof for (0, 2]. The second account queues
+its transaction while the local lander is about to estimate gas. The
+[model](alignment/PendingTrace.tla) uses the pending Inbox view to
+estimate and the mined checkpoint to decide whether to keep a job.
+The [local fixture](alignment/pending.rs) stops automatic mining, then
+mines the rival transaction or removes it by hash after cancelling its
+sender. It checks that the transaction carries the original proof,
+calldata, ordered blob hashes, gas limit and nonce.
+
+The [driver](alignment/pending.py) sends only `rounds` and `keep`.
+Here `rounds` counts local estimates refused while the rival is pending.
+A value of 1 for `keep` mines that transaction. TLC drives `1 0` and
+`2 1`. Rust selects `1 1` and `2 0` independently. All four schedules
+appear in the TLC export.
+
+| Event | Observation                                                                                                            |
+| ----: | ---------------------------------------------------------------------------------------------------------------------- |
+|     1 | The local runner holds the proof. Neither sender has broadcast.                                                        |
+|     2 | The rival is pending. The simulated tip is 2. The mined and final tips are 0.                                          |
+|     3 | Each refused estimate returns `AlreadySettled()` with the matching RPC ID. There is no local broadcast or nonce use.   |
+|     4 | Mining gives the rival the only receipt. Removal leaves both nonces unchanged and returns the simulated tip to 0.      |
+|     5 | Only after removal, a fresh local estimate succeeds. The local sender queues the original job with its original nonce. |
+|     6 | The local runner reports `Settled` after its own receipt, or `Rebuild` after a rival receipt.                          |
+|     7 | With no new L2 blocks, the next poll returns `Waiting`. Retaining the old job would produce another `Rebuild`.         |
+|     8 | Finality and anchor adoption let the apps reach 4 with checkpoint 2.                                                   |
+
+Read `attempts` as calls to the local sender, `covered` as matched
+refusals and `sends` as local RPC submissions. `proofs` counts provider
+calls. The `nonce` and `rival_nonce` columns measure increases from each
+account's mined nonce just before the race. At event 6 exactly one
+account has spent a nonce. The other has no receipt. The outcome codes
+are 0 for a sample without a step result, 1 for `Settled`, 2 for
+`Rebuild`, 3 for `Waiting` and 4 for the retryable refusal.
+
+To check the model against the code, start at event 3.
+
+1. In `TryLocal`, the pending view covers the batch. The
+   [transaction sender](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/tx.rs#L147-L156)
+   classifies the estimate error and
+   [the runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L154-L174)
+   puts the job back. Compare `attempts`, `sends` and `nonce`.
+2. In `Reconcile`, the [mined checkpoint](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L322-L332)
+   determines whether a retry is still possible. If the rival left
+   the pool, [the stored proof](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L226-L235)
+   lets the runner retry without another provider call.
+3. `IdlePoll` observes the next call to `step`. The two alternatives
+   at event 6 both lead to `Waiting` at event 7. In the reverse direction
+   the matcher also rejects a second `Rebuild` at this point, even if
+   all the final heights agree.
+
+`PendingProgress` assumes weak fairness and resolution of the pending
+transaction after the specified refusals. The test calls `Runner::step`
+explicitly. It leaves the duration of a pending transaction, replacement
+fees and indefinite retries outside the comparison.
+
 #### When the new key list is missing
 
 Run `python3 check.py "$TLA2TOOLS_JAR" --scenario FallbackKeys --traces`

@@ -86,6 +86,14 @@ one block. If the rival queued the entire batch, the local estimate
 fails and the sender spends no nonce. Compare the same race with
 an earlier estimate, where a mined revert costs one nonce.
 
+**What if that pending transaction disappears?** In the
+[pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),
+the local estimate fails once or twice while the entire batch is pending.
+If the rival leaves the pool, the runner estimates again and spends one
+nonce with the original proof. If the rival lands, the runner
+retires the job without sending. One more poll checks that the runner
+waits in both cases.
+
 **Can the same two nodes actually sign and commit after the pause?**
 In a [separate run](TLA.md#can-both-nodes-sign-after-the-pause), B receives A's signed
 proposal only after B sees finality. They commit 133. Block 134 requires another landing.

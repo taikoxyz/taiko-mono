@@ -34,9 +34,14 @@ pub(super) struct Ready {
 }
 
 impl Ready {
-    pub(super) fn check_covered(&self) -> anyhow::Result<()> {
+    pub(super) fn counts(&self) -> (u64, u64) {
         let covered = self.evidence.covered.load(Ordering::SeqCst);
         let sends = self.evidence.sends.load(Ordering::SeqCst);
+        (covered as u64, sends as u64)
+    }
+
+    pub(super) fn check_covered(&self) -> anyhow::Result<()> {
+        let (covered, sends) = self.counts();
         anyhow::ensure!(
             covered == 1 && sends == 0,
             "expected one AlreadySettled estimate and no submissions, saw {covered} and {sends}"

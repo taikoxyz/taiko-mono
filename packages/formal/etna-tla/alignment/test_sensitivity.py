@@ -10,6 +10,12 @@ import sensitivity
 from sensitivity import SUITES, edit, expected
 
 
+REPLAY_VARIANTS = [
+    ("PersistenceTrace", "InitialPersistence"),
+    ("PromotionTrace", "InitialPromotion"),
+]
+
+
 class SensitivityTest(unittest.TestCase):
     def test_progress_probes_change_one_rule_in_each_temporal_module(self):
         modules = {p.stem for p in check.HERE.glob("*Trace.cfg")
@@ -21,7 +27,8 @@ class SensitivityTest(unittest.TestCase):
                 check.require_property(module, (check.HERE / f"{module}.cfg").read_text())
                 source = (check.HERE / f"{module}.tla").read_text()
                 changes = list(sensitivity.progress_changes(module))
-                counts = {"ProofSuccessTrace": 3, "HostRestartTrace": 3, "SameBlockTrace": 5}
+                counts = {"ProofSuccessTrace": 3, "HostRestartTrace": 3, "SameBlockTrace": 5,
+                          "PendingTrace": 5}
                 self.assertEqual(len(changes), counts.get(module, 1))
                 for i, (_, old, new) in enumerate(changes):
                     mutated = edit(source, old, new)
@@ -122,26 +129,20 @@ class SensitivityTest(unittest.TestCase):
                 patch("sensitivity.probe") as probe:
             sensitivity.main()
         self.assertEqual([call.args[1:] for call in probe.call_args_list],
-                         [(name, suite[0]) for name, suite in SUITES.items()] + [
-                             ("PersistenceTrace", "InitialPersistence"),
-                             ("PromotionTrace", "InitialPromotion"),
-                         ])
+                         [(name, suite[0]) for name, suite in SUITES.items()] + REPLAY_VARIANTS)
 
     def test_replay_exports_require_completed_temporal_checks(self):
         output = '"ETNA <<<<1>>>>"\nModel checking completed. No error has been found.'
         with patch("sensitivity.subprocess.run") as run, patch("check.run", return_value=output):
             run.return_value.returncode = 0
             run.return_value.stdout = output
-            for module, scenario in [("PersistenceTrace", "Persistence"),
-                                     ("PromotionTrace", "InitialPromotion"),
-                                     ("KeyRetryTrace", "SignerRestart"),
-                                     ("RunnerLoopTrace", "RunnerLoop"),
-                                     ("ProofSuccessTrace", "Backpressure"),
-                                     ("HostRestartTrace", "Backpressure")]:
-                with self.assertRaisesRegex(SystemExit, "temporal"):
-                    sensitivity.probe(Path("tools.jar"), module, scenario)
-                with self.assertRaisesRegex(SystemExit, "temporal"):
-                    check.tlc(Path("tools.jar"), scenario, module=module)
+            defaults = [(module, SUITES[module][0]) for module in check.PROGRESS]
+            for module, scenario in defaults + REPLAY_VARIANTS:
+                with self.subTest(module=module, scenario=scenario):
+                    with self.assertRaisesRegex(SystemExit, "temporal"):
+                        sensitivity.probe(Path("tools.jar"), module, scenario)
+                    with self.assertRaisesRegex(SystemExit, "temporal"):
+                        check.tlc(Path("tools.jar"), scenario, module=module)
 
     def test_only_a_clean_run_with_an_export_is_a_baseline(self):
         done = "Model checking completed. No error has been found."

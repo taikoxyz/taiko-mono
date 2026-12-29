@@ -17,6 +17,7 @@ import key_retry
 import live_switch
 import overlap_trust
 import peer_gap
+import pending
 import persistence
 import promotion
 import proof_pair
@@ -44,6 +45,7 @@ BASELINES = {
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "ProofPairTrace": (proof_pair.Row, proof_pair.index),
     "SameBlockTrace": (same_block.Row, same_block.group),
+    "PendingTrace": (pending.Row, pending.index),
     "HostRestartTrace": (host_restart.Row, host_restart.index),
     "WalTrace": (restart.WalRow, partial(restart.index, expected=restart.WAL)),
     "KeyRetryTrace": (key_retry.Row, key_retry.index),
@@ -89,6 +91,27 @@ SUITES = {
         ("ignore the competing landing", "due >= 60", "due > 100"),
         ("send the fully covered batch", "active == start < h", "active == start < h \\/ ~fresh"),
         ("forget to cap the first job", "Min(start+6,Tip)", "Tip"),
+    )),
+    "PendingTrace": ("Backpressure", "PendingOrder", (
+        ("read the pending tip as mined", "paid'[2],Frontier'-40", "paid'[2],Preview'-40"),
+        ("forget the proof on refusal", r"held' = TRUE /\ UNCHANGED <<pool,sends>>",
+         r"held' = FALSE /\ UNCHANGED <<pool,sends>>"),
+        ("resolve after only one refusal", "IF covered' = rounds", "IF covered' = 1"),
+        ("send despite a refused estimate", "UNCHANGED <<pool,sends>>",
+         r"UNCHANGED pool /\ sends' = sends+1"),
+        ("keep a dropped transaction pending", "pool' = <<0,0>>\n    /\\ UNCHANGED",
+         "pool' = pool\n    /\\ UNCHANGED"),
+        ("retire the job at its parent", "IF Frontier >= batch.tip.height",
+         "IF Frontier >= batch.parent.height"),
+        ("reuse the previous estimate", "attempts' = attempts+1",
+         "attempts' = (IF pool[2] = 1 THEN attempts+1 ELSE attempts)"),
+        ("consume the wrong nonce", "paid' = [paid EXCEPT ![who] = @+1]",
+         "paid' = [paid EXCEPT ![3-who] = @+1]"),
+        ("return a receipt to the other sender", "receipts' = [receipts EXCEPT ![who] = @+1]",
+         "receipts' = [receipts EXCEPT ![3-who] = @+1]"),
+        ("retain an obsolete job through the idle poll", r"""held' = FALSE /\ phase' = "poll" /\ Sample(6,2)""",
+         r"""held' = TRUE /\ phase' = "poll" /\ Sample(6,2)"""),
+        ("report a local settlement after the rival lands", "Sample(6,2)", "Sample(6,1)"),
     )),
     "SameBlockTrace": ("Backpressure", "BlockOrder", (
         ("put the second sender in the pool first", 'THEN 1+rivalFirst ELSE 2-rivalFirst',
@@ -423,6 +446,7 @@ FAIRNESS = {
     "ProofSuccessTrace": "WF_successVars(SuccessNext)",
     "HostRestartTrace": "WF_hostVars(HostNext)",
     "SameBlockTrace": "WF_blockVars(BlockNext)",
+    "PendingTrace": "WF_pendingVars(PendingNext)",
 }
 
 
@@ -433,6 +457,11 @@ def progress_changes(module):
         yield "never restore within deadline", r'/\ phase \in {"down","offline"}', (
             r'/\ (phase = "down" \/ (phase = "offline" /\ mode = 3))')
         yield "never resubmit after timeout", r'/\ phase = "expired"', r'/\ FALSE'
+    if module == "PendingTrace":
+        yield "skip a second refusal", r'/\ phase = "estimate"', r'/\ phase = "estimate" /\ (pool[2] = 0 \/ covered = 0)'
+        yield "never send after removal", r'/\ result = "ok"', r'/\ FALSE'
+        yield "never check the idle runner", r'/\ phase = "poll"', r'/\ FALSE'
+        yield "never retire a mined rival", r'/\ phase = "recheck"', r'/\ phase = "recheck" /\ keep = 0'
     if module == "SameBlockTrace":
         yield "never estimate against the pool", r'/\ phase = "estimateLocal"', r'/\ FALSE'
         yield "never reconcile the refused job", r'/\ phase = "recheck"', r'/\ FALSE'

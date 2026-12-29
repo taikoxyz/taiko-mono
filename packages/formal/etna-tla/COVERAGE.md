@@ -65,6 +65,10 @@ case distinguishes a covered range from a failed call that consumes
 a nonce and requires another estimate. After these runs with separate
 receipts, [two senders share a block](TLA.md#can-two-landings-share-one-l1-block).
 The comparison also checks which checkpoint is visible before mining.
+[A separate test](TLA.md#what-if-the-pending-rival-disappears) lets the
+rival stay pending through one or two refused estimates. It checks
+whether the runner reuses the proof after removal and retires the job
+after either sender lands.
 
 For startup, the first comparison follows the launcher's signing gate
 with controlled L1 and EL responses. The second runs one EL and
@@ -334,7 +338,7 @@ checks the two-request path separately.
 Each row below uses the four pairs above. The direction columns give
 histories / observations per pair. The last column counts altered Rust
 histories that TLC rejected on the reverse pass. The first row uses
-controlled worker replies. The other four run the native development
+controlled worker replies. The other five run the native development
 worker. To repeat a row, substitute its script in the command above.
 
 | Schedule                                                                                                                                                 | TLC to Rust | Rust to TLC | Rejected |
@@ -343,9 +347,10 @@ worker. To repeat a row, substitute its script in the command above.
 | [Two jobs and a worker restart](TLA.md#who-publishes-a-successful-worker-result) · [proof_success.py](alignment/proof_success.py)                        |      8 / 80 |      8 / 80 |    1,456 |
 | [Lander deadline and host restart](TLA.md#what-if-the-lander-times-out-first) · [host_restart.py](alignment/host_restart.py)                             |      2 / 13 |      2 / 14 |      241 |
 | [Competing landing and app restart](TLA.md#which-checkpoint-survives-a-competing-landing-and-a-restart) · [overlap_trust.py](alignment/overlap_trust.py) |      6 / 34 |      6 / 34 |      629 |
+| [Pending rival removed or mined](TLA.md#what-if-the-pending-rival-disappears) · [pending.py](alignment/pending.py)                                       |      2 / 16 |      2 / 16 |      327 |
 | [Two senders in one block](TLA.md#can-two-landings-share-one-l1-block) · [same_block.py](alignment/same_block.py)                                        |      3 / 18 |      3 / 15 |      326 |
 
-The 332 observations in these 42 histories agree across all four
+The 364 observations in these 46 histories agree across all four
 pairs. The comparison uses the projected fields. Individual runs check
 the gas estimate against the signed transaction where applicable.
 Gas amounts, wall time and signatures can differ across runs.
@@ -360,6 +365,9 @@ Gas amounts, wall time and signatures can differ across runs.
   one block. A pending full batch costs the local sender no nonce.
   An earlier estimate against an empty pool needed a retry behind the
   prefix in these runs.
+- If the pending full batch leaves the pool, the runner estimates again
+  with the original proof. If the rival lands, the runner discards the job.
+  The next poll returns `Waiting` in both cases.
 
 An optional [controlled estimate](TLA.md#what-if-the-first-estimate-already-covers-the-prefix)
 uses [estimate_margin.py](alignment/estimate_margin.py) with the same
@@ -439,22 +447,25 @@ A syntax error, a timeout or a different violation fails the check.
 | ProofSuccessTrace    |      13 | Reuse the expired host task                  | `SuccessOrder`     |
 | HostRestartTrace     |      10 | Keep a task across an in-memory restart      | `HostOrder`        |
 | SameBlockTrace       |      17 | Advance the L1 pin inside one block          | `BlockOrder`       |
+| PendingTrace         |      11 | Keep an obsolete job through the next poll   | `PendingOrder`     |
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 215 changes exercise 30 projections. The 32 baseline runs include
+These 226 changes exercise 31 projections. The 33 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-Seventeen additional checks target progress. Nine remove weak fairness
-across seven trace modules, including both replay policies. Eight keep
+Twenty-two additional checks target progress. Ten remove weak fairness
+across eight trace modules, including both replay policies. Twelve keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
 pending pool, rechecking after a refusal, execution of the second
 transaction in a block or retry after a failed receipt.
+For a pending rival, four probes disable a repeated estimate, a fresh
+send after removal, retirement after mining or the next idle poll.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

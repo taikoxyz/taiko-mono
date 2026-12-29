@@ -180,6 +180,17 @@ def build_race(client, target):
     return executable
 
 
+def build_peer(client, pin, name):
+    filename = {"same_block": "formal_block.rs", "pending": "formal_pending.rs"}[name]
+    target = stage_race(client, pin)
+    dest = target.parent / "formal"
+    shutil.copyfile(HERE / f"{name}.rs", dest / f"{name}.rs")
+    with (dest / "overlap_trust.rs").open("a") as out:
+        out.write(f'\n#[path = "{name}.rs"]\nmod {name};\n')
+    target = target.rename(target.with_name(filename))
+    return build_race(client, target.stem)
+
+
 def build(client, pin):
     target = stage_race(client, pin)
     return build_race(client, target.stem)
