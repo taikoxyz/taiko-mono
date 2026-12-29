@@ -3055,6 +3055,71 @@ It uses a separate test signer and omits live sockets, process replacement,
 committee membership, WAL replay and permission to broadcast. See the
 separate WAL check below for lock restoration.
 
+### Does replaying a saved vote still need the signing service?
+
+**A saved prevote can be returned without signing again. A saved
+precommit for a non-nil block still needs a new extension signature.**
+[FilePV](https://github.com/cometbft/cometbft/blob/v0.40.1/privval/file.go#L302-L361)
+signs the extension first, even for empty extension data. It can then
+restore the original timestamp and reuse the main signature.
+With vote extensions disabled, as in Etna's genesis parameters,
+[the consensus caller](https://github.com/cometbft/cometbft/blob/v0.40.1/types/vote.go#L415-L457)
+discards the extension signature only after FilePV returns.
+
+Run the [service comparison](alignment/key_retry.py) with Go 1.27.2 or
+a compatible toolchain and the launcher modules cached. This runner
+defaults to `75399e2f88626cb248be8578d398bf4ff55af07c`, the
+[revision with KMS support](COVERAGE.md#restart-comparison-after-the-signer-change).
+The other runners keep their existing defaults.
+
+```sh
+python3 alignment/key_retry.py "$TLA2TOOLS_JAR" --traces
+```
+
+[KeyRetryTrace](alignment/KeyRetryTrace.tla) starts from `SignerRestart`.
+It waits until a prevote is durable and a block quorum enables
+`PersistPrecommit` at height 44, round 0. A refusal leaves the protocol
+state unchanged. On restart it follows the same-home path through
+`Restart`, a successful checkpoint read, `Activate` and `RetryVote`.
+The [Go fixture](alignment/testdata/key_retry_test.go) supplies the initial
+prevote and vote requests. It runs the real launcher loader and FilePV
+in two processes against one loopback test server. It reads the signing
+file during each refusal and after each successful `SignAndCheckVote`
+call. It also checks that the returned vote has no extension signature.
+
+Read `site refusals cut event saved calls reply`. The first three fields
+select inputs. Site 0 is the successful control. Sites 1, 2 and 3 refuse
+the initial extension, the main vote or the repeated extension respectively.
+A positive cut exits on that numbered refusal. Cut 0 restarts after saving
+the precommit and before broadcast. The events are 1 for the saved prevote,
+2 for a service refusal, 3 for the new precommit, 4 for reopening the file
+and 5 for the matching request with a changed timestamp.
+
+For input `2 2 1`, the first process stops at its first failed main vote.
+The new process restores the prevote, then repeats the extension request.
+
+| Event | Saved vote | Signing calls so far | Successful vote returned here |
+| ----: | ---------- | -------------------: | ----------------------------- |
+|     1 | Prevote    |                    0 | No                            |
+|     2 | Prevote    |                    2 | No                            |
+|     4 | Prevote    |                    2 | No                            |
+|     5 | Prevote    |                    2 | Yes                           |
+|     2 | Prevote    |                    4 | No                            |
+|     3 | Precommit  |                    5 | Yes                           |
+
+`saved` is 1 for a prevote or 2 for a precommit. `calls` counts signing
+requests across both processes after setup. It excludes public-key reads.
+`reply` is 1 only when the caller receives a vote. Compare `3 1 0`, where
+the main signature is already on disk but a refused extension delays
+the reply. The file stays at FilePV step 3, represented by `saved = 2`,
+throughout that retry.
+
+`RetryProgress` assumes weak fairness of the scheduled steps and a service
+that eventually answers successfully. This check covers up to two refusals
+and one restart. It measures neither cloud latency nor availability.
+Checkpoint matching and the quorum are preconditions for the Go test.
+It does not start consensus, send a vote or establish a block deadline.
+
 ### When the app starts below H−1
 
 Run `python3 check.py "$TLA2TOOLS_JAR" --scenario StoreRestore --traces`

@@ -28,6 +28,20 @@ class GoFixtureTests(unittest.TestCase):
                 self.assertEqual(list(work.iterdir()), [work / name])
                 self.assertEqual((work / name).read_text(), "upstream")
 
+    def test_signing_service_stages_only_its_own_fixture(self):
+        from persistence import stage_fixtures
+
+        name = "key_retry_test.go"
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            stage_fixtures(work, (name,))
+            self.assertEqual(list(work.iterdir()), [work / name])
+            self.assertEqual((work / name).read_bytes(), (HERE / "testdata" / name).read_bytes())
+            (work / name).write_text("upstream")
+            with self.assertRaisesRegex(SystemExit, name):
+                stage_fixtures(work, (name,))
+            self.assertEqual((work / name).read_text(), "upstream")
+
     def test_overlays_stay_out_of_root_go_package_discovery(self):
         # Go skips testdata when expanding ./... from the repository root.
         for directory in (HERE, HERE.parent / "comet"):

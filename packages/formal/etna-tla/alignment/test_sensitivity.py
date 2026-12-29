@@ -78,7 +78,8 @@ class SensitivityTest(unittest.TestCase):
             run.return_value.returncode = 0
             run.return_value.stdout = output
             for module, scenario in [("PersistenceTrace", "Persistence"),
-                                     ("PromotionTrace", "InitialPromotion")]:
+                                     ("PromotionTrace", "InitialPromotion"),
+                                     ("KeyRetryTrace", "SignerRestart")]:
                 with self.assertRaisesRegex(SystemExit, "temporal"):
                     sensitivity.probe(Path("tools.jar"), module, scenario)
                 with self.assertRaisesRegex(SystemExit, "temporal"):

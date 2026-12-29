@@ -213,19 +213,31 @@ These comparisons do not exercise a staged-sync reorg in Reth.
 
 ### Restart comparison after the signer change
 
-The five file-key runs of [the cold restart comparison](alignment/persistence.py)
-use the three revisions above plus `74954b0e2a16c4363c6ae40aa64937b3719d5a33`
-and `75399e2f88626cb248be8578d398bf4ff55af07c`. All 272 independent
+The six file-key runs of [the cold restart comparison](alignment/persistence.py)
+use the three revisions above plus `74954b0e2a16c4363c6ae40aa64937b3719d5a33`,
+`75399e2f88626cb248be8578d398bf4ff55af07c` and
+`771b9d458cf640d634e31bc85609576b28177b1e`. All 272 independent
 observations agree across revisions, including the blocked starts.
 Do not extrapolate these results to other comparisons.
 
-The [change from the previous revision](https://github.com/taikoxyz/taiko-mono/compare/74954b0e2a16c4363c6ae40aa64937b3719d5a33...75399e2f88626cb248be8578d398bf4ff55af07c)
+The [signer change at `75399e2f88`](https://github.com/taikoxyz/taiko-mono/compare/74954b0e2a16c4363c6ae40aa64937b3719d5a33...75399e2f88626cb248be8578d398bf4ff55af07c)
 updates LIMIT-12-13 to allow a file or Google Cloud KMS behind FilePV.
 The Etna contracts and ABCI sources still match the pin. The launcher
 and dependencies changed. For a comparison at that revision, use its locked dependencies
 and pass `--revision 75399e2f88626cb248be8578d398bf4ff55af07c` to
 [restart](alignment/restart.py), [generation](alignment/generation.py)
 and [Unzen startup](alignment/unzen_start.py). All three use file keys.
+
+The separate [signing service comparison](TLA.md#does-replaying-a-saved-vote-still-need-the-signing-service)
+defaults to `75399e2f88`. TLC supplies 7 histories with 35 observations.
+The local Go service test supplies 13 with 71 observations, including all
+seven TLC inputs. TLC rejects 291 altered histories. These results cover
+a non-nil block at one round and a temporary refusal at one call site per
+run. The server runs on loopback. No cloud service is involved.
+The [subsequent update](https://github.com/taikoxyz/taiko-mono/compare/75399e2f88626cb248be8578d398bf4ff55af07c...771b9d458cf640d634e31bc85609576b28177b1e)
+changes only the launcher's Go dependencies. Repeating this comparison
+with `--revision 771b9d458cf640d634e31bc85609576b28177b1e` gives the
+same per-event results, including request counts and saved votes.
 
 ## What to track alongside the two columns
 
@@ -270,6 +282,7 @@ A syntax error, a timeout or a different violation fails the check.
 | RejoinTrace          |       6 | Start the signer before a successful open    | `HistorySafe`      |
 | PersistenceTrace     |       7 | Commit twice on saved response replay        | `PersistenceOrder` |
 | PromotionTrace       |       7 | Treat the key signal as an immediate restart | `PromotionOrder`   |
+| KeyRetryTrace        |       8 | Reuse an extension after restart             | `RetryOrder`       |
 | CutoverTrace         |       6 | Confirm the vote without a successor         | `HistorySafe`      |
 | RolloutTrace         |       5 | Apply the stop to the candidate's timestamp  | `Preserved`        |
 | HandoverDelayTrace   |       4 | Charge a key outside the signing set         | `DelaySafety`      |
@@ -289,7 +302,7 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 146 changes exercise 24 projections. The 26 baseline runs include
+These 154 changes exercise 25 projections. The 27 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change

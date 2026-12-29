@@ -12,6 +12,7 @@ import cutover
 import delivery
 import handover_delay
 import interrupted
+import key_retry
 import live_switch
 import overlap_trust
 import peer_gap
@@ -35,6 +36,7 @@ import withdrawal
 # Use the same completeness checks as the live comparisons. A mutation
 # cannot earn credit against a baseline missing one of its schedules.
 BASELINES = {
+    "KeyRetryTrace": (key_retry.Row, key_retry.index),
     "PersistenceTrace": (persistence.Row, persistence.index),
     "PromotionTrace": (promotion.Row, promotion.index),
     "LiveSwitchTrace": (live_switch.Row, partial(live_switch.index, expected=live_switch.DRIVEN)),
@@ -65,6 +67,20 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "KeyRetryTrace": ("SignerRestart", "RetryOrder", (
+        ("skip the saved precommit extension", "IF Saved = 1 THEN 0 ELSE 3", "0"),
+        ("request a saved prevote again", "IF ServiceSite = 0 THEN 0 ELSE 1", "1"),
+        ("carry the extension through a restart", r"extended' = FALSE /\ Sample(4,0)",
+         r"extended' = extended /\ Sample(4,0)"),
+        ("reuse a refused extension", "UNCHANGED <<vars,extended>>",
+         r"UNCHANGED vars /\ extended' = TRUE"),
+        ("accept the final refusal", "refused < plan[2]", "refused+1 < plan[2]"),
+        ("return before a retry", "Sample(2,0)", "Sample(2,1)"),
+        ("reopen only after persistence", "IF plan[3] = 0 THEN Saved = 2 ELSE refused = plan[3]",
+         "Saved = 2"),
+        ("forget the first process's requests", "UNCHANGED <<calls,refused>>",
+         r"calls' = 0 /\ UNCHANGED refused"),
+    )),
     "PromotionTrace": ("Promotion", "PromotionOrder", (
         ("let a pending vote open the key", "Sample(1,Gate(CanLoad'),0,0)", "Sample(1,2,0,0)"),
         ("use the block store as app head", "Height(r'.head)", "Height(r'.disk.block)"),

@@ -158,7 +158,9 @@ Prepare the [Rust dependencies](TLA.md#compare-anchor-checkpoint-and-backpressur
 [Forge 1.4.2 and protocol dependencies](TLA.md#compare-settlement-and-recovery-with-solidity) first.
 Use the [launcher's Go version](../../taiko-client-rs/tools/etna-comet/go.mod) or newer.
 If the drift check lists changes, [check the revisions](COVERAGE.md#which-revisions-do-these-results-cover)
-before interpreting a result. The runners default to the pinned commit.
+before interpreting a result. The socket comparison defaults to the pinned commit.
+The [signing service comparison](TLA.md#does-replaying-a-saved-vote-still-need-the-signing-service)
+uses the later launcher revision that introduced KMS support.
 
 ```sh
 git fetch --no-tags origin main
