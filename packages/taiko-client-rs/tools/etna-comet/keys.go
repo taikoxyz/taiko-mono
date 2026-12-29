@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cometbft/cometbft/crypto"
 	"github.com/cometbft/cometbft/crypto/secp256k1eth"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	"github.com/cometbft/cometbft/privval"
@@ -23,6 +24,19 @@ import (
 type publicIdentity struct {
 	PublicKey string `json:"publicKey"`
 	Address   string `json:"address"`
+}
+
+const (
+	kmsPrefix = "gcpkms://"
+	keyUsage  = "a FilePV key file or " + kmsPrefix +
+		"projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<n>"
+)
+
+func loadKey(ref string) (crypto.PrivKey, error) {
+	if name, ok := strings.CutPrefix(ref, kmsPrefix); ok {
+		return loadKMSKey(name)
+	}
+	return loadNativeKey(ref)
 }
 
 // loadNativeKey decodes a stock FilePV key and refuses inconsistent public metadata.
@@ -64,7 +78,27 @@ func keygen(args []string, out io.Writer) error {
 	if err = createFile(*keyPath, keyBytes); err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(publicIdentity{"0x" + hex.EncodeToString(pv.Key.PubKey.Bytes()), "0x" + hex.EncodeToString(pv.Key.Address)})
+	return printIdentity(out, pv.Key.PubKey)
+}
+
+func pubkey(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("pubkey", flag.ContinueOnError)
+	ref := flags.String("priv-key", "", "existing consensus key: "+keyUsage)
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *ref == "" || flags.NArg() != 0 {
+		return errors.New("pubkey requires --priv-key only")
+	}
+	key, err := loadKey(*ref)
+	if err != nil {
+		return err
+	}
+	return printIdentity(out, key.PubKey())
+}
+
+func printIdentity(out io.Writer, key crypto.PubKey) error {
+	return json.NewEncoder(out).Encode(publicIdentity{"0x" + hex.EncodeToString(key.Bytes()), "0x" + hex.EncodeToString(key.Address())})
 }
 
 func createFile(path string, content []byte) (err error) {
@@ -158,21 +192,21 @@ func registrationPreimage(owner, staking, chain string) ([]byte, error) {
 
 func pop(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("pop", flag.ContinueOnError)
-	keyPath := flags.String("priv-key", "", "existing native FilePV key")
+	ref := flags.String("priv-key", "", "existing consensus key: "+keyUsage)
 	owner := flags.String("owner", "", "registration owner's Ethereum address")
 	staking := flags.String("staking", "", "L2 EtnaStaking proxy address")
 	chain := flags.String("l2-chain-id", "", "decimal L2 chain ID (uint256)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *keyPath == "" || flags.NArg() != 0 {
+	if *ref == "" || flags.NArg() != 0 {
 		return errors.New("pop requires --priv-key, --owner, --staking and --l2-chain-id")
 	}
 	preimage, err := registrationPreimage(*owner, *staking, *chain)
 	if err != nil {
 		return err
 	}
-	key, err := loadNativeKey(*keyPath)
+	key, err := loadKey(*ref)
 	if err != nil {
 		return err
 	}
