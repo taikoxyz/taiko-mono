@@ -28,12 +28,12 @@ use crate::error::{LanderError, Result};
 /// Deadline of one signer call: TLS handshake, request and response together.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The PEM files of the mutual TLS connection.
-#[derive(Clone, Debug)]
+/// The PEM files for one service. Each connection target has its own identity and trust roots.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TlsFiles {
-    /// The only CA certificates trusted for the signer's server certificate.
+    /// The only CA certificates trusted for this server's certificate.
     pub ca: PathBuf,
-    /// The client certificate chain, by which op-signer knows the lander.
+    /// The client certificate chain that identifies the lander.
     pub cert: PathBuf,
     /// The client certificate's private key.
     pub key: PathBuf,
@@ -104,7 +104,7 @@ impl TxSigner<Signature> for RemoteSigner {
 
 impl TlsFiles {
     /// Reads the files into a client configuration that trusts only `ca`.
-    fn client_config(&self) -> Result<ClientConfig> {
+    pub(crate) fn client_config(&self) -> Result<ClientConfig> {
         let mut roots = RootCertStore::empty();
         for ca in certificates(&self.ca)? {
             roots.add(ca).map_err(|error| unusable(&self.ca, error))?;
@@ -116,9 +116,7 @@ impl TlsFiles {
             .map_err(|error| LanderError::Configuration(format!("TLS versions: {error}")))?
             .with_root_certificates(roots)
             .with_client_auth_cert(certificates(&self.cert)?, key)
-            .map_err(|error| {
-                LanderError::Configuration(format!("remote signer client certificate: {error}"))
-            })
+            .map_err(|error| LanderError::Configuration(format!("TLS client certificate: {error}")))
     }
 }
 
@@ -138,7 +136,7 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 
 /// A TLS file that cannot be used; `reason` must not quote its content.
 fn unusable(path: &Path, reason: impl std::fmt::Display) -> LanderError {
-    LanderError::Configuration(format!("remote signer file {}: {reason}", path.display()))
+    LanderError::Configuration(format!("TLS file {}: {reason}", path.display()))
 }
 
 /// Why a call failed: every cause of a transport failure, but only the code of an RPC error and

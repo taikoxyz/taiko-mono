@@ -285,6 +285,23 @@ With `--raiko2.url` the lander lands every batch with two proofs, SGX and SP1. W
 `--raiko2.sgx-only` it requests and lands only the SGX proof. The flag must match the Inbox's
 verifier: `SgxAndZkVerifier` and `ZkRequiredVerifier` refuse a landing without a ZK proof.
 
+For mutual TLS, point `--raiko2.url` at the HTTPS gateway for the Raiko2 API and supply
+all three PEM paths. Keep the existing API key when required. For example, add these flags
+to the lander command, replacing the example IP and paths.
+
+```sh
+--raiko2.url https://192.0.2.1:29090 \
+--raiko2.tls.ca ./raiko2/server-ca.crt \
+--raiko2.tls.cert ./raiko2/client.crt \
+--raiko2.tls.key ./raiko2/client.key
+```
+
+The matching environment variables are `LANDER_RAIKO2_TLS_CA`, `LANDER_RAIKO2_TLS_CERT`
+and `LANDER_RAIKO2_TLS_KEY`. The client trusts only the configured CA bundle and verifies the
+server identity, including the IP subject alternative name for an IP URL. Use a dedicated identity
+separate from the op-signer credentials. The lander reads these three files at startup, so restart
+it after rotation. Omitting all three keeps the existing HTTP or HTTPS behavior.
+
 The lander posts the batch as a compact `raiko2-etna-host-request-v1` job to the main Raiko2 service
 (`POST /v4/proof/etna`, `x-api-key` from `--raiko2.api-key` when its ACL requires one), once for
 each proof with `proof_type` `sgx` or `sp1`. Raiko2 must answer each type with its own task. The
