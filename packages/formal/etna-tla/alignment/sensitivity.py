@@ -18,6 +18,7 @@ import overlap_trust
 import peer_gap
 import persistence
 import promotion
+import proof_pair
 import proof_service
 import proof_success
 import proposer
@@ -37,6 +38,7 @@ import withdrawal
 # Use the same completeness checks as the live comparisons. A mutation
 # cannot earn credit against a baseline missing one of its schedules.
 BASELINES = {
+    "ProofPairTrace": (proof_pair.Row, proof_pair.index),
     "WalTrace": (restart.WalRow, partial(restart.index, expected=restart.WAL)),
     "KeyRetryTrace": (key_retry.Row, key_retry.index),
     "PersistenceTrace": (persistence.Row, persistence.index),
@@ -69,6 +71,19 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "ProofPairTrace": ("ProofPair", "PairOrder", (
+        ("swap the first reply", "IF fail THEN 0 ELSE first", "IF fail THEN 0 ELSE 3-first"),
+        ("complete a pending sibling", "THEN Required ELSE history[2][7]",
+         "THEN Required ELSE IF mode = 6 THEN 3-first ELSE history[2][7]"),
+        ("send after one success", "send == ready = Required", "send == ready # 0"),
+        ("send a covered batch", "Rival < 12", "Rival <= 12"),
+        ("drop the retained prefix", "IF held # 0 THEN prev[4] ELSE prev[13]", "prev[13]"),
+        ("classify cancellation as capacity", "Reply = 4 -> 4", "Reply = 4 -> 3"),
+        ("miss an intervening landing", "IF mode = 3 THEN 6 ELSE prev[13]", "prev[13]"),
+        ("ignore the range limit", r"THEN 12 \div 2 ELSE 12", "THEN 12 ELSE 12"),
+        ("reuse a cancelled statement", "prev[4] ELSE prev[13]", "prev[4] ELSE 0"),
+        ("prove again after a reverted receipt", "IF held = 2 THEN 0 ELSE Required", "Required"),
+    )),
     "WalTrace": ("WalReplay", "RequestOrder", (
         ("repeat the precommit before the prevote", "retry' = \"prevote\"", "retry' = \"same\""),
         ("accept an earlier step", 'FileReply(request) = "saved"',

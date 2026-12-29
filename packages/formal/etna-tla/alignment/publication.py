@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import shutil
 from collections import namedtuple
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -44,11 +43,47 @@ def parse(output, workspace, row_type=Row):
         raise SystemExit(f"Malformed lander observation: {error}") from error
 
 
+def dual_provider(client):
+    src = client / "crates/lander/src"
+    errors = [line.strip() for line in (src / "proof.rs").read_text().splitlines()
+              if line.strip().startswith("ResourceLimit")]
+    options = [line.strip() for line in (src / "raiko2.rs").read_text().splitlines()
+               if line.strip().startswith("pub sgx_only:")]
+    if errors == ["ResourceLimit,"] and not options:
+        return False
+    if errors == ["ResourceLimit(String),"] and options == ["pub sgx_only: bool,"]:
+        return True
+    raise SystemExit("Unrecognized lander proof interface")
+
+
+def provider_fixture(client, name):
+    # Keep the worker comparison on its original single SGX task. Only
+    # adapt test code, never the provider or Runner from the Git archive.
+    changes = {
+        "publication.rs": [('ProofError::ResourceLimit', 'ProofError::ResourceLimit("too large".into())')],
+        "proof_service.rs": [
+            ("ProofError::ResourceLimit", "ProofError::ResourceLimit(_)"),
+            ("api_key: None,", "api_key: None,\n        sgx_only: true,"),
+        ],
+    }
+    text = (HERE / name).read_text()
+    if dual_provider(client):
+        for old, new in changes[name]:
+            if text.count(old) != 1:
+                raise SystemExit(f"Unrecognized {name} fixture at {old}")
+            text = text.replace(old, new)
+    return text
+
+
 def lander(client, test, inputs):
     env = dict(os.environ)
     env.setdefault("CARGO_PROFILE_TEST_DEBUG", "0")
     env.setdefault("CARGO_INCREMENTAL", "0")
     env.pop("RUST_TEST_NOCAPTURE", None)
+    if test == "proof_pair":
+        # The pinned HTTP client matches "*" against domains only. Its IP
+        # matcher needs the actual address of the loopback fixture.
+        env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
     if inputs is None:
         env.pop("ETNA_LANDER_CASES", None)
     else:
@@ -97,7 +132,7 @@ def main():
         client = stage(Path(temp), revision)
         tests = client / "crates/lander/src/runner/tests"
         tests.mkdir(exist_ok=True)
-        shutil.copyfile(HERE / "publication.rs", tests / "publication.rs")
+        (tests / "publication.rs").write_text(provider_fixture(client, "publication.rs"))
         with tests.with_suffix(".rs").open("a") as out:
             out.write("\nmod publication;\n")
         native = observe(client)

@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 import publication
@@ -40,3 +41,38 @@ class PublicationTests(unittest.TestCase):
         self.assertIn((self.first, self.retry._replace(reads=10)), bad)
         self.assertIn((self.first, self.retry._replace(job_l1=21)), bad)
         self.assertNotIn((self.first, self.retry), bad)
+
+    def test_provider_fixtures_follow_both_interfaces_without_changing_client_sources(self):
+        with TemporaryDirectory() as tmp:
+            client = Path(tmp)
+            src = client / "crates/lander/src"
+            src.mkdir(parents=True)
+            for dual in (False, True):
+                proof = "    ResourceLimit(String)," if dual else "    ResourceLimit,"
+                provider = "    pub sgx_only: bool," if dual else ""
+                (src / "proof.rs").write_text(proof)
+                (src / "raiko2.rs").write_text(provider)
+                observer = publication.provider_fixture(client, "publication.rs")
+                service = publication.provider_fixture(client, "proof_service.rs")
+                if dual:
+                    self.assertIn('Some(ProofError::ResourceLimit("too large".into()))', observer)
+                    self.assertIn("Err(ProofError::ResourceLimit(_))", service)
+                    self.assertEqual(service.count("sgx_only: true,"), 1)
+                else:
+                    for name, result in [("publication.rs", observer), ("proof_service.rs", service)]:
+                        self.assertEqual(result, (publication.HERE / name).read_text())
+                self.assertEqual((src / "proof.rs").read_text(), proof)
+                self.assertEqual((src / "raiko2.rs").read_text(), provider)
+
+    def test_unknown_or_mixed_lander_interfaces_fail_before_replay(self):
+        with TemporaryDirectory() as tmp:
+            client = Path(tmp)
+            src = client / "crates/lander/src"
+            src.mkdir(parents=True)
+            for variant, option in [("ResourceLimit(u64),", False), ("ResourceLimit,", True),
+                                    ("ResourceLimit(String),", False),
+                                    ("ResourceLimit,\nResourceLimit(String),", True)]:
+                (src / "proof.rs").write_text(variant)
+                (src / "raiko2.rs").write_text("pub sgx_only: bool," if option else "")
+                with self.subTest(variant=variant), self.assertRaisesRegex(SystemExit, "interface"):
+                    publication.provider_fixture(client, "publication.rs")

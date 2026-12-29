@@ -2696,6 +2696,65 @@ block. The proof provider, chain data and sender are fixtures. This check
 does not execute the transactions, check every decoding rule, generate a
 proof or reconstruct a public EL from archived blobs.
 
+### When can two proof tasks release one batch?
+
+Run the [paired task comparison](alignment/proof_pair.py) with the
+[Rust prerequisites](#compare-anchor-checkpoint-and-backpressure-decisions-with-the-rust-app).
+Use a local Git history containing the [two-task provider change](https://github.com/taikoxyz/taiko-mono/compare/771b9d458cf640d634e31bc85609576b28177b1e...ced0cb0a23b3c6a8549f1ea8c05b3debbb09325c).
+The command defaults to `ced0cb0a23b3c6a8549f1ea8c05b3debbb09325c`.
+The ordinary publication comparison still defaults to `7de6b358ee`.
+
+```sh
+python3 alignment/proof_pair.py "$TLA2TOOLS_JAR" --traces
+```
+
+The [test](alignment/proof_pair.rs) runs the real batch builder, HTTP
+provider and `Runner::step` on a chain fixture with twelve decided blocks.
+The local HTTP server holds the first terminal reply until it has seen
+the submissions and polls for all required tasks. The inputs select a
+case and which task gets the first terminal reply at the server. This
+orders the server's replies. The client can read them in a different order.
+Both requests in a pair must carry the same job, including its original blobs.
+The test decodes the sender's bytes and checks the opaque payloads and
+verifier order, SGX (4) then SP1 (6), even if SP1 answered first.
+
+| Case | What the fixture does                                     | What to check                                                            |
+| ---- | --------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 0    | Both tasks finish                                         | One send covers `(0,12]`                                                 |
+| 1    | The rival lands 6, then the second task fails temporarily | Post both tasks again with the original job without reading blocks again |
+| 2    | The second task reports a resource limit                  | Rebuild at the same checkpoint with `(0,6]`                              |
+| 3    | The transaction reverts, then the rival lands 6           | Keep the pair and resend the full job with no new POST                   |
+| 4    | The rival lands 6, then the second task is cancelled      | Discard the old job and prepare `(6,12]`                                 |
+| 5    | The rival covers all twelve blocks during proving         | Skip sending even with both results                                      |
+| 6    | The first task fails while its sibling is still pending   | Keep the batch without a proof and post both tasks on retry              |
+| 7    | The caller selects SGX only                               | One SGX task suffices                                                    |
+
+[ProofPairTrace](alignment/ProofPairTrace.tla) shares
+[retention and poll outcomes](alignment/LanderStep.tla) with the
+publication comparison. Read case 3 in the printed Rust traces. The
+first two events record submission and the first terminal reply. Event 3
+shows a failed receipt at checkpoint 0. Event 4 reads checkpoint 6
+before the second poll with the proof still held. Event 5 sees a send
+and checkpoint 12. After a capacity refusal or cancellation, event 4
+instead reports a vacant job as `p = h = 0`. The harness calls the
+next step explicitly and checks that the run loop permits the retry.
+When a retry needs new requests, the POST replies contain completed tasks.
+
+`posted`, `completed` and `failed` use masks 1 for SGX and 2 for SP1.
+Read and send counts start over at the retry. `held` distinguishes no
+job (0), the batch alone (1) and a batch with proof bytes (2). The
+`provider` column separately identifies no return (0), success (1),
+temporary failure (2), capacity (3) or cancellation (4). For cases 2
+and 4, `result` is 2 for `Rebuild` in both cases. A check of the poll
+result alone would miss a misclassified error.
+
+TLC drives one response order for each dual-task case and the SGX-only
+case. Rust chooses the other order for each dual-task case. The service
+and sender are fixtures. No real proof, worker scheduling, remote task
+persistence, wall-clock deadline or on-chain inclusion is established.
+The [live host comparison](#what-happens-when-the-worker-refuses-even-one-block)
+keeps its single SGX task when staged against the newer client.
+
 ### Which parent does the Inbox actually store?
 
 [The local comparison](alignment/overlap.py) follows the same four races as

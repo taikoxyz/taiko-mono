@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from check import HERE, REVISION, ROOT, changed, run, tlc
 from client import stage
 from devnet import build_comet, build_test, images, run_case
-from publication import parse
+from publication import parse, provider_fixture
 from restart import compare
 
 HOST = "80c329cb947d78de99550c5c784c0299e05124cf"
@@ -80,7 +80,7 @@ def stage_network(client):
     tests = client / "crates/lander/tests"
     (tests / "formal").mkdir()
     shutil.copyfile(HERE / "included.rs", tests / "formal/included.rs")
-    shutil.copyfile(HERE / "proof_service.rs", tests / "formal_service.rs")
+    (tests / "formal_service.rs").write_text(provider_fixture(client, "proof_service.rs"))
 
 
 def build_binaries(repo, work, packages):

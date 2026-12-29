@@ -26,6 +26,13 @@ the prover is busy, then a transaction reverts. The lander resends the
 same proof. Even after the new checkpoint lands, block 4 needs a finalized
 witness and a new anchor. Block 5 can inherit that anchor.
 
+**What if only one of the two proof tasks succeeds?**
+In the [paired task comparison](TLA.md#when-can-two-proof-tasks-release-one-batch),
+a temporary failure leaves the batch in memory. The next attempt
+submits both tasks again. If both tasks finished and the transaction
+reverted, the lander reuses both results. A competing landing halfway
+through the batch leaves the original range intact in either case.
+
 **What if the prover refuses a single block?**
 In the [host comparison](TLA.md#what-happens-when-the-worker-refuses-even-one-block),
 the lander exits with `Capacity`. A competitor can still move the

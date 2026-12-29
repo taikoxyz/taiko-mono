@@ -248,6 +248,27 @@ changes only the launcher's Go dependencies. Repeating this comparison
 with `--revision 771b9d458cf640d634e31bc85609576b28177b1e` gives the
 same per-event results, including request counts and saved votes.
 
+### Client transport and paired proof tasks
+
+[The next client revision](https://github.com/taikoxyz/taiko-mono/compare/771b9d458cf640d634e31bc85609576b28177b1e...ced0cb0a23b3c6a8549f1ea8c05b3debbb09325c)
+changes ABCI transport and the lander's default set of proof tasks.
+The socket comparisons use loopback TCP on both versions. The main
+comparison pin stays at `7de6b358ee`. For the new client, pass
+`--revision ced0cb0a23b3c6a8549f1ea8c05b3debbb09325c`.
+The [publication test](alignment/publication.py) gives the same 12
+histories and 25 observations on that revision and the main pin.
+TLC rejects 406 changed histories on each. That test supplies one
+provider reply per call.
+
+The [paired task test](TLA.md#when-can-two-proof-tasks-release-one-batch)
+uses the newer client by default. TLC supplies 8 histories with 34
+observations. Rust supplies 7 more with 31 observations, reversing
+the order in which the server releases its replies. TLC rejects 374
+changed histories. A temporary failure leads to two new requests
+on retry. A reverted transaction leads to a resend using the stored
+pair. This comparison uses a local HTTP fixture and opaque proof bytes.
+It does not establish that a worker can produce either proof.
+
 ## What to track alongside the two columns
 
 - **Progress assumptions.** Read [Progress and Spec](Etna.tla) together. Record the trigger,
@@ -300,6 +321,7 @@ A syntax error, a timeout or a different violation fails the check.
 | PrunedJoinTrace      |       5 | Report the peer's retention floor locally    | `JoinOrder`        |
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
+| ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
 | RemoteArchiveTrace   |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
 | ChargeTrace          |       6 | Count a held vote in the successor           | `ChargeOrder`      |
 | DeliveryTrace        |       6 | Keep the departing key's consecutive miss    | `DeliveryOrder`    |
@@ -312,7 +334,7 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 161 changes exercise 26 projections. The 28 baseline runs include
+These 171 changes exercise 27 projections. The 29 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
