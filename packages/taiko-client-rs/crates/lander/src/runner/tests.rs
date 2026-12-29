@@ -314,7 +314,8 @@ async fn proof_limits_reset_on_checkpoint_progress_and_stop_for_a_single_block()
         let mut fixture = Fixture::new(END);
         fixture.max_blocks = 5;
         let mut runner = fixture.runner();
-        let refuse = || fixture.control().refuse = Some(ProofError::ResourceLimit);
+        let refuse =
+            || fixture.control().refuse = Some(ProofError::ResourceLimit("too large".into()));
         refuse();
         assert_eq!(runner.step().await.unwrap(), StepOutcome::Rebuild);
         {

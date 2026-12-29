@@ -2,7 +2,10 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use abci::{AppOptions, ListenAddr, server::DEFAULT_ADDR};
+use abci::{
+    AppOptions,
+    server::{DEFAULT_ADDR, parse_addr},
+};
 use clap::Parser;
 
 /// Upper bound of every `abci` timeout flag, in seconds, so summed deadlines cannot overflow.
@@ -14,14 +17,13 @@ pub struct AbciArgs {
     /// Explicit local beneficiary for all fees of blocks this node proposes.
     #[clap(long = "fee-recipient", env = "ABCI_FEE_RECIPIENT", required = true)]
     pub fee_recipient: alloy_primitives::Address,
-    /// The ABCI socket CometBFT's `proxy_app` connects to: `tcp://<host>:<port>` or
-    /// `unix://<path>`.
+    /// The ABCI socket CometBFT's `proxy_app` connects to: `tcp://<host>:<port>`.
     #[clap(
         long = "abci.addr",
         env = "ABCI_ADDR",
         default_value = DEFAULT_ADDR,
         value_parser = parse_abci_addr,
-        help = "ABCI socket CometBFT's proxy_app connects to: tcp://<host>:<port> or unix://<path>"
+        help = "ABCI socket CometBFT's proxy_app connects to: tcp://<host>:<port>"
     )]
     pub addr: String,
     /// Directory of the persisted app states.
@@ -101,9 +103,9 @@ impl AbciArgs {
     }
 }
 
-/// Accepts `addr` iff it is a valid [`ListenAddr`].
+/// Accepts `addr` iff [`parse_addr`] does.
 fn parse_abci_addr(addr: &str) -> Result<String, String> {
-    ListenAddr::parse(addr).map(|_| addr.to_string()).map_err(|e| e.to_string())
+    parse_addr(addr).map(|_| addr.to_string()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
