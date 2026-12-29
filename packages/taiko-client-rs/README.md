@@ -173,7 +173,7 @@ The permissionless lander reads decided blocks from its own CometBFT node (`/sta
 and the checkpoint from its own L1 node, and submits `land(input, leaves, proof)` blob transactions.
 It trusts these nodes: it checks only that each block extends the checkpoint by height and parent
 hash and that the finalized L1 reference reached the last block's anchor. The proof and the Inbox
-verify every batch. Proofs come from Raiko2 ([SGX and SP1](#raiko2-proofs)) or, without
+verify every batch. Proofs come from Raiko2 ([SGX and SP1, or SGX only](#raiko2-proofs)) or, without
 `--raiko2.url`, from `DummyProofProvider`, which returns exactly `0x00` for a disposable devnet with
 an explicitly compatible dummy verifier.
 
@@ -183,7 +183,8 @@ Supply `--l1.http`, `--l2.http`, `--comet.http`, a [signer](#lander-signer), `--
 Before you run this example, check that Raiko2 accepts both `sgx` and `sp1` for Etna.
 [Raiko2 at `21e08279`](https://github.com/taikoxyz/raiko2/blob/21e08279f341e418d9afb96995e640d9116c1c22/bin/raiko2/src/server/handlers/proof_api/v4/etna.rs#L66-L68)
 accepts only SGX on `POST /v4/proof/etna`. It rejects SP1 with HTTP 400, so the lander exits
-before submitting the first batch to L1.
+before submitting the first batch to L1. With such a Raiko2, add `--raiko2.sgx-only` if the Inbox's
+verifier does not require an SP1 proof.
 
 ```sh
 taiko-client lander --l1.http http://l1-node:8545 \
@@ -280,29 +281,35 @@ cause:
 
 ### Raiko2 proofs
 
-With `--raiko2.url` the lander lands every batch with two proofs, SGX and SP1. It posts the batch as
-a compact `raiko2-etna-host-request-v1` job to the main Raiko2 service (`POST /v4/proof/etna`,
-`x-api-key` from `--raiko2.api-key` when its ACL requires one) once with `proof_type` `sgx` and once
-with `sp1`. Raiko2 must accept both types and answer each with its own task. The lander polls both
-tasks (`GET /v4/tasks/{id}`) until they complete or one fails. The job carries the batch's
-statement, original blobs and digest; Raiko2 fetches every witness and checks the range natively
-before the SGX enclave signs it.
+With `--raiko2.url` the lander lands every batch with two proofs, SGX and SP1. With
+`--raiko2.sgx-only` it requests and lands only the SGX proof. The flag must match the Inbox's
+verifier: `SgxAndZkVerifier` and `ZkRequiredVerifier` refuse a landing without a ZK proof.
 
-`--proof.timeout` (default 300 seconds) covers both proofs. Reposting the same job reattaches to its
-task, so neither a missed deadline nor a temporary failure of one proof loses the other proof.
+The lander posts the batch as a compact `raiko2-etna-host-request-v1` job to the main Raiko2 service
+(`POST /v4/proof/etna`, `x-api-key` from `--raiko2.api-key` when its ACL requires one), once for
+each proof with `proof_type` `sgx` or `sp1`. Raiko2 must answer each type with its own task. The
+lander polls the tasks (`GET /v4/tasks/{id}`) until all complete or one fails. The job carries the
+batch's statement, original blobs and digest; Raiko2 fetches every witness and checks the range
+natively before the SGX enclave signs it.
+
+`--proof.timeout` (default 300 seconds) covers all proofs of a batch. Reposting the same job
+reattaches to a running or completed task, so neither a missed deadline nor a temporary failure of
+one proof loses the other proof.
 
 `--raiko2.max-blocks` (default 64) must be at most the lowest block limit of the Raiko2 host
-(`[prover.etna].max_blocks`, default 64), the SGX backend (`--etna-max-blocks`, default 64) and the
-SP1 prover. It caps every batch with `--max-blocks` and the Inbox's `maxBatchBlocks`. The lander
-does not follow redirects, so `x-api-key` never leaves the configured origin.
+(`[prover.etna].max_blocks`, default 64), the SGX backend (`--etna-max-blocks`, default 64) and, if
+SP1 is used, the SP1 prover. It caps every batch with `--max-blocks` and the Inbox's
+`maxBatchBlocks`. The lander does not follow redirects, so `x-api-key` never leaves the configured
+origin.
 
 The lander lands the proofs as a `ComposeVerifier.SubProof[]` with exactly two elements, `SGX_RETH`
-(4) and then `SP1_RETH` (6), and leaves the bytes of each task's proof unchanged. The SP1 bytes must
-be what `SP1Verifier` reads: the 32-byte wrapper program id, the 32-byte range program id, then the
-SNARK bytes. L1 checks both proofs at gas estimation, so a proof that the Inbox refuses costs no gas
-and stops the lander, and so does a job that Raiko2 refuses to accept for either type.
+(4) and then `SP1_RETH` (6), or with only the first in SGX-only mode. It leaves the bytes of each
+task's proof unchanged. The SP1 bytes must be what `SP1Verifier` reads: the 32-byte wrapper program
+id, the 32-byte range program id, then the SNARK bytes. L1 checks the proofs at gas estimation, so a
+proof that the Inbox refuses costs no gas and stops the lander, and so does a job that Raiko2
+refuses to accept for a requested type.
 
-When either task fails with `data.etna.error_code = "resource_limit"`, the lander rebuilds from the
+When a task fails with `data.etna.error_code = "resource_limit"`, the lander rebuilds from the
 checkpoint with at most half as many blocks and requests new proofs over the new blobs and digest.
 The batch already qualified for submission, so a smaller retry can fall below `--min-blocks`.
 A new checkpoint or recovery generation restores the configured limits. If a single block

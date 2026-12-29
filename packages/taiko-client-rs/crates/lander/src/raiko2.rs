@@ -1,6 +1,6 @@
-//! Raiko2 proofs: one compact range job per batch, proved with SGX and SP1 as separate tasks.
-//! Raiko2 fetches the witnesses itself, and L1 checks both proofs when it estimates the
-//! landing's gas.
+//! Raiko2 proofs: one compact range job per batch, proved with SGX and SP1 as separate tasks, or
+//! with SGX only. Raiko2 fetches the witnesses itself, and L1 checks the proofs when it estimates
+//! the landing's gas.
 
 use std::time::Duration;
 
@@ -45,6 +45,8 @@ pub struct Raiko2Config {
     pub poll_interval: Duration,
     /// Deadline of one HTTP request.
     pub request_timeout: Duration,
+    /// Prove with SGX only, not with SGX and SP1.
+    pub sgx_only: bool,
 }
 
 /// Proofs from the main Raiko2 service.
@@ -166,14 +168,18 @@ impl Raiko2ProofProvider {
 
 #[async_trait]
 impl ProofProvider for Raiko2ProofProvider {
-    /// Return both proofs, or the first failure. The other task then keeps running in Raiko2.
+    /// Return every required proof, or the first failure. The other task then keeps running in
+    /// Raiko2.
     async fn prove(&self, batch: &PreparedBatch) -> Result<Bytes, ProofError> {
-        let (sgx, sp1) = tokio::try_join!(
-            self.sub_proof(batch, "sgx", SGX_RETH),
-            self.sub_proof(batch, "sp1", SP1_RETH),
-        )?;
-        // `ComposeVerifier` requires ascending verifier ids.
-        Ok(vec![sgx, sp1].abi_encode().into())
+        let sgx = self.sub_proof(batch, "sgx", SGX_RETH);
+        let proofs = if self.config.sgx_only {
+            vec![sgx.await?]
+        } else {
+            let (sgx, sp1) = tokio::try_join!(sgx, self.sub_proof(batch, "sp1", SP1_RETH))?;
+            // `ComposeVerifier` requires ascending verifier ids.
+            vec![sgx, sp1]
+        };
+        Ok(proofs.abi_encode().into())
     }
 }
 
@@ -360,6 +366,7 @@ mod tests {
             api_key: Some("key".into()),
             poll_interval: Duration::from_millis(1),
             request_timeout: Duration::from_secs(5),
+            sgx_only: false,
         })
         .unwrap()
     }
@@ -415,6 +422,31 @@ mod tests {
             assert_eq!(sgx["job"]["schema"], SCHEMA);
             assert!(sgx["job"] == sp1["job"], "both provers get the same job");
         }
+    }
+
+    #[tokio::test]
+    async fn only_sgx_only_mode_proves_with_a_raiko2_that_refuses_sp1() {
+        let batch = batch().await;
+        let (url, seen) = serve(|request| {
+            assert_eq!(request.method, "POST");
+            if request.json()["proof_type"] == "sgx" {
+                let task = json!({"task_id":"sgx","status":"completed","proof":"0x07"});
+                (200, json!({"status":"ok","data":task}))
+            } else {
+                (400, json!({"status":"error","error":"unsupported_proof_type"}))
+            }
+        })
+        .await;
+        let mut provider = provider(url);
+        assert!(matches!(provider.prove(&batch).await, Err(ProofError::Rejected(_))));
+
+        seen.lock().unwrap().clear();
+        provider.config.sgx_only = true;
+        let proof = provider.prove(&batch).await.unwrap();
+        let decoded = <Vec<SubProof>>::abi_decode(&proof).unwrap();
+        let [sgx] = &decoded[..] else { panic!("{} proofs", decoded.len()) };
+        assert_eq!((sgx.verifierId, &sgx.proof[..]), (4, &[7][..]));
+        assert_eq!(seen.lock().unwrap().len(), 1, "SP1 is never requested");
     }
 
     #[tokio::test]

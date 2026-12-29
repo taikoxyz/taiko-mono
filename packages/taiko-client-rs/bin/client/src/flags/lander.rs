@@ -55,10 +55,14 @@ pub struct LanderArgs {
     /// it up, rechecks its batch and sends again from the account's latest nonce.
     #[clap(long = "tx.send-timeout", env = "LANDER_TX_SEND_TIMEOUT", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub send_timeout_secs: u64,
-    /// Base URL of the main Raiko2 service, which must prove Etna ranges with both SGX and SP1.
-    /// Without it the lander lands the dummy 0x00 proof.
+    /// Base URL of the main Raiko2 service, which must prove Etna ranges with SGX and, unless
+    /// `--raiko2.sgx-only` is set, SP1. Without it the lander lands the dummy 0x00 proof.
     #[clap(long = "raiko2.url", env = "LANDER_RAIKO2_URL", value_parser = http_url)]
     pub raiko2_url: Option<Url>,
+    /// Land each batch with an SGX proof only, for an Inbox whose verifier does not require an SP1
+    /// proof.
+    #[clap(long = "raiko2.sgx-only", env = "LANDER_RAIKO2_SGX_ONLY", requires = "raiko2_url")]
+    pub raiko2_sgx_only: bool,
     /// Raiko2 `x-api-key`, for a service with a submit ACL.
     #[clap(
         long = "raiko2.api-key",
@@ -69,14 +73,14 @@ pub struct LanderArgs {
     pub raiko2_api_key: Option<String>,
     /// The most blocks Raiko2 proves in one range: the lowest of the host's
     /// `[prover.etna].max_blocks`, the SGX backend's `--etna-max-blocks` (both default to 64) and
-    /// the SP1 prover's limit. It caps batches with `--max-blocks` and the Inbox's
+    /// the SP1 prover's limit, if SP1 is used. It caps batches with `--max-blocks` and the Inbox's
     /// `maxBatchBlocks`.
     #[clap(long = "raiko2.max-blocks", env = "LANDER_RAIKO2_MAX_BLOCKS", default_value_t = 64, value_parser = positive_usize, requires = "raiko2_url")]
     pub raiko2_max_blocks: usize,
     /// Deadline of each read-only RPC operation, in seconds.
     #[clap(long = "rpc.timeout", env = "LANDER_RPC_TIMEOUT", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub rpc_timeout_secs: u64,
-    /// Deadline of one batch's proofs, from submission until both Raiko2 tasks complete, in
+    /// Deadline of one batch's proofs, from submission until every Raiko2 task completes, in
     /// seconds.
     #[clap(long = "proof.timeout", env = "LANDER_PROOF_TIMEOUT", default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub proof_timeout_secs: u64,
@@ -167,6 +171,7 @@ impl LanderArgs {
             api_key: self.raiko2_api_key.clone(),
             poll_interval: self.poll_interval(),
             request_timeout: self.rpc_timeout(),
+            sgx_only: self.raiko2_sgx_only,
         })
     }
 }
@@ -278,14 +283,15 @@ mod tests {
     #[test]
     fn raiko2_flags_require_its_url_and_cap_the_batch() {
         let url = "--raiko2.url=http://raiko2:8080";
-        for extra in ["--raiko2.api-key=k", "--raiko2.max-blocks=100"] {
+        for extra in ["--raiko2.api-key=k", "--raiko2.max-blocks=100", "--raiko2.sgx-only"] {
             let error = parse(&[extra]).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument, "{extra}");
         }
-        for (extra, max_blocks) in [
-            (None, 64),
-            (Some("--raiko2.max-blocks=100"), 100),
-            (Some("--raiko2.max-blocks=200"), 120),
+        for (extra, max_blocks, sgx_only) in [
+            (None, 64, false),
+            (Some("--raiko2.max-blocks=100"), 100, false),
+            (Some("--raiko2.max-blocks=200"), 120, false),
+            (Some("--raiko2.sgx-only"), 64, true),
         ] {
             let mut flags = vec![url, "--raiko2.api-key=secret", "--rpc.timeout=5"];
             flags.extend(extra);
@@ -298,6 +304,7 @@ mod tests {
                     api_key: Some("secret".into()),
                     poll_interval: Duration::from_secs(1),
                     request_timeout: Duration::from_secs(5),
+                    sgx_only,
                 })
             );
         }
