@@ -30,6 +30,7 @@ import restart
 import resume_chain
 import retired
 import rollout
+import runner_loop
 import snapshot_archive
 import unzen_start
 import withdrawal
@@ -38,6 +39,7 @@ import withdrawal
 # Use the same completeness checks as the live comparisons. A mutation
 # cannot earn credit against a baseline missing one of its schedules.
 BASELINES = {
+    "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "ProofPairTrace": (proof_pair.Row, proof_pair.index),
     "WalTrace": (restart.WalRow, partial(restart.index, expected=restart.WAL)),
     "KeyRetryTrace": (key_retry.Row, key_retry.index),
@@ -71,6 +73,19 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RunnerLoopTrace": ("RunnerLoop", "LoopOrder", (
+        ("start backoff before the deadline", "due + spent +", "due +"),
+        ("hide time spent inside the provider", "frontier',spent>>", "frontier',0>>"),
+        ("keep polling at ten seconds", "IF retry THEN delay", "IF retry THEN 10"),
+        ("double past the cap", "Min(2*delay,30)", "2*delay"),
+        ("keep the old delay after success", "IF retry THEN delay ELSE 10", "delay"),
+        ("rebuild while a batch is retained", "fresh == job.held = 0", "fresh == TRUE"),
+        ("reprove after a mined revert", "active /\\ job.held # 2", "active"),
+        ("send before the proof returns", "active /\\ reply # 1", "active"),
+        ("ignore the competing landing", "due >= 60", "due > 100"),
+        ("send the fully covered batch", "active == start < h", "active == start < h \\/ ~fresh"),
+        ("forget to cap the first job", "Min(start+6,Tip)", "Tip"),
+    )),
     "ProofPairTrace": ("ProofPair", "PairOrder", (
         ("swap the first reply", "IF fail THEN 0 ELSE first", "IF fail THEN 0 ELSE 3-first"),
         ("complete a pending sibling", "THEN Required ELSE history[2][7]",

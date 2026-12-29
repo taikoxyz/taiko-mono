@@ -169,8 +169,9 @@ def trace_run(jar, scenario, module, logs):
 
 
 def require_temporal(module, output):
-    if module in {"PersistenceTrace", "PromotionTrace", "KeyRetryTrace"} and "Finished checking temporal properties" not in output:
-        raise SystemExit(f"Incomplete temporal check for {module}")
+    if module in {"PersistenceTrace", "PromotionTrace", "KeyRetryTrace", "RunnerLoopTrace"}:
+        if "Finished checking temporal properties" not in output:
+            raise SystemExit(f"Incomplete temporal check for {module}")
 
 
 def tlc(jar, scenario, logs=None, *, module="SettlementTrace", row_type=Row):

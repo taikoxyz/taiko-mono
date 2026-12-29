@@ -88,7 +88,7 @@ under a future ruleset.
 | §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py) and [message delivery through withdrawal](alignment/withdrawal.py)                | Reconcile after a generation change discards the execution     |
 | §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)               | Exercise Beacon retrieval and multiple blobs per publication   |
 | §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [Competing landings](alignment/overlap.py) and [trust after restart](alignment/overlap_trust.py)                            | Order both transactions within one L1 block                    |
-| §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Worker refusals](alignment/proof_service.py) and [native successes](alignment/proof_success.py)                            | Recover after a worker outage during the second job            |
+| §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Worker refusals](alignment/proof_service.py) and [native successes](alignment/proof_success.py)                            | Restart a real worker during the second job                    |
 | §8 Halt, recovery authority and generation switch   |     3 |    3 | [Retirement](alignment/retired.py), [interruptions](alignment/interrupted.py) and [cutover](alignment/cutover.py)           | Change the authority during installation                       |
 | §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Join with a pruned peer](alignment/pruned_join.py) and [pool with a gap](alignment/peer_gap.py)                            | Observe the full reactor handoff while sources lack a body     |
 | §9.1 Consensus history, WAL and app restart         |     3 |    3 | [Store and block pool](alignment/pruned_peer.py), [CommitStorage](alignment/storage.py) and [WAL](alignment/restart.py)     | Exercise an evidence request while the retained range advances |
@@ -269,6 +269,14 @@ on retry. A reverted transaction leads to a resend using the stored
 pair. This comparison uses a local HTTP fixture and opaque proof bytes.
 It does not establish that a worker can produce either proof.
 
+The [continuous polling test](TLA.md#when-does-the-lander-retry-on-its-own)
+separates provider timeouts from the runner's retry delay. At both
+`7de6b358ee` and `ced0cb0a23`, TLC supplies 3 histories with 21 polls and
+Rust supplies 6 with 42 polls. TLC rejects 430 altered histories per run.
+The two input sets cover all nine combinations of three failure modes and
+three rival heights. The same runner reaches the third job in each case.
+A live worker outage during the second job remains open.
+
 ## What to track alongside the two columns
 
 - **Progress assumptions.** Read [Progress and Spec](Etna.tla) together. Record the trigger,
@@ -322,6 +330,7 @@ A syntax error, a timeout or a different violation fails the check.
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
 | ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
+| RunnerLoopTrace      |      11 | Start the retry delay before the timeout     | `LoopOrder`        |
 | RemoteArchiveTrace   |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
 | ChargeTrace          |       6 | Count a held vote in the successor           | `ChargeOrder`      |
 | DeliveryTrace        |       6 | Keep the departing key's consecutive miss    | `DeliveryOrder`    |
@@ -334,7 +343,7 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 171 changes exercise 27 projections. The 29 baseline runs include
+These 182 changes exercise 28 projections. The 30 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change

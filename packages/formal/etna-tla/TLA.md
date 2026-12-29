@@ -2755,6 +2755,54 @@ persistence, wall-clock deadline or on-chain inclusion is established.
 The [live host comparison](#what-happens-when-the-worker-refuses-even-one-block)
 keeps its single SGX task when staged against the newer client.
 
+### When does the lander retry on its own?
+
+Run [the loop comparison](alignment/runner_loop.py) with the
+[Rust prerequisites](#compare-anchor-checkpoint-and-backpressure-decisions-with-the-rust-app).
+
+```sh
+python3 alignment/runner_loop.py "$TLA2TOOLS_JAR" --traces
+```
+
+The [fixture](alignment/runner_loop.rs) calls `Runner::run` once on a
+paused Tokio clock. It supplies a chain of 18 decided blocks, a limit
+of six per job, a ten-second polling interval and a five-second proof
+deadline. The first job lands at 6. The second job encounters three
+consecutive failures. A rival can land at 9 or 12 at second 60. In
+the remaining cases there is no competing landing.
+
+| Failure on the second job | Poll times through the next attempt (seconds) | What survives each failure |
+| ------------------------- | --------------------------------------------- | -------------------------- |
+| Temporary provider error  | 10, 20, 40, 70                                | The original batch         |
+| Provider stays pending    | 10, 25, 50, 85                                | The original batch         |
+| Mined revert              | 10, 20, 40, 70                                | The batch and its proof    |
+
+In the printed Rust traces, look at mode 1, event 5 at second 85. The
+prior attempt began at 50. The runner dropped the pending request five
+seconds later, then waited 30 seconds. With no rival it proves `(6,12]`.
+With a checkpoint of 12 it discards the job without a proof call or send.
+Both paths pick up `(12,18]` ten seconds later and reach the first idle
+poll at second 105. The [example with checkpoint 9](alignment/test_runner_loop.py)
+shows the third deadline case. TLC supplies that input and the Rust run
+still proves the entire interval `(6,12]`.
+
+The observer counts one poll at each Comet status read. Rechecking L1
+after proving or a reverted receipt does not make another status call.
+`frontier` and `end` record the checkpoint at the start and end of
+that poll. The range is zero if no proof or send exposed a batch.
+`pending` measures the lifetime of a pending proof request until its
+future is dropped. Times use whole seconds on the test clock.
+
+[RunnerLoopTrace](alignment/RunnerLoopTrace.tla) uses the same
+[retention rules](alignment/LanderStep.tla) as the publication check.
+Only the failure mode and rival height cross into Rust. The timing,
+batch, proof calls, reads and receipts come from the running loop.
+For the three exported inputs, the progress property assumes continued
+polling, a stable decided tip and a backend that recovers after the three
+failures. The other six inputs check observed histories in reverse. The provider and
+sender are local fixtures. This run does not measure network latency
+or test a worker process restart.
+
 ### Which parent does the Inbox actually store?
 
 [The local comparison](alignment/overlap.py) follows the same four races as
