@@ -193,10 +193,13 @@ private def digest (words : List Nat) : Nat :=
 /-- One more than the value, and 0 for none. -/
 private def orZero (value : Option Nat) : Nat := value.elim 0 (· + 1)
 
+/-- The number of a key. Every key of a run has the prefix 2, and another prefix gives 0. -/
+private def keyNumber (ckPrefix ckX : Nat) : Nat := if ckPrefix = 2 then ckX else 0
+
 private def bondWords (s : State) : List Nat :=
   s.bonds.size :: s.bonds.toList.flatMap fun bond ↦
-    [bond.owner, bond.key.ckAddr, bond.effStake, bond.exitHeight, orZero bond.seat,
-      bond.forfeited.toNat]
+    [bond.owner, keyNumber bond.key.ckPrefix bond.key.ckX, bond.effStake, bond.exitHeight,
+      orZero bond.seat, bond.forfeited.toNat]
 
 private def seatWords (s : State) : List Nat :=
   (List.range s.config.nMax).flatMap fun seat ↦
@@ -205,7 +208,8 @@ private def seatWords (s : State) : List Nat :=
 private def snapshotWords (s : State) : List Nat :=
   [s.minStake, s.generation, s.snapshot.height, s.snapshot.lastFullStoreHeight,
     s.snapshot.totalStake] ++
-  s.snapshot.members.flatMap fun (seat, member) ↦ [seat, member.ckX, member.power]
+  s.snapshot.members.flatMap fun (seat, member) ↦
+    [seat, keyNumber member.ckPrefix member.ckX, member.power]
 
 private def keyWords (s : State) : List Nat :=
   (List.range keyCount).flatMap fun i ↦

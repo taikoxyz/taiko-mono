@@ -178,7 +178,7 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
             digest_ = _add(digest_, _keyNumbers[bond.ckX][bond.ckPrefix]);
             digest_ = _add(digest_, bond.effStake);
             digest_ = _add(digest_, bond.exitHeight);
-            digest_ = _add(digest_, bond.holdsSeat ? uint256(bond.seat) + 1 : 0);
+            digest_ = _add(digest_, _orZero(bond.holdsSeat, bond.seat));
             digest_ = _add(digest_, _forfeited(i) ? 1 : 0);
         }
     }
@@ -189,7 +189,7 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
         for (uint8 i; i < nMax; ++i) {
             (bool occupied, uint256 bondId) = staking.bondInSeat(i);
             if (occupied) seats |= 1 << i;
-            digest_ = _add(digest_, occupied ? bondId + 1 : 0);
+            digest_ = _add(digest_, _orZero(occupied, bondId));
             digest_ = _add(digest_, staking.missCount(i));
         }
         assertEq(_occupiedSeats(), seats, "occupied seats");
@@ -220,7 +220,7 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
         for (uint256 i = 1; i <= _KEYS; ++i) {
             address ckAddr = EtnaTestKeys.ckAddr(_PK + i);
             (bool registered, uint256 bondId) = staking.bondForKey(ckAddr);
-            digest_ = _add(digest_, registered ? bondId + 1 : 0);
+            digest_ = _add(digest_, _orZero(registered, bondId));
             digest_ = _add(digest_, staking.keyAllowed(ckAddr) ? 1 : 0);
             digest_ = _add(digest_, uint256(_keySeatWord(ckAddr)));
         }
@@ -240,6 +240,13 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
     /// @dev Appends `_word` to the polynomial digest that `StakingTraces.lean` calls `digest`.
     function _add(uint256 _digest, uint256 _word) private pure returns (uint256) {
         return addmod(_digest * 1_000_003, _word, 2 ** 32 - 5);
+    }
+
+    /// @dev Returns one more than `_value`, or 0 if it is absent. The contract must then return 0 for
+    /// it (STAKE-4.1-14d).
+    function _orZero(bool _found, uint256 _value) private pure returns (uint256) {
+        assertTrue(_found || _value == 0, "absent value");
+        return _found ? _value + 1 : 0;
     }
 
     /// @dev Returns the bitmap of occupied seats, bits 0 to 127 of the word at T + 398.

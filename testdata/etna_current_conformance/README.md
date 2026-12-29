@@ -123,7 +123,7 @@ a sample; no deployment uses it.
 
 ## `staking_traces.json`
 
-Schema `etna-current-staking-traces-1`, from `L2StakingProtocol.callResult`: 24 random runs of the
+Schema `etna-current-staking-traces-1`, from `L2Staking.callResult`: 24 random runs of the
 staking ledger with 160 calls each. The calls aim at the limits of the rules, and many are rejected.
 The generator fails unless the runs accept and reject each operation at least once. The seeds in
 `EtnaVectors/StakingTraces.lean` are fixed. Raise `runs` or change the seeds there for a longer
@@ -134,6 +134,7 @@ local search.
 - Accounts 1 to 5 start with 2^120 tokens and approve the ledger. Account 6 has none.
 - Account 7 is the slash sink, 8 the DAO and 9 the registrar. Number 0 is the zero address.
 - The keys are 1 to 9. A key's number stands for both its prefix and its X coordinate.
+  Any other key is 0.
 
 `calls` is the calls one after another, as big-endian bytes. Each call gives its height in 4 bytes,
 the operation and the caller in 1 byte each, the arguments, 1 byte that is 1 when the ledger accepts
@@ -164,6 +165,7 @@ be absent is one more than itself, and 0 when absent. The digests cover the stat
 4. Each key's bond, allowlist flag and key-to-seat word.
 5. The token balances of the ledger and of accounts 1 to 7.
 
-The Solidity test also checks two things that the contract stores and the model does not have. The
-bitmap of occupied seats agrees with the seats, and no snapshot record has a bit outside its fields.
+The Solidity test also checks three things that the digests do not show. The contract returns 0 for
+the number of an absent seat or bond, the bitmap of occupied seats agrees with the seats, and no
+snapshot record has a bit outside its fields.
 The test does not compare events or returned values.

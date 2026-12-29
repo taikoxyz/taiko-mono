@@ -136,7 +136,7 @@
     },
     "BATCH-6.3-10": {
       "status": "partial",
-      "reason": "The same submitted input, leaves, blobs and proof succeed at an eligible overlapping frontier and the execution settles only the new suffix. The result assumes the reference remains readable, the cut matches, and the checkpoint write succeeds.",
+      "reason": "The same submitted input, leaves, blobs and proof succeed at an eligible overlapping frontier and the execution settles only the new suffix. The result assumes an unchanged generation and origin record, a readable reference, the same blobs, a matching cut, a certified segment and a successful checkpoint write.",
       "theorems": [
         "Etna.Design.Funds.overlap_settles_suffix",
         "Etna.Design.Land.land_reuses_proof_at_cut"
@@ -144,7 +144,7 @@
     },
     "COMM-4.3-1": {
       "status": "partial",
-      "reason": "In a node’s run of one generation the CometBFT set that signs each height is signingSet’s, read over the run’s own post-states: the origin’s fallback keys for o + 1 and o + 2, and the decision at H for H + 2, under the stated premise that the adapter’s addresses are injective on the run’s keys and fit 160 bits. Over consecutive accepted decoded landings from the origin the landed sets are signingSet’s over the landed post-states, under the two premises of PROOF-6.2-12, and under execution equivalence they equal the node’s. Over any sequence of landings and recoveries, every checkpoint the Inbox holds above S has a commit of more than two-thirds of that set’s power, when every landing is certified, the terminal post-state openings are the executed ones and no two sets that those landings read collide. How nodes hand over at a recovery is not modeled.",
+      "reason": "In a node’s run of one generation the CometBFT set that signs each height is signingSet’s, read over the run’s own post-states: the origin’s fallback keys for o + 1 and o + 2, and the decision at H for H + 2, under the stated premise that the adapter’s addresses are injective on the run’s keys and fit 160 bits. Over consecutive accepted decoded landings from the origin the landed sets are signingSet’s over the landed post-states, under the two premises of PROOF-6.2-12, and under execution equivalence they equal the node’s. Over any sequence of landings and recoveries, every checkpoint the Inbox holds above S has a commit of more than two-thirds of that set’s power, under the premises of PROOF-6.2-9, when the terminal post-state openings are the executed ones and no two sets that those landings read collide. How nodes hand over at a recovery is not modeled.",
       "theorems": [
         "Etna.Design.LandingSegment.landed_run_covered",
         "Etna.Design.NodeRun.node_signs_4_3",
@@ -154,7 +154,7 @@
     },
     "COMM-4.3-13": {
       "status": "partial",
-      "reason": "FinalizeBlock(H) returns changesFor from the set for H + 1 to the 4.3 target: each target key whose address, key and power that set does not already hold, at its power, and power 0 for each address the target drops; regressions check each case and the empty list for an unchanged set. At every state of a node’s run stock CometBFT applies the list to a valid target and schedules exactly the target’s keys and powers for H + 2, and over the run each height is signed by signingSet’s set, under the stated premise that the adapter’s addresses are injective on the keys of the run’s sets and on the target’s keys, and fit 160 bits.",
+      "reason": "FinalizeBlock(H) returns changesFor from the set for H + 1 to the 4.3 target: each target key whose address, key and power that set does not already hold, at its power, and power 0 for each address the target drops; regressions check each case and the empty list for an unchanged set. At every state of a node’s run stock CometBFT applies the list to a valid target and schedules exactly the target’s keys and powers for H + 2, and at every height of the run the set CometBFT holds to sign it is signingSet’s, under the stated premise that the adapter’s addresses are injective on the keys of the run’s sets and on the target’s keys, and fit 160 bits.",
       "theorems": [
         "Etna.Design.NodeRun.node_signs_4_3",
         "Etna.Design.NodeRun.node_update_accepted"
@@ -185,7 +185,7 @@
     },
     "COMM-4.3-19": {
       "status": "partial",
-      "reason": "While every landed block’s anchor proves minTotalStake = 2^256 − 1 with the fallback key hash the Inbox held at recoverWithFallback and the key list the new origin opened, that fallback key set signs every landed height of the new generation. Those anchors are a premise. A regression keeps the sentinel and changes the keys: the new keys sign two blocks after the first anchor that carries their hash. When an anchor first carries a DAO change and the maxAnchorAge bound are not modeled.",
+      "reason": "While every landed block’s anchor proves minTotalStake = 2^256 − 1 with the fallback key hash the Inbox held at recoverWithFallback and the key list the new origin opened, that fallback key set is the signing set of every landed height of the new generation. Those anchors are a premise, beside those of COMM-4.3-1. A regression keeps the sentinel and changes the keys: the new keys sign two blocks after the first anchor that carries their hash. When an anchor first carries a DAO change and the maxAnchorAge bound are not modeled.",
       "theorems": ["Etna.Design.Land.recovered_run_signed_by_fallback"]
     },
     "COMM-4.3-3": {
@@ -195,7 +195,7 @@
     },
     "COMM-4.3-3a": {
       "status": "partial",
-      "reason": "An accepted candidate matches the full height word, meets the stake threshold and has a valid snapshot. The sentinel selects fallback independently of snapshot fields, and after recoverWithFallback, while every landed anchor proves it with the fallback key hash and key list of the recovery, the guest and the node use that fallback key set at every landed height whatever L2 staking state the run starts from.",
+      "reason": "An accepted candidate matches the full height word, meets the stake threshold and has valid members. The sentinel selects fallback independently of snapshot fields, and after recoverWithFallback, while every landed anchor proves it with the fallback key hash and key list of the recovery, the guest and the node use that fallback key set at every landed height whatever L2 staking state the run starts from, under the premises of COMM-4.3-19.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
         "Etna.Design.PerBlockCommittee.decision_forceFallback",
@@ -204,12 +204,12 @@
     },
     "COMM-4.3-7": {
       "status": "partial",
-      "reason": "Each member decoded from a candidate snapshot that a reachable ledger’s block start recorded is the key of a bond in a live seat with power floor(effStake / vp_unit) of that bond.",
+      "reason": "On one ledger history, each member of a usable candidate is the key of a bond that held a live seat at the last full store, and its power is floor(effStake / vp_unit) of that bond at that store.",
       "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
     },
     "COMM-4.3-8": {
       "status": "partial",
-      "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records, and a record with a bit of word 2 outside ckPrefix and power makes the candidate unusable. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the node does not halt, under the stated premise that the adapter’s addresses are injective on the keys of the run’s sets and on the target’s keys, and fit 160 bits. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, the decision falling back for such a candidate, and CometBFT halting on the first, second and fourth.",
+      "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records, and a record with a bit of word 2 outside ckPrefix and power makes the candidate unusable. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the update does not halt the node, under the stated premise that the adapter’s addresses are injective on the keys of the run’s sets and on the target’s keys, and fit 160 bits. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, the decision falling back for such a candidate, and CometBFT halting on the first, second and fourth.",
       "theorems": [
         "Etna.Design.NodeRun.node_update_accepted",
         "Etna.Design.PerBlockCommittee.candidateMembers_valid",
@@ -231,7 +231,7 @@
     },
     "COMM-4.3-9": {
       "status": "partial",
-      "reason": "The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set. Stock CometBFT accepts the node’s genesis with those keys at power 1 as the sets for o + 1 and o + 2, and in the node’s run they sign o + 1 and o + 2, under the stated premise that the adapter’s addresses are injective on the run’s keys and fit 160 bits. After either recovery, the landing of c + 1 committed and signed by the new origin’s fallback keys is accepted.",
+      "reason": "The signing accessor and the decoded guest boundary both derive the first two sets from the fixed origin fallback commitment. Across accepted landings from the origin, the headers of o + 1 and o + 2 commit that set. Stock CometBFT accepts the node’s genesis with those keys at power 1 as the sets for o + 1 and o + 2, and in the node’s run they are the sets for o + 1 and o + 2, under the stated premise that the adapter’s addresses are injective on the run’s keys and fit 160 bits. After either recovery, the landing of c + 1 committed and signed by the new origin’s fallback keys is accepted under the landing premises of RECOV-8-21.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
         "Etna.Design.Land.recovery_lands_again",
@@ -323,7 +323,7 @@
     },
     "DATA-5.4-4": {
       "status": "supporting",
-      "reason": "Every checkpoint that back-pressure lets a block at or above s − 1 prove lies at or above max(o, s − U − 1), and a regression shows that a window from s − U misses one. Installing the headers, the app’s startup checks and the forkchoice lookup are not modeled.",
+      "reason": "Every checkpoint at or above o that back-pressure lets a block at or above s − 1 prove lies at or above max(o, s − U − 1), and a regression shows that a window from s − U misses one. Installing the headers, the app’s startup checks and the forkchoice lookup are not modeled.",
       "theorems": ["Etna.Design.CheckpointStart.start_window_covers_checkpoint"]
     },
     "ENC-A-10": {
@@ -408,7 +408,7 @@
     },
     "FORF-4.4-11": {
       "status": "partial",
-      "reason": "Along any modeled call from a reachable ledger the forfeiture flag is set only with an exit equal to the lower of the old exit and the call’s height. Over calls below height 2^48 − 1 a forfeited bond has an exit and holds no seat. At height 2^48 − 1 that exit is the no-exit value.",
+      "reason": "Along any modeled call from a reachable ledger the forfeiture flag is set only with an exit equal to the lower of the old exit and the call’s height. Over calls below height 2^48 − 1 a forfeited bond has an exit and holds no seat. At height 2^48 − 1 a bond without an earlier exit gets the no-exit value.",
       "theorems": [
         "Etna.Design.L2Staking.forfeited_never_seated",
         "Etna.Design.L2Staking.reachable_call_bond_step"
@@ -421,7 +421,7 @@
     },
     "FORF-4.4-21": {
       "status": "partial",
-      "reason": "Over calls from the empty ledger at heights below 2^48 − 1 a forfeited bond has an exit and never holds a seat again. At height 2^48 − 1 the exit min(no exit, height) is the no-exit value, and a regression reseats the forfeited bond with a top-up in that block. Recovery is not modeled.",
+      "reason": "Over calls from the empty ledger at heights below 2^48 − 1 a forfeited bond has an exit and never holds a seat again. At height 2^48 − 1 a bond without an earlier exit gets min(no exit, height), the no-exit value, and a regression reseats such a bond with a top-up in that block. Recovery is not modeled.",
       "theorems": ["Etna.Design.L2Staking.forfeited_never_seated"]
     },
     "FORF-4.4-7": {
@@ -473,7 +473,7 @@
     },
     "LAND-6.1-4": {
       "status": "partial",
-      "reason": "Reuse the original input, leaves, blobs and proof after the frontier advances to c strictly between p and h, with unchanged generation, origin and reference and a matching cut. The successful call records only the suffix above c.",
+      "reason": "Reuse the original input, leaves, blobs and proof after the frontier advances to c strictly between p and h, with unchanged generation, origin, reference and blobs and a matching cut. The successful call records only the suffix above c.",
       "theorems": [
         "Etna.Design.Funds.overlap_settles_suffix",
         "Etna.Design.Land.land_reuses_proof_at_cut"
@@ -481,7 +481,7 @@
     },
     "LAND-6.1-5": {
       "status": "partial",
-      "reason": "land accepts any h with c < h < 2^48 and h − p at most maxBatchBlocks, and requires exactly h − p − 1 leaves. After either recovery, the one-block landing (c, c + 1] with no leaves is accepted under the stated premises.",
+      "reason": "The range check of land passes for any h with c < h < 2^48 and h − p at most maxBatchBlocks, and land requires exactly h − p − 1 leaves. After either recovery, the one-block landing (c, c + 1] with no leaves is accepted under the landing premises of RECOV-8-21.",
       "theorems": [
         "Etna.Design.Land.land_spec",
         "Etna.Design.Land.recovery_lands_again"
@@ -527,7 +527,7 @@
     },
     "PROOF-6.2-10": {
       "status": "partial",
-      "reason": "When every landing is certified, each record and checkpoint that the Inbox holds above S ends a chain of certified landings from its generation’s start record, whichever retained p ≤ c each landing starts from.",
+      "reason": "Under the premises of PROOF-6.2-9, each record and checkpoint that the Inbox holds above S ends a chain of certified landings from its generation’s start record, whichever retained p ≤ c each landing starts from.",
       "theorems": ["Etna.Design.Settlement.landed_checkpoints_signed"]
     },
     "PROOF-6.2-12": {
@@ -575,7 +575,7 @@
     },
     "PROOF-6.2-15": {
       "status": "partial",
-      "reason": "In an accepted decoded landing, every block’s header is reached from a later landed header by following last-block hashes, each opened by the header adapter. Consecutive accepted landings join into one accepted landing whose first block after the checkpoint links to its Comet hash, so the chain of links crosses landings. The empty last_block_id of the generation’s first header is checked by regressions only.",
+      "reason": "In an accepted decoded landing, every block’s header is reached from the landed header of a block at or above it by following last-block hashes, each opened by the header adapter. Consecutive accepted landings join into one accepted landing whose first block after the checkpoint links to its Comet hash, so the chain of links crosses landings. The empty last_block_id of the generation’s first header is checked by regressions only.",
       "theorems": [
         "Etna.Design.LandingSegment.accepted_landing_covered",
         "Etna.Design.LandingSegment.accepted_landings_join",
@@ -593,7 +593,7 @@
     },
     "PROOF-6.2-17": {
       "status": "partial",
-      "reason": "A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Every block of an accepted landing, and of consecutive accepted landings from the origin with the 4.3 sets, is an ancestor through last-block hashes of a block whose commit passes that check for its own set, which signs every height between. Signature verification and committee authentication are supplied interfaces. Every checkpoint the Inbox holds above S, and every one a landing saved in the SignalService, has such a commit of its own 4.3 set under its generation’s chain_id, if no two different sets that the landings leading to it read have one hash.",
+      "reason": "A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Every block of an accepted landing, and of consecutive accepted landings from the origin with the 4.3 sets, is an ancestor through last-block hashes of a block whose commit passes that check for its own set, which signs every height between. Signature verification and committee authentication are supplied interfaces. Every checkpoint the Inbox holds above S, and every one a landing saved in the SignalService, has such a commit of its own 4.3 set under its generation’s chain_id, under the premises of PROOF-6.2-9, if the terminal post-state openings are the executed ones and no two different sets that the landings leading to it read have one hash.",
       "theorems": [
         "Etna.Design.LandingSegment.accepted_landing_covered",
         "Etna.Design.LandingSegment.landed_run_covered",
@@ -607,7 +607,7 @@
     },
     "PROOF-6.2-18": {
       "status": "partial",
-      "reason": "In an accepted decoded landing, each block’s validators_hash and next_validators_hash are the set hashes of the sets the landing derives for it and its successor. Across consecutive accepted landings from the origin these are the sets signingSet gives, including o + 1, o + 2 and switches between the candidate and the fallback key set. The set hash is an adapter.",
+      "reason": "In an accepted decoded landing, each block’s validators_hash and next_validators_hash are the set hashes of the sets the landing derives for it and its successor. Across consecutive accepted landings from the origin these are the sets signingSet gives, including o + 1, o + 2 and switches between the candidate and the fallback key set, under the two premises of PROOF-6.2-12. The set hash is an adapter.",
       "theorems": [
         "Etna.Design.LandingSegment.accepted_landing_covered",
         "Etna.Design.LandingSegment.landed_run_covered"
@@ -625,12 +625,12 @@
     },
     "PROOF-6.2-9": {
       "status": "partial",
-      "reason": "A certified landing is one whose verified statement, cutHash included, is that of a segment the guest accepts from p’s record with valid execution. When every landing is certified, every record and saved checkpoint above S ends a chain of them. That each sub-proof authenticates the whole statement is that premise, not proved.",
+      "reason": "A certified landing is one whose verified statement, cutHash included, is that of a segment the guest accepts from p’s record with valid execution. When every landing is certified and its reference block is on the Inbox’s L1 chain, every record and saved checkpoint above S ends a chain of them. That each sub-proof authenticates the whole statement is part of that premise, not proved.",
       "theorems": ["Etna.Design.Settlement.landed_checkpoints_signed"]
     },
     "RECOV-8-21": {
       "status": "partial",
-      "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover succeeds while the counters fit, with the new origin at c holding the Inbox’s fallback key hash. While every landed anchor proves the sentinel with that hash and its key list, that fallback key set signs every landed height of the new generation, in the guest and in the node’s run, whatever L2 staking state c holds. With more than 2/3 of those keys signing c + 1, a valid block c + 1, the verifier premises and L1 liveness, the landing (c, c + 1] is accepted. What the anchors prove is a premise.",
+      "reason": "From every reachable Inbox state, the owner’s setMinTotalStake(2^256 − 1) then recover, authorized for c and the current nonce with rules zero, succeeds by validUntil while the counters and the L1 values fit, with the new origin at c holding the Inbox’s fallback key hash. While every landed anchor proves the sentinel with that hash and its key list, that fallback key set is the signing set of every landed height of the new generation, in the guest and in the node’s run, whatever L2 staking state c holds. The landing (c, c + 1] is accepted when more than 2/3 of those keys sign c + 1, block c + 1 is valid, a certified statement has a proof that verifies, L1 is live, c’s record has a nonzero EL hash, c + 1 fits uint48 and maxBatchBlocks is at least 1. What the anchors prove is a premise, beside those of COMM-4.3-1.",
       "theorems": [
         "Etna.Design.Land.reachable_recoverWithFallback",
         "Etna.Design.Land.recovered_run_signed_by_fallback",
@@ -639,7 +639,7 @@
     },
     "RECOV-8-22": {
       "status": "partial",
-      "reason": "From every reachable Inbox state, the owner’s setFallbackKeys with valid keys then recover succeeds while the counters fit; the new origin at c holds the new keys’ hash, which opens to exactly those keys at power 1. With more than 2/3 of them signing c + 1 and the other stated premises, the landing (c, c + 1] is accepted. Later blocks the fallback key set signs are not covered here.",
+      "reason": "From every reachable Inbox state, the owner’s setFallbackKeys with valid keys then recover, authorized as in RECOV-8-21, succeeds under the same bounds. The new origin at c holds the new keys’ hash, which opens to exactly those keys at power 1. With more than 2/3 of them signing c + 1 and the other landing premises of RECOV-8-21, the landing (c, c + 1] is accepted. The signing sets of later blocks are not covered here.",
       "theorems": [
         "Etna.Design.Land.reachable_setFallbackKeys_recover",
         "Etna.Design.Land.recovery_lands_again"
@@ -647,7 +647,7 @@
     },
     "RECOV-8-27a": {
       "status": "partial",
-      "reason": "Over every decoded call sequence, a message that was NEW at the start and that the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolution that call ran under; a retry takes no proof. After a rollback that returns each message left RETRIABLE since the first bad landing to NEW, every message that was NEW at the start write and that the Bridge completes, on a retry too, has a proof against a checkpoint that the SignalService held at the start, or against a landing’s checkpoint that it still holds and that its 4.3 committee signed. That revocation is a premise on the upgrade. A message that the Unzen Bridge left RETRIABLE is outside: its retry takes no proof, and nothing here shows what authorized it. Pausing, fees and quotas remain outside the model.",
+      "reason": "Over every decoded call sequence, a message that was NEW at the start and that the Bridge leaves RETRIABLE or DONE was processed with a proof that verifySignalReceived accepted against the root resolution that call ran under; a retry takes no proof. Under the premises of PROOF-6.2-9 and after a rollback that returns each message left RETRIABLE since the first bad landing to NEW, every message that was NEW at the start write and that the Bridge completes, on a retry too, has a proof against a checkpoint that the SignalService held at the start, or against a landing’s checkpoint that it still holds and that its 4.3 committee signed. That revocation is a premise on the upgrade. A message that the Unzen Bridge left RETRIABLE is outside: its retry takes no proof, and nothing here shows what authorized it. Pausing, fees and quotas remain outside the model.",
       "theorems": [
         "Etna.Design.Bridge.consumed_message_was_verified",
         "Etna.Design.Settlement.bridge_pays_for_signed_checkpoints"
@@ -655,7 +655,7 @@
     },
     "RECOV-8-47": {
       "status": "partial",
-      "reason": "For either recovery path with rules zero, the generation increases by one and the record captures c, the current fallback hash and the implementation’s maximum anchor age. The counters and L1 values must fit. Events are external.",
+      "reason": "For either recovery path with rules zero, the generation increases by one and the record captures c, the current fallback hash and the implementation’s maximum anchor age. The counters and L1 values must fit and validUntil must not have passed. Events are external.",
       "theorems": [
         "Etna.Design.Land.reachable_recoverWithFallback",
         "Etna.Design.Land.reachable_setFallbackKeys_recover"
@@ -668,7 +668,7 @@
     },
     "RECOV-8-51": {
       "status": "partial",
-      "reason": "After either recovery the landing (c, c + 1] is accepted with c + 1 committed and signed by the keys whose hash the new origin records; the statement takes no L2 staking state, validator set or pending update of the old generation. After recoverWithFallback, while every landed anchor proves the sentinel with that hash and its key list, the node’s set at every landed height is exactly those keys at power 1 from any L2 staking state. Rebuilding the EL from c is the ExecutionLive premise.",
+      "reason": "After either recovery the landing (c, c + 1] is accepted with c + 1 committed and signed by the keys whose hash the new origin records, under the landing premises of RECOV-8-21; the statement takes no L2 staking state, validator set or pending update of the old generation. After recoverWithFallback, while every landed anchor proves the sentinel with that hash and its key list, the node’s set at every landed height is exactly those keys at power 1 from any L2 staking state, under the premises of COMM-4.3-19. Rebuilding the EL from c is the ExecutionLive premise.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
         "Etna.Design.Land.recovery_lands_again"
@@ -676,10 +676,11 @@
     },
     "RECOV-8-55": {
       "status": "partial",
-      "reason": "The fallback key list for c + 1 is accepted only when it opens the fallbackKeysHash of the origin record the recovery wrote, which the guest reads under the reference block; after recoverWithFallback, while every landed anchor proves the sentinel with that hash and the same list, the set at each landed height is that list. No theorem input supplies keys or weights from the recovery call.",
+      "reason": "The fallback key list for c + 1 is accepted only when it opens the fallbackKeysHash of the origin record the recovery wrote, which the guest reads under the reference block; after recoverWithFallback, while every landed anchor proves the sentinel with that hash and the same list, the set at each landed height is that list, under the premises of COMM-4.3-19. No theorem input supplies keys or weights from the recovery call.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
-        "Etna.Design.Land.recovery_lands_again"
+        "Etna.Design.Land.recovery_lands_again",
+        "Etna.Design.PerBlockGuest.boundary_origin"
       ]
     },
     "RECOV-8-6a": {
@@ -694,7 +695,7 @@
     },
     "RECOV-8.3-12": {
       "status": "partial",
-      "reason": "An accepted decoded recovery raises the generation by one and leaves c unchanged, and from every reachable state the owner’s recovery does so. After recovery, the landing (c, c + 1] moves c to c + 1 and keeps the generation. From every reachable state no modeled call lowers c; only the rollback after verifier failure does, and it keeps the generation.",
+      "reason": "An accepted decoded recovery raises the generation by one and leaves c unchanged, and from every reachable state the owner’s recovery does so under the bounds of RECOV-8.3-8. After recovery, the landing (c, c + 1], under the landing premises of RECOV-8-21, moves c to c + 1 and keeps the generation. From every reachable state no modeled call lowers c; only the rollback after verifier failure does, and it keeps the generation.",
       "theorems": [
         "Etna.Design.Funds.checkpoints_only_grow",
         "Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint",
@@ -713,7 +714,7 @@
     },
     "RECOV-8.3-8": {
       "status": "partial",
-      "reason": "An accepted decoded recovery increments recoveryNonce by one, and from every reachable state the owner’s recoverWithFallback authorized with the current nonce succeeds and consumes it.",
+      "reason": "An accepted decoded recovery increments recoveryNonce by one, and from every reachable state the owner’s recoverWithFallback for c and the current nonce, with rules zero and by validUntil, succeeds and consumes the nonce while the generation, the nonce and the L1 values fit.",
       "theorems": [
         "Etna.Design.L2StakingProtocol.recover_origin_at_checkpoint",
         "Etna.Design.Land.reachable_recoverWithFallback"
@@ -736,7 +737,7 @@
     },
     "RECOV-8.4-9": {
       "status": "partial",
-      "reason": "After recoverWithFallback, while every landed anchor proves the sentinel with the hash the origin records and its key list, the node’s set at every landed height of the new generation holds exactly those keys, at power 1. After either recovery, the guest accepts c + 1 whose header commits that set for c + 1 and c + 2.",
+      "reason": "After recoverWithFallback, while every landed anchor proves the sentinel with the hash the origin records and its key list, the node’s set at every landed height of the new generation holds exactly those keys, at power 1, under the premises of COMM-4.3-19. After either recovery, the guest accepts c + 1 whose header commits that set for c + 1 and c + 2, under the landing premises of RECOV-8-21.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
         "Etna.Design.Land.recovery_lands_again"
@@ -799,7 +800,7 @@
     },
     "STAKE-4.1-16": {
       "status": "partial",
-      "reason": "A top-up that would seat an unlisted key fails while the registrar is enabled. The ledger conserves principal over runs that include top-ups. Regressions cover top-ups below the minimum and on occupied seats.",
+      "reason": "A top-up that would seat an unlisted key fails while the registrar is enabled. The ledger of a validated deployment conserves principal over runs that include top-ups. Regressions cover top-ups below the minimum and on occupied seats.",
       "theorems": [
         "Etna.Design.L2Staking.run_conserves_principal",
         "Etna.Design.L2Staking.unlisted_key_cannot_take_seat"
@@ -807,7 +808,7 @@
     },
     "STAKE-4.1-21": {
       "status": "partial",
-      "reason": "On one ledger history through the decision at d, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.",
+      "reason": "On one ledger history through the decision at d, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included, when the token makes the payments that the call orders. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.",
       "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
     },
     "STAKE-4.1-23a": {
@@ -822,7 +823,7 @@
     },
     "STAKE-4.1-27": {
       "status": "partial",
-      "reason": "A withdrawal along a modeled call from a reachable ledger keeps the exit and comes withdrawalDelay or more blocks after it. Over a run from the empty ledger the principal it releases is paid out. Only the bond’s owner can release positive principal this way.",
+      "reason": "A withdrawal along a modeled call from a reachable ledger keeps the exit and comes withdrawalDelay or more blocks after it. Over a run from the empty ledger of a validated deployment the principal it releases is paid out. Only the bond’s owner can release positive principal this way.",
       "theorems": [
         "Etna.Design.L2Staking.reachable_call_bond_step",
         "Etna.Design.L2Staking.run_conserves_principal",
@@ -831,7 +832,7 @@
     },
     "STAKE-4.1-28": {
       "status": "partial",
-      "reason": "A withdrawn bond of a run from the empty ledger holds no principal. Along any modeled call its key and forfeiture flag stay, the withdrawal is never undone and the exit never moves later.",
+      "reason": "A withdrawn bond of a run from the empty ledger of a validated deployment holds no principal. Along any modeled call its key and forfeiture flag stay, the withdrawal is never undone and the exit never moves later.",
       "theorems": [
         "Etna.Design.L2Staking.reachable_call_bond_step",
         "Etna.Design.L2Staking.run_conserves_principal"
@@ -847,12 +848,12 @@
     },
     "STAKE-4.1-31": {
       "status": "supporting",
-      "reason": "A report supplies a single uint48 generation and two votes. For a verified pair in a generation no later than the stored one, doubleSign returns the bond registered to the recovered signer. Vote encoding and signature recovery are adapters.",
+      "reason": "A report supplies a single uint48 generation and two votes. For a verified pair in a generation no later than the stored one, doubleSign returns the bond registered to the recovered signer, if it has one and its address is not zero. Vote encoding and signature recovery are adapters.",
       "theorems": ["Etna.Design.Accountability.double_sign_reported"]
     },
     "STAKE-4.1-32": {
       "status": "partial",
-      "reason": "Two commits that pass validCommit for one signing set at one height and round for different block ids give each common signer two counted precommits of one type, height and round for different blocks, and the common signers hold more than a third of the power. For two conflicting runs of accepted landings, any two commits that cover the fork and share height and round are such a pair; reported, the pair passes doubleSign, which checks one shared generation against the stored generation. Until U plus the evidence window past the fork height, such a report against a candidate member takes the principal its bond still holds, which can be zero.",
+      "reason": "Two commits that pass validCommit for one signing set at one height and round for different block ids give each common signer two counted precommits of one type, height and round for different blocks, and the common signers hold more than a third of the power. For two conflicting runs of accepted landings, any two commits that cover the fork and share height and round are such a pair. A reported pair passes doubleSign when its signer has a registered bond and a nonzero address, the reports decode to the signed votes and their one generation is not past the ledger’s. Until U plus the evidence window past the fork height, such a report against a candidate member takes the principal its bond still holds, which can be zero.",
       "theorems": [
         "Etna.Design.Accountability.conflicting_landings_implicate_third",
         "Etna.Design.Accountability.double_sign_reported",
@@ -870,9 +871,10 @@
     },
     "STAKE-4.1-34": {
       "status": "partial",
-      "reason": "For an unwithdrawn bond with positive effStake and evidence that passes doubleSign, slashDoubleSign succeeds, leaves effStake 0 and pays out exactly the old effStake, when the token makes the payments that the call orders. Over a run from the empty ledger of a validated deployment the slashed principal is paid out in full. A regression checks the bounty to the caller and the rest to slashSink at the last admissible height.",
+      "reason": "For an unwithdrawn bond with positive effStake, evidence that passes doubleSign and slashBountyBps below 10000, a slashDoubleSign call that is not reentrant succeeds, leaves effStake 0 and pays out exactly the old effStake, when the token makes the payments that the call orders. Over a run from the empty ledger of a validated deployment the slashed principal is paid out in full. A regression checks the bounty to the caller and the rest to slashSink at the last admissible height.",
       "theorems": [
         "Etna.Design.Accountability.candidate_double_sign_slashable",
+        "Etna.Design.Accountability.slash_succeeds",
         "Etna.Design.L2Staking.run_conserves_principal",
         "Etna.Design.Accountability.conflicting_landings_slashable"
       ]
@@ -910,7 +912,7 @@
     },
     "STAKE-4.2-6": {
       "status": "partial",
-      "reason": "Decoded miss penalties round up and stay within principal. Over a run from the empty ledger the deducted penalties are paid out in full. A bond loses exactly the rounded penalty in a block start, and only when its miss count reaches a multiple of missLimit.",
+      "reason": "Decoded miss penalties round up and stay within principal. Over a run from the empty ledger of a validated deployment the deducted penalties are paid out in full. A bond loses exactly the rounded penalty in a block start, and only when its miss count reaches a multiple of missLimit.",
       "theorems": [
         "Etna.Design.L2Staking.rounded_penalty_ceiling",
         "Etna.Design.L2Staking.rounded_penalty_bounded",
@@ -952,7 +954,7 @@
     },
     "START-10-5b": {
       "status": "partial",
-      "reason": "The start write leaves S’s slot 257 record with the start’s hash, Comet hash 0, generation 0 and parent S. When every landing is certified, every later record and saved checkpoint ends a chain of certified landings that leads back to that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.",
+      "reason": "The start write leaves S’s slot 257 record with the start’s hash, Comet hash 0, generation 0 and parent S. Under the premises of PROOF-6.2-9, every later record and saved checkpoint ends a chain of certified landings that leads back to that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.",
       "theorems": ["Etna.Design.Settlement.landed_checkpoints_signed"]
     },
     "STOR-B-21": {
@@ -984,7 +986,7 @@
     },
     "STOR-B-24": {
       "status": "partial",
-      "reason": "Every power a reachable ledger’s snapshot records is below 2^64, and a decoded snapshot record has a ckPrefix below 2^8 and a power below 2^64. The widths of holdsSeat, seat and the 48-bit fields are not shown.",
+      "reason": "Under Config.valid every power a reachable ledger’s snapshot records is below 2^64, and a decoded snapshot record has a ckPrefix below 2^8 and a power below 2^64. The widths of holdsSeat, seat and the 48-bit fields are not shown.",
       "theorems": [
         "Etna.Design.L2Staking.reachable_snapshot_power",
         "Etna.Design.PerBlockCommittee.decodeSeat_canonical"
@@ -1002,7 +1004,7 @@
     },
     "COMM-4.3-14": {
       "status": "partial",
-      "reason": "In any sequence of landings and recoveries, the sets that sign a recovered generation’s landed blocks follow from its generation record’s fallback keys and that generation’s own landed post-states, never from the old generation’s validator state. That nodes discard the old generation’s pending updates is not modeled.",
+      "reason": "In any sequence of certified landings and recoveries, under the premises of COMM-4.3-1, the sets that sign a recovered generation’s landed blocks follow from its generation record’s fallback keys and that generation’s own landed post-states, never from the old generation’s validator state. That nodes discard the old generation’s pending updates is not modeled.",
       "theorems": ["Etna.Design.Settlement.landed_checkpoints_signed"]
     },
     "RECOV-8-27": {
@@ -1017,7 +1019,7 @@
     },
     "RECOV-8-31": {
       "status": "partial",
-      "reason": "The rollback raises the current recovery nonce by one, and no recovery authorized with an earlier nonce executes after it, whatever modeled calls come between. No contract implements the rollback; its upgrade must.",
+      "reason": "The rollback raises the current recovery nonce by one, and no recovery authorized with the nonce at the rollback, or an earlier one, executes after it, whatever modeled calls come between. No contract implements the rollback; its upgrade must.",
       "theorems": [
         "Etna.Design.Settlement.rollback_restores_trusted",
         "Etna.Design.Settlement.rollback_voids_authorizations"
@@ -1035,7 +1037,7 @@
     },
     "RECOV-8-34": {
       "status": "partial",
-      "reason": "After the rollback, the owner’s recovery for the restored c and the new nonce succeeds while the counters fit, and the next generation starts at c. That the DAO issues it, and the landing that follows, are not shown here.",
+      "reason": "After the rollback, the owner’s recovery for the restored c and the new nonce, with rules zero, succeeds by validUntil while the counters and the L1 values fit, and the next generation starts at c. That the DAO issues it, and the landing that follows, are not shown here.",
       "theorems": ["Etna.Design.Settlement.history_recovers_at_checkpoint"]
     },
     "RECOV-8.3-10": {
@@ -1045,7 +1047,7 @@
     },
     "RECOV-8.3-13": {
       "status": "partial",
-      "reason": "An authorization for an earlier nonce fails in every state after the rollback, also when c returns to the value it names. No contract implements the rollback; its upgrade must.",
+      "reason": "An authorization for the nonce at the rollback, or an earlier one, fails in every state after the rollback, also when c returns to the value it names. No contract implements the rollback; its upgrade must.",
       "theorems": ["Etna.Design.Settlement.rollback_voids_authorizations"]
     },
     "START-10.1-3f": {

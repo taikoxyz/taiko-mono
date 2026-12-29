@@ -324,7 +324,10 @@ private theorem candidate_member {rules : Rules} {s : L2Staking.State}
       · cases chosen
   · cases candidate
 
-private theorem slash_succeeds {s : L2Staking.State} {adapters : L2Staking.Adapters}
+/-- `slashDoubleSign` with evidence that passes `doubleSign` takes the whole principal of an
+unwithdrawn bond that still holds some, outside a reentrant call and with a bounty below 100%
+(STAKE-4.1-34). -/
+theorem slash_succeeds {s : L2Staking.State} {adapters : L2Staking.Adapters}
     {ctx : L2Staking.Context} {id generation : Nat} {a b : L2Staking.Vote}
     {sigA sigB : Hash} {bond : Bond}
     (notEntered : ctx.entered = false) (bounded : s.config.slashBountyBps < 10000)

@@ -89,16 +89,17 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   - `reachable_keys_registered`: every bond came from an accepted registration, and the lookup
     by its ckAddr returns its own id.
   - `reachable_call_bond_step`: one call keeps every bond at its id with its key. The exit only
-    moves earlier, the forfeiture flag is never reset and is set only with an exit, and a
-    withdrawal is never undone and comes `withdrawalDelay` blocks or more after the exit.
+    moves earlier, and a withdrawal is never undone and comes `withdrawalDelay` blocks or more after
+    the exit. The forfeiture flag is never reset, and the call that sets it makes the exit the lower
+    of the old one and its height.
   - `block_start_releases_missed`: after a block start no occupied seat's miss count reaches
     `missReleaseLimit`.
   - `reachable_snapshot_power`: under `Config.valid` every snapshot power is at least 1 and
     below 2^64.
-  - `forfeited_never_seated`: a bond forfeited along calls below height 2^48 − 1 has an exit
-    and never holds a seat again. At height 2^48 − 1 the exit min(no exit, height) is the
-    no-exit value, and a regression reseats the forfeited bond with a top-up in that block. The
-    model rejects `requestExit` at that height. The contract accepts it, releases the seat and
+  - `forfeited_never_seated`: a bond forfeited along calls below height 2^48 − 1 has an exit and
+    never holds a seat again. At height 2^48 − 1 a bond without an earlier exit gets min(no exit,
+    height), the no-exit value, and a regression reseats such a bond with a top-up in that block.
+    The model rejects `requestExit` at that height. The contract accepts it, releases the seat and
     leaves the bond without an exit.
   - `run_conserves_principal`: under `Config.valid` the transfers in equal the transfers out
     plus the principal of all bonds, and a withdrawn bond holds none.
@@ -249,12 +250,12 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   A zero state root or a failed write reverts the whole call. Hashing, the statement encoding, the
   verifier and the SignalService write permission are adapters. `Step` is one modeled Inbox call
   after the start write, and `Reachable` is the start write at S with the start's hash followed by
-  any sequence of steps. From every reachable Inbox state, the owner's `recoverWithFallback` with
-  rules zero succeeds while the counters and R's words fit, as does `setFallbackKeys` with valid
-  keys followed by `recover`. Either writes the next origin at c with the fallback key hash the
-  Inbox then holds. After either path the landing (c, c + 1] is accepted and moves c to c + 1; the
-  proof builds that one-block segment and does not assume that `land` succeeds. Its premises are
-  these, each about that one landing:
+  any sequence of steps. From every reachable Inbox state, the owner's `recoverWithFallback` for c
+  and the current nonce, with rules zero and by `validUntil`, succeeds while the counters and R's
+  words fit, as does `setFallbackKeys` with valid keys followed by `recover`. Either writes the next
+  origin at c with the fallback key hash the Inbox then holds. After either path the landing (c, c +
+  1] is accepted and moves c to c + 1; the proof builds that one-block segment and does not assume
+  that `land` succeeds. Its premises are these, each about that one landing:
 
   - `ProofComplete` (MODEL-1-1, MODEL-1-2): if the landing's statement is certified, both verifiers
     accept a proof of it. The guests, the provers and the pinned verifier discharge it.
@@ -268,16 +269,18 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
     The L2 execution layer and proposers discharge it.
   - `L1Live`: the reference block is past, readable and holds the origin record, the transaction
     carries 1 to 6 blobs, and the SignalService write is permitted. L1 and the lander discharge it.
+  - c + 1 fits uint48, and `maxBatchBlocks` is at least 1.
 
   No premise is about the old generation's staking state, validator set or pending updates. After
   `recoverWithFallback`, while every landed anchor proves the sentinel with the fallback key hash
   of the recovery and its key list, the guest and the node use that fallback key set at every
-  landed height of the new generation, whatever L2 staking state c holds. The sentinel alone does
-  not fix the keys. In a regression an anchor carries new fallback keys under the same sentinel,
-  and they sign from two blocks later. Regressions reject each failing check and accept a valid
-  landing, and a fixture whose snapshot a captured committee holds recovers and then lands c + 1
-  with a fallback commit. `Step` includes the owner's `scheduleRules` and `scheduleStop` calls.
-  Reentrancy and events are outside the model. `Settlement` models voided records.
+  landed height of the new generation, whatever L2 staking state c holds. The other premises are
+  those of `node_signs_landed`. The sentinel alone does not fix the keys. In a regression an anchor
+  carries new fallback keys under the same sentinel, and they sign from two blocks later.
+  Regressions reject each failing check and accept a valid landing, and a fixture whose snapshot a
+  captured committee holds recovers and then lands c + 1 with a fallback commit. `Step` includes the
+  owner's `scheduleRules` and `scheduleStop` calls. Reentrancy and events are outside the model.
+  `Settlement` models voided records.
 
 - [`SignalService`](EtnaModel/SignalService.lean) models the shared read path with a decoded
   root resolver and Merkle verifier. Both entry points require a proof, bind it to the
@@ -339,7 +342,7 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
     earlier one, executes after it. An authorization for a later nonce is not covered.
   - `no_landing_below_start` and `history_recovers_at_checkpoint`: when a recovery happened above
     the restored checkpoint, its generation can land nothing. The owner's new recovery from the
-    restored checkpoint succeeds and starts the next generation there.
+    restored checkpoint succeeds under the bounds above and starts the next generation there.
 
   No premise is about consensus, an honest majority or stake. Each is about the landings of the
   history alone, because a premise about every possible statement or set would fail for any 256-bit
@@ -494,9 +497,10 @@ list and the order and width of two packed leaves.
 [`spec-coverage.json`](spec-coverage.json) names the reviewed commit and pins the bytes of the
 specification files. `evidence` links a rule to the theorems that reach it and says how far they go.
 A `partial` rule has a theorem that derives a general property of it. The theorems of a `supporting`
-rule only restate a guard or a projection of the model. 106 of the 538 binding rules are partial, 28
-are supporting and 404 have no evidence. `claims` links each headline statement to its theorem and
-to the `boundaries` that it assumes.
+rule only restate a guard or a projection of the model. A `reason` is a summary, and the theorem
+itself lists every premise. 106 of the 538 binding rules are partial, 28 are supporting and 404 have
+no evidence. `claims` links each headline statement to its theorem and to the `boundaries` that it
+assumes.
 
 When the specification changes, review the affected rules. Then update `commit` and `sources`.
 
