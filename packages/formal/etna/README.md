@@ -331,7 +331,8 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
     the SignalService checkpoints of the state before the first bad landing, and changes nothing
     else but the recovery nonce, which it increments. It voids every later record and loses no
     trusted one.
-  - `rollback_voids_authorizations`: no recovery authorized before the rollback executes after it.
+  - `rollback_voids_authorizations`: no recovery authorized for the nonce at the rollback, or for an
+    earlier one, executes after it. An authorization for a later nonce is not covered.
   - `no_landing_below_start` and `history_recovers_at_checkpoint`: when a recovery happened above
     the restored checkpoint, its generation can land nothing. The owner's new recovery from the
     restored checkpoint succeeds and starts the next generation there.

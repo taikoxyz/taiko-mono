@@ -379,7 +379,7 @@ example : (rollback (lies started (inputTo 100 101 999 998 20)).inbox 100).map
     some (100, 900, [startRecord 100 900], []) := by decide +kernel
 
 -- Generation 1 starts above the restored checkpoint, so even a verifier that accepts everything
--- lands nothing in it. An authorization issued before the rollback is dead.
+-- lands nothing in it. An authorization for the nonce at the rollback is dead.
 example : land { rules with verifyProof := fun _ _ ↦ true } env rolled.inbox
     (inputTo 105 106 716 816 40) [] [] = none :=
   no_landing_below_start (start := 106) (by decide +kernel) (by decide +kernel) .refl rfl

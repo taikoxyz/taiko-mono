@@ -69,8 +69,9 @@ def RollbackRestoresTrusted : Prop :=
       landings := trusted.inbox.landings, signals := trusted.inbox.signals,
       recoveryNonce := l1.inbox.recoveryNonce + 1 }
 
-/-- The rollback consumes the nonce, so no recovery authorized before it can execute after it,
-whatever calls come between (RECOV-8-31). -/
+/-- The rollback consumes the nonce, so no recovery authorized for the nonce at the rollback, or for
+an earlier one, can execute after it, whatever calls come between (RECOV-8-31). An authorization for
+a later nonce is not covered. -/
 def RollbackVoidsAuthorizations : Prop :=
   ∀ {rules : LandRules} {inbox next later : Inbox} {height caller l1Block timestamp : Nat}
       {authorization : RecoveryAuthorization},

@@ -31,13 +31,13 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
     uint256 private constant _LAST_ACCOUNT = 9;
 
     /// @dev The numbers by which a run names consensus keys and accounts.
-    mapping(bytes32 ckX => uint256 key) private _keyNumbers;
+    mapping(bytes32 ckX => mapping(uint8 ckPrefix => uint256 key)) private _keyNumbers;
     mapping(address account => uint256 number) private _accountNumbers;
 
     function test_replay_EveryCallLeavesTheModelState() external {
         for (uint256 i = 1; i <= _KEYS; ++i) {
-            (, bytes32 ckX) = EtnaTestKeys.fallbackKey(_PK + i);
-            _keyNumbers[ckX] = i;
+            (uint8 ckPrefix, bytes32 ckX) = EtnaTestKeys.fallbackKey(_PK + i);
+            _keyNumbers[ckX][ckPrefix] = i;
         }
         for (uint256 i = 1; i <= _LAST_ACCOUNT; ++i) {
             _accountNumbers[_account(i)] = i;
@@ -174,7 +174,7 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
         for (uint256 i; i < count; ++i) {
             IEtnaStaking.Bond memory bond = staking.bondAt(i);
             digest_ = _add(digest_, _accountNumbers[bond.owner]);
-            digest_ = _add(digest_, _keyNumbers[bond.ckX]);
+            digest_ = _add(digest_, _keyNumbers[bond.ckX][bond.ckPrefix]);
             digest_ = _add(digest_, bond.effStake);
             digest_ = _add(digest_, bond.exitHeight);
             digest_ = _add(digest_, bond.holdsSeat ? uint256(bond.seat) + 1 : 0);
@@ -201,7 +201,7 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
         digest_ = _add(digest_, totalStake);
         for (uint256 i; i < members.length; ++i) {
             digest_ = _add(digest_, members[i].seat);
-            digest_ = _add(digest_, _keyNumbers[members[i].ckX]);
+            digest_ = _add(digest_, _keyNumbers[members[i].ckX][members[i].ckPrefix]);
             digest_ = _add(digest_, members[i].power);
         }
     }
