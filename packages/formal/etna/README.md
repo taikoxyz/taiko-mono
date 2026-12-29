@@ -19,8 +19,9 @@ two conflicting landings have commits for the fork that share a height and round
 members that signed both hold more than a third of the set's voting power. A report takes the
 principal that is still in each one's bond. That can be zero, so the proofs give no lower bound on
 the stake that is slashed. Refinement to the contracts, the client and the guests remains open. CI
-replays random runs of the staking ledger on `EtnaStaking.sol` and compares the whole state after
-every call. That is a test, not a proof, and `EtnaInbox.sol` has no such test.
+replays random runs of the staking ledger on `EtnaStaking.sol` and compares the bonds, the seats, the
+snapshot, the key records and the token balances after every call. That is a test, not a proof, and
+`EtnaInbox.sol` has no such test.
 
 The launch checklist uses an operating `minTotalStake` so the first usable snapshot at H
 selects the candidate at H+2. The decoded committee regressions check the threshold boundary
@@ -96,7 +97,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     below 2^64.
   - `forfeited_never_seated`: a bond forfeited along calls below height 2^48 − 1 has an exit
     and never holds a seat again. At height 2^48 − 1 the exit min(no exit, height) is the
-    no-exit value, and a regression reseats the forfeited bond with a top-up in that block.
+    no-exit value, and a regression reseats the forfeited bond with a top-up in that block. The
+    model rejects `requestExit` at that height. The contract accepts it, releases the seat and
+    leaves the bond without an exit.
   - `run_conserves_principal`: under `Config.valid` the transfers in equal the transfers out
     plus the principal of all bonds, and a withdrawn bond holds none.
   - `principal_loss_has_cause`: a call that lowers a bond's principal is a counted miss at a
@@ -320,9 +323,10 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
     follows from the generation record's fallback keys and the landed blocks' own post-states,
     across landings with any retained parent, recoveries and rollbacks.
   - `bridge_pays_for_signed_checkpoints`: a message that was `NEW` at the start write and that the
-    Bridge completes, on a retry too, has a proof against a checkpoint that the SignalService holds
-    at that moment. The checkpoint is from before the start, or a landing saved it and the committee
-    signed it. A message that the Unzen Bridge left `RETRIABLE` is outside: its retry takes no
+    Bridge completes, on a retry too, has a proof against one of two kinds of checkpoint. The
+    SignalService held it at the start, or a landing saved it, the committee signed it and the
+    SignalService still holds it. The theorem does not say that a checkpoint of the first kind is
+    still there. A message that the Unzen Bridge left `RETRIABLE` is outside: its retry takes no
     proof, so nothing here shows what authorized it.
 
   After a failure, whatever calls and bad landings came since:

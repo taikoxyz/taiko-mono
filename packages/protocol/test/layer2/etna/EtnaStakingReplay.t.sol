@@ -11,8 +11,9 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 /// @title EtnaStakingReplayTest
 /// @notice Replays random runs of the Lean staking ledger on the staking contract, and compares the
-/// whole state after every call.
-/// @dev `testdata/etna_current_conformance/README.md` gives the format of a run.
+/// bonds, the seats, the snapshot, the key records and the token balances after every call.
+/// @dev `testdata/etna_current_conformance/README.md` gives the format of a run and lists what the
+/// test compares.
 contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
     struct Reader {
         bytes data;
@@ -173,7 +174,7 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
         digest_ = _add(0, count);
         for (uint256 i; i < count; ++i) {
             IEtnaStaking.Bond memory bond = staking.bondAt(i);
-            digest_ = _add(digest_, _accountNumbers[bond.owner]);
+            digest_ = _add(digest_, _accountNumber(bond.owner));
             digest_ = _add(digest_, _keyNumbers[bond.ckX][bond.ckPrefix]);
             digest_ = _add(digest_, bond.effStake);
             digest_ = _add(digest_, bond.exitHeight);
@@ -184,11 +185,14 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
 
     function _seatsDigest() private view returns (uint256 digest_) {
         uint256 nMax = staking.nMax();
+        uint256 seats;
         for (uint8 i; i < nMax; ++i) {
             (bool occupied, uint256 bondId) = staking.bondInSeat(i);
+            if (occupied) seats |= 1 << i;
             digest_ = _add(digest_, occupied ? bondId + 1 : 0);
             digest_ = _add(digest_, staking.missCount(i));
         }
+        assertEq(_occupiedSeats(), seats, "occupied seats");
     }
 
     function _snapshotDigest() private view returns (uint256 digest_) {
@@ -203,6 +207,12 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
             digest_ = _add(digest_, members[i].seat);
             digest_ = _add(digest_, _keyNumbers[members[i].ckX][members[i].ckPrefix]);
             digest_ = _add(digest_, members[i].power);
+        }
+        // `snapshot` drops the bits that belong to no field, and one of them makes the candidate
+        // unusable (STOR-B-21a).
+        for (uint256 seat; seat < 128; ++seat) {
+            uint256 packed = uint256(vm.load(address(staking), bytes32(uint256(T) + 4 + 2 * seat)));
+            assertEq(packed >> 72, 0, "snapshot record width");
         }
     }
 
@@ -232,10 +242,21 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
         return addmod(_digest * 1_000_003, _word, 2 ** 32 - 5);
     }
 
+    /// @dev Returns the bitmap of occupied seats, bits 0 to 127 of the word at T + 398.
+    function _occupiedSeats() private view returns (uint128) {
+        return uint128(uint256(vm.load(address(staking), bytes32(uint256(T) + 398))));
+    }
+
     /// @dev Returns the last height with a full snapshot store, bits 176 to 223 of the word at
     /// T + 398.
     function _lastFullStoreHeight() private view returns (uint48) {
         return uint48(uint256(vm.load(address(staking), bytes32(uint256(T) + 398))) >> 176);
+    }
+
+    /// @dev Returns the number of `_address`, which is zero or an account of the run.
+    function _accountNumber(address _address) private view returns (uint256 number_) {
+        number_ = _accountNumbers[_address];
+        assertTrue(number_ != 0 || _address == address(0), "unknown account");
     }
 
     function _account(uint256 _number) private pure returns (address) {

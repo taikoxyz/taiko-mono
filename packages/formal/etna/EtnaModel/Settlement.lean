@@ -164,7 +164,7 @@ def Settled (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid) (i
       ∃ originKeys, SignedByCommittee guest origin originKeys (landedBlocks links) record
 
 /-- `message`'s signal has a Merkle proof against the state root of a checkpoint that the L1
-SignalService holds: one from before the start, or one that a landing saved. -/
+SignalService held at the start, or of one that a landing saved and that it still holds. -/
 def Proven (adapters : Bridge.Adapters) (atStart : List Saved) (inbox : Inbox)
     (landed : Signal → Prop) (message : Hash) : Prop :=
   (∃ saved ∈ atStart, ∃ proof,

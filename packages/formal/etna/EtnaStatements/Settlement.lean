@@ -32,8 +32,9 @@ def LandedCheckpointsSigned : Prop :=
       Settled rules guest valid l1.inbox record signal
 
 /-- Bridge payments. While every landing the Inbox holds is certified, a call that completes a
-message pays for a signal proven against a checkpoint the SignalService holds at that moment: one
-from before the start, or one that a landing saved and the committee signed. A retry carries no
+message pays for a signal proven against a checkpoint that the SignalService held at the start, or
+against one that a landing saved, that the committee signed and that the SignalService still holds.
+The claim does not say that a checkpoint held at the start is still there. A retry carries no
 proof, yet a rollback leaves none that rests on a voided checkpoint (RECOV-8-27a). The message must
 be `NEW` at the start write, so one that the Unzen Bridge left `RETRIABLE` is not covered. Neither
 is a payment made after a bad landing and before the rollback: it cannot be recovered (RECOV-8-35).
