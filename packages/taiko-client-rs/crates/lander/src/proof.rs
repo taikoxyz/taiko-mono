@@ -1,4 +1,5 @@
-//! The external proof boundary: a dummy proof, or Raiko2 SGX proofs ([`crate::raiko2`]).
+//! The external proof boundary: a dummy proof, or SGX and SP1 proofs from Raiko2
+//! ([`crate::raiko2`]).
 
 use alloy_primitives::Bytes;
 use async_trait::async_trait;
@@ -12,8 +13,8 @@ pub enum ProofError {
     #[error("proof backend temporarily unavailable: {0}")]
     Temporary(String),
     /// The request exceeds a proving limit. A shorter range may fit.
-    #[error("proof request exceeds backend capacity")]
-    ResourceLimit,
+    #[error("proof request exceeds backend capacity: {0}")]
+    ResourceLimit(String),
     /// Backend permanently rejected the immutable request.
     #[error("proof backend rejected request: {0}")]
     Rejected(String),

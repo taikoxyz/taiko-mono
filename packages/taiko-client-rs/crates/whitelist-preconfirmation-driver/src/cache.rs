@@ -11,16 +11,17 @@ use std::{
 
 use alloy_primitives::B256;
 use hashlink::LinkedHashMap;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::{
-    codec::WhitelistExecutionPayloadEnvelope, metrics::WhitelistPreconfirmationDriverMetrics,
+    codec::WhitelistExecutionPayloadEnvelope, error::Result,
+    metrics::WhitelistPreconfirmationDriverMetrics, payload::matches_block_hash,
 };
 
 /// Maximum number of recently validated envelopes retained for serving responses.
 const RECENT_ENVELOPE_CAPACITY: usize = 1024;
 /// Maximum number of pending envelopes retained while waiting for parents.
-pub(crate) const PENDING_ENVELOPE_CAPACITY: usize = 768;
+const PENDING_ENVELOPE_CAPACITY: usize = 768;
 /// Maximum number of EOS cache entries retained.
 const EOS_CACHE_CAPACITY: usize = PENDING_ENVELOPE_CAPACITY;
 /// Default cooldown, in seconds, between duplicate parent-hash requests.
@@ -39,12 +40,16 @@ pub(crate) fn unix_seconds() -> u64 {
 ///
 /// Holds everything both the importer (P2P ingestion) and the API service
 /// (REST build/status) need to observe: end-of-sequencing markers, the
-/// recently validated envelopes served to request topics, and the most
-/// recently observed L2 head reported by `/status`.
+/// envelopes that wait for import, the recently validated envelopes served to
+/// request topics, and the most recently observed L2 head reported by `/status`.
 #[derive(Debug, Clone)]
 pub(crate) struct SharedPreconfState {
     /// End-of-sequencing markers tracked per epoch.
     end_of_sequencing_by_epoch: Arc<Mutex<LinkedHashMap<u64, B256>>>,
+    /// Out-of-order envelopes waiting for import. An import or a local build holds this lock
+    /// from the submission of its block until the older siblings of the block are gone, so a
+    /// retry of one cannot replace the block.
+    pending_envelopes: Arc<Mutex<EnvelopeCache>>,
     /// Recently validated envelopes retained for serving request-topic responses.
     recent_envelopes: Arc<Mutex<EnvelopeCache>>,
     /// Most recent L2 head observed by `/status` or advanced by locally inserted blocks,
@@ -59,6 +64,9 @@ impl SharedPreconfState {
     pub(crate) fn new(initial_l2_head: u64) -> Self {
         Self {
             end_of_sequencing_by_epoch: Arc::new(Mutex::new(LinkedHashMap::new())),
+            pending_envelopes: Arc::new(Mutex::new(EnvelopeCache::with_capacity(
+                PENDING_ENVELOPE_CAPACITY,
+            ))),
             recent_envelopes: Arc::new(Mutex::new(EnvelopeCache::with_capacity(
                 RECENT_ENVELOPE_CAPACITY,
             ))),
@@ -82,6 +90,25 @@ impl SharedPreconfState {
         self.end_of_sequencing_by_epoch.lock().await.get(&epoch).copied()
     }
 
+    /// Lock the envelopes that wait for import.
+    pub(crate) async fn lock_pending(&self) -> OwnedMutexGuard<EnvelopeCache> {
+        self.pending_envelopes.clone().lock_owned().await
+    }
+
+    /// Run the insertion of a block that this node builds on `parent`, then drop the envelopes
+    /// that waited for import on the same parent.
+    pub(crate) async fn insert_local_block<T>(
+        &self,
+        parent: &B256,
+        insertion: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let mut pending = self.lock_pending().await;
+        let outcome = insertion.await?;
+        pending.remove_children(parent);
+        WhitelistPreconfirmationDriverMetrics::set_cache_pending_count(pending.len());
+        Ok(outcome)
+    }
+
     /// Insert a validated envelope into the recent cache and refresh its gauge.
     pub(crate) async fn insert_recent(&self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) {
         let mut recent = self.recent_envelopes.lock().await;
@@ -97,15 +124,15 @@ impl SharedPreconfState {
         self.recent_envelopes.lock().await.get(hash).cloned()
     }
 
-    /// Remove a recent envelope that is no longer safe to serve.
-    pub(crate) async fn remove_recent(
-        &self,
-        hash: &B256,
-    ) -> Option<Arc<WhitelistExecutionPayloadEnvelope>> {
+    /// Remove a recent envelope that is no longer safe to serve. A different envelope with the same
+    /// block hash stays.
+    pub(crate) async fn remove_recent(&self, envelope: &WhitelistExecutionPayloadEnvelope) {
+        let hash = &envelope.execution_payload.block_hash;
         let mut recent = self.recent_envelopes.lock().await;
-        let removed = recent.remove(hash);
-        WhitelistPreconfirmationDriverMetrics::set_cache_recent_count(recent.len());
-        removed
+        if recent.get(hash).is_some_and(|served| **served == *envelope) {
+            recent.remove(hash);
+            WhitelistPreconfirmationDriverMetrics::set_cache_recent_count(recent.len());
+        }
     }
 
     /// Track a preconfBlocks payload for [`Self::highest_unsafe`], ignoring timestamps more than
@@ -233,11 +260,14 @@ impl EnvelopeCache {
         self.evict_oldest();
     }
 
-    /// Cache a response or correct an earlier response without refreshing its recency.
+    /// Cache a response, or correct an earlier one that does not match its block hash without
+    /// refreshing its recency.
     pub fn insert_response(&mut self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) {
         let hash = envelope.execution_payload.block_hash;
         match self.entries.get_mut(&hash) {
-            Some(entry) if entry.is_response => entry.envelope = envelope,
+            Some(entry) if entry.is_response && !matches_block_hash(&entry.envelope) => {
+                entry.envelope = envelope;
+            }
             Some(_) => {}
             None => {
                 self.entries.insert(hash, CachedEnvelope { envelope, is_response: true });
@@ -258,14 +288,34 @@ impl EnvelopeCache {
         self.entries.remove(hash).map(|entry| entry.envelope)
     }
 
-    /// Returns all cached envelope hashes sorted by block number and hash.
+    /// Remove the envelopes with this parent.
+    pub fn remove_children(&mut self, parent: &B256) {
+        self.entries.retain(|_, entry| entry.envelope.execution_payload.parent_hash != *parent);
+    }
+
+    /// Remove the envelopes that are older than the cached one with this hash and share its parent,
+    /// so a retry of theirs cannot replace its block.
+    pub fn remove_older_siblings(&mut self, hash: &B256) {
+        let Some(parent) = self.get(hash).map(|envelope| envelope.execution_payload.parent_hash)
+        else {
+            return;
+        };
+        let mut older = true;
+        self.entries.retain_with_order(|entry_hash, entry| {
+            older &= entry_hash != hash;
+            !older || entry.envelope.execution_payload.parent_hash != parent
+        });
+    }
+
+    /// Returns all cached envelope hashes sorted by block number, and by age at one height, so the
+    /// newest of several blocks at a height is imported last.
     pub fn sorted_hashes_by_block_number(&self) -> Vec<B256> {
         let mut hashes = self
             .entries
             .iter()
             .map(|(hash, entry)| (*hash, entry.envelope.execution_payload.block_number))
             .collect::<Vec<_>>();
-        hashes.sort_unstable_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        hashes.sort_by_key(|(_, block_number)| *block_number);
         hashes.into_iter().map(|(hash, _)| hash).collect()
     }
 
@@ -332,12 +382,23 @@ mod tests {
     use std::{future::ready, sync::Arc};
 
     use super::*;
+    use crate::error::WhitelistPreconfirmationDriverError;
 
     fn sample_envelope(hash: B256, block_number: u64) -> WhitelistExecutionPayloadEnvelope {
         let mut envelope = crate::codec::tests::sample_envelope();
         envelope.execution_payload.block_hash = hash;
         envelope.execution_payload.block_number = block_number;
         envelope
+    }
+
+    fn envelope_on(
+        parent: B256,
+        hash: B256,
+        block_number: u64,
+    ) -> Arc<WhitelistExecutionPayloadEnvelope> {
+        let mut envelope = sample_envelope(hash, block_number);
+        envelope.execution_payload.parent_hash = parent;
+        Arc::new(envelope)
     }
 
     #[test]
@@ -358,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn envelope_cache_sort_tiebreak_is_deterministic() {
+    fn envelope_cache_sorts_blocks_at_one_height_by_age() {
         let mut cache = EnvelopeCache::with_capacity(4);
         let h1 = B256::from([0x11u8; 32]);
         let h2 = B256::from([0x22u8; 32]);
@@ -368,7 +429,33 @@ mod tests {
         cache.insert(Arc::new(sample_envelope(h1, 7)));
         cache.insert(Arc::new(sample_envelope(h3, 8)));
 
-        assert_eq!(cache.sorted_hashes_by_block_number(), vec![h1, h2, h3]);
+        assert_eq!(cache.sorted_hashes_by_block_number(), vec![h2, h1, h3]);
+    }
+
+    #[test]
+    fn envelope_cache_removes_only_older_siblings() {
+        let mut cache = EnvelopeCache::with_capacity(5);
+        let [older, other_parent, imported, newer, child] =
+            [0x11, 0x22, 0x33, 0x44, 0x55].map(B256::repeat_byte);
+        let parent = B256::repeat_byte(0x01);
+        for (hash, number, parent) in [
+            (older, 7, parent),
+            (other_parent, 7, B256::repeat_byte(0x02)),
+            (imported, 7, parent),
+            (newer, 7, parent),
+            (child, 8, imported),
+        ] {
+            cache.insert(envelope_on(parent, hash, number));
+        }
+
+        cache.remove_older_siblings(&B256::repeat_byte(0x66));
+        assert_eq!(cache.len(), 5);
+
+        cache.remove_older_siblings(&imported);
+        assert_eq!(
+            cache.sorted_hashes_by_block_number(),
+            vec![other_parent, imported, newer, child]
+        );
     }
 
     #[test]
@@ -515,14 +602,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shared_state_removes_only_the_named_recent_envelope() {
+    async fn local_block_drops_only_the_siblings_that_arrived_before_it() {
+        let state = SharedPreconfState::new(0);
+        let [older, other_parent, later] = [0x11, 0x22, 0x33].map(B256::repeat_byte);
+        let parent = B256::repeat_byte(0x01);
+        {
+            let mut pending = state.lock_pending().await;
+            pending.insert(envelope_on(parent, older, 7));
+            pending.insert(envelope_on(B256::repeat_byte(0x02), other_parent, 7));
+        }
+
+        let rejected = async { Err::<(), _>(WhitelistPreconfirmationDriverError::p2p("rejected")) };
+        assert!(state.insert_local_block(&parent, rejected).await.is_err());
+        assert_eq!(
+            state.lock_pending().await.sorted_hashes_by_block_number(),
+            vec![older, other_parent]
+        );
+
+        let build = state.insert_local_block(&parent, async {
+            tokio::task::yield_now().await;
+            Ok(())
+        });
+        let arrival = async { state.lock_pending().await.insert(envelope_on(parent, later, 7)) };
+        let (built, ()) = tokio::join!(build, arrival);
+        built.unwrap();
+        assert_eq!(
+            state.lock_pending().await.sorted_hashes_by_block_number(),
+            vec![other_parent, later]
+        );
+    }
+
+    #[tokio::test]
+    async fn shared_state_removes_only_the_given_recent_envelope() {
         let state = SharedPreconfState::new(0);
         let [older, hash, newer] = [0x41, 0x42, 0x43].map(B256::repeat_byte);
         for (number, hash) in [(7, older), (8, hash), (9, newer)] {
             state.insert_recent(Arc::new(sample_envelope(hash, number))).await;
         }
 
-        assert!(state.remove_recent(&hash).await.is_some());
+        let mut other_copy = sample_envelope(hash, 8);
+        other_copy.execution_payload.gas_limit += 1;
+        state.remove_recent(&other_copy).await;
+        assert!(state.get_recent(&hash).await.is_some());
+
+        state.remove_recent(&sample_envelope(hash, 8)).await;
         assert!(state.get_recent(&hash).await.is_none());
         assert!(state.get_recent(&older).await.is_some());
         assert!(state.get_recent(&newer).await.is_some());

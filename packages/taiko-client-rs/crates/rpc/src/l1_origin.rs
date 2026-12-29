@@ -6,9 +6,6 @@ use alloy_primitives::U256;
 /// Public alias for execution-engine L1 origin payloads.
 pub type L1Origin = RpcL1Origin;
 
-/// Engine-compatible transport wrapper for [`RpcL1Origin`].
-pub(crate) use alethia_reth_primitives::payload::attributes::EngineRpcL1Origin;
-
 use crate::{client::Client, error::Result};
 
 impl Client {

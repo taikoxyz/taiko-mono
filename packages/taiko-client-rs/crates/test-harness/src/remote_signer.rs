@@ -49,7 +49,12 @@ impl TestCa {
         Self { cert, key }
     }
 
-    /// Issues a certificate whose DNS SAN is `name`.
+    /// A server with a DNS or IP SAN that requires a client certificate signed by this CA.
+    pub fn acceptor(&self, name: &str) -> TlsAcceptor {
+        TlsAcceptor::from(Arc::new(server_config(self, name)))
+    }
+
+    /// Issues a certificate whose DNS or IP SAN is `name`.
     fn issue(&self, name: &str, usage: ExtendedKeyUsagePurpose) -> (rcgen::Certificate, KeyPair) {
         let key = KeyPair::generate().expect("leaf key");
         let mut params = CertificateParams::new(vec![name.to_owned()]).expect("leaf parameters");
@@ -130,7 +135,7 @@ impl FakeSigner {
     pub async fn start_on(port: u16, ca: &TestCa, behavior: SignerBehavior) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", port)).await.expect("bind the fake signer");
         let port = listener.local_addr().expect("fake signer address").port();
-        let acceptor = TlsAcceptor::from(Arc::new(server_config(ca)));
+        let acceptor = ca.acceptor("localhost");
         let client_certs = Arc::new(Mutex::new(Vec::new()));
         let task = tokio::spawn(serve(listener, acceptor, behavior, client_certs.clone()));
         let url = format!("https://localhost:{port}").parse().expect("fake signer URL");
@@ -155,15 +160,15 @@ impl Drop for FakeSigner {
     }
 }
 
-/// A server for `localhost` that refuses clients without a certificate from `ca`.
-fn server_config(ca: &TestCa) -> ServerConfig {
+/// A server for `name` that refuses clients without a certificate from `ca`.
+fn server_config(ca: &TestCa, name: &str) -> ServerConfig {
     let provider = Arc::new(ring::default_provider());
     let mut roots = RootCertStore::empty();
     roots.add(ca.cert.der().clone()).expect("trust the test CA");
     let verifier = WebPkiClientVerifier::builder_with_provider(roots.into(), provider.clone())
         .build()
         .expect("client verifier");
-    let (cert, key) = ca.issue("localhost", ExtendedKeyUsagePurpose::ServerAuth);
+    let (cert, key) = ca.issue(name, ExtendedKeyUsagePurpose::ServerAuth);
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
     ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

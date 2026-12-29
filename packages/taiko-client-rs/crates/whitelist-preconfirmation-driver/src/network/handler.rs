@@ -12,7 +12,10 @@ use alloy_primitives::{Address, B256};
 use hashlink::LinkedHashMap;
 use libp2p::{PeerId, gossipsub};
 
-use crate::codec::{DecodedUnsafePayload, block_signing_hash, recover_signer};
+use crate::{
+    codec::{DecodedUnsafePayload, block_signing_hash, recover_signer},
+    payload::matches_block_hash,
+};
 
 /// Idle window after which per-peer rate-limiter buckets are pruned.
 const RATE_LIMITER_PRUNE_WINDOW: Duration = Duration::from_secs(45);
@@ -283,6 +286,9 @@ impl GossipsubInboundState {
     }
 
     /// Validate a response payload including signature and signer authorization.
+    ///
+    /// The signature covers only the block hash. A response whose fields hash to it is the signed
+    /// block, so the limit for its height does not apply.
     pub(crate) fn validate_response(
         &mut self,
         envelope: &crate::codec::WhitelistExecutionPayloadEnvelope,
@@ -291,7 +297,15 @@ impl GossipsubInboundState {
             return gossipsub::MessageAcceptance::Reject;
         }
 
-        accept_by_height(&mut self.response_seen_by_height, envelope, MAX_RESPONSES_ACCEPTABLE)
+        let acceptance =
+            accept_by_height(&mut self.response_seen_by_height, envelope, MAX_RESPONSES_ACCEPTABLE);
+        if matches!(acceptance, gossipsub::MessageAcceptance::Ignore) &&
+            matches_block_hash(envelope)
+        {
+            gossipsub::MessageAcceptance::Accept
+        } else {
+            acceptance
+        }
     }
 
     /// Validate a recovered signer against the shared operator set.
@@ -320,5 +334,41 @@ fn accept_by_height(
         gossipsub::MessageAcceptance::Accept
     } else {
         gossipsub::MessageAcceptance::Ignore
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy_signer::SignerSync;
+    use alloy_signer_local::PrivateKeySigner;
+
+    use super::*;
+    use crate::payload::tests::mainnet_response;
+
+    const CHAIN_ID: u64 = 167_000;
+
+    #[test]
+    fn signed_block_is_accepted_at_any_number_of_responses() {
+        let operator = PrivateKeySigner::random();
+        let operators = HashSet::from([operator.address()]);
+        let mut state =
+            GossipsubInboundState::new(CHAIN_ID, Arc::new(ArcSwap::from_pointee(operators)));
+        let mut block = mainnet_response();
+        let prehash = block_signing_hash(CHAIN_ID, block.execution_payload.block_hash.as_slice());
+        block.signature = Some(operator.sign_hash_sync(&prehash).unwrap().as_rsy());
+
+        let mut accepts = |response: &_| {
+            matches!(state.validate_response(response), gossipsub::MessageAcceptance::Accept)
+        };
+        let mut altered = block.clone();
+        for gas_used in 0..MAX_RESPONSES_ACCEPTABLE as u64 {
+            altered.execution_payload.gas_used = gas_used;
+            assert!(accepts(&altered));
+        }
+        for _ in 0..2 * MAX_RESPONSES_ACCEPTABLE {
+            assert!(accepts(&block));
+        }
+        altered.execution_payload.gas_used = MAX_RESPONSES_ACCEPTABLE as u64;
+        assert!(!accepts(&altered));
     }
 }

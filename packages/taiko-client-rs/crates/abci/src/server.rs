@@ -8,13 +8,11 @@
 //! The pinned CometBFT socket client can hang if a request races with EOF, so `etna-comet start`
 //! stops CometBFT itself when this server closes its connection.
 
-use std::{
-    future::Future,
-    path::{Path, PathBuf},
-};
+use std::future::Future;
 
 use crate::wire::{Request, Response};
 use tokio::{
+    net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot},
     task::JoinHandle,
 };
@@ -35,14 +33,11 @@ pub const DEFAULT_ADDR: &str = "tcp://127.0.0.1:26658";
 /// An error of the listener, a connection or the app, whatever its type.
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// How long [`remove_stale_socket`] waits for its probe connection to an existing socket file.
-const SOCKET_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
-
 /// Errors of [`serve`]. The server only returns when it fails.
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
-    /// The listen address is neither `tcp://<host>:<port>` nor `unix://<path>`.
-    #[error("invalid ABCI address {0:?}: expected tcp://<host>:<port> or unix://<path>")]
+    /// The listen address is not `tcp://<host>:<port>`.
+    #[error("invalid ABCI address {0:?}: expected tcp://<host>:<port>")]
     InvalidAddr(String),
     /// The listener could not bind or stopped accepting connections.
     #[error("ABCI listener on {addr} failed: {source}")]
@@ -52,14 +47,6 @@ pub enum ServerError {
         /// The listener's error.
         source: BoxError,
     },
-    /// The `unix://` socket path holds something not known to be a stale socket.
-    #[error("ABCI socket path {}: {reason}", path.display())]
-    SocketPath {
-        /// The configured socket path.
-        path: PathBuf,
-        /// Why the path cannot be used.
-        reason: String,
-    },
     /// The app worker stopped (a safety halt whose hook returned, or a panic); the value says why.
     #[error("ABCI app worker stopped: {0}")]
     WorkerStopped(String),
@@ -68,32 +55,15 @@ pub enum ServerError {
     Alignment(String),
 }
 
-/// A parsed ABCI listen address.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ListenAddr {
-    /// `tcp://<host>:<port>`; the value is `<host>:<port>`.
-    Tcp(String),
-    /// `unix://<path>`; the value is the socket path.
-    Unix(PathBuf),
-}
-
-impl ListenAddr {
-    /// Parses `tcp://<host>:<port>` or `unix://<path>`.
-    pub fn parse(addr: &str) -> Result<Self, ServerError> {
-        let invalid = || ServerError::InvalidAddr(addr.to_string());
-        if let Some(host_port) = addr.strip_prefix("tcp://") {
-            match host_port.rsplit_once(':') {
-                Some((host, port)) if !host.is_empty() && port.parse::<u16>().is_ok() => {
-                    Ok(Self::Tcp(host_port.to_string()))
-                }
-                _ => Err(invalid()),
-            }
-        } else if let Some(path) = addr.strip_prefix("unix://") {
-            if path.is_empty() { Err(invalid()) } else { Ok(Self::Unix(PathBuf::from(path))) }
-        } else {
-            Err(invalid())
-        }
-    }
+/// The `<host>:<port>` of an ABCI listen address `tcp://<host>:<port>`.
+pub fn parse_addr(addr: &str) -> Result<&str, ServerError> {
+    addr.strip_prefix("tcp://")
+        .filter(|host_port| {
+            host_port
+                .rsplit_once(':')
+                .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
+        })
+        .ok_or_else(|| ServerError::InvalidAddr(addr.to_string()))
 }
 
 /// Something that answers ABCI requests one at a time: the [`App`], or a test double.
@@ -173,17 +143,12 @@ pub async fn serve<L: L1Source, E: Engine>(app: App<L, E>, addr: &str) -> Result
 }
 
 /// [`serve`] for any [`AbciHandler`], running `halt` on a safety halt.
-///
-/// Order: clear a stale unix socket, align, then bind ABCI.
 pub async fn serve_with<H: AbciHandler, K: Fn(&str) + Send + 'static>(
     mut handler: H,
     addr: &str,
     halt: K,
 ) -> Result<(), ServerError> {
-    let listen_addr = ListenAddr::parse(addr)?;
-    if let ListenAddr::Unix(path) = &listen_addr {
-        remove_stale_socket(addr, path).await?;
-    }
+    let host_port = parse_addr(addr)?;
     if let Err(error) = handler.align_before_serving().await {
         let message = format!("before opening the ABCI socket: {error}");
         if matches!(error, AbciError::SafetyHalt(_)) {
@@ -197,7 +162,7 @@ pub async fn serve_with<H: AbciHandler, K: Fn(&str) + Send + 'static>(
         return Err(ServerError::Alignment(message));
     }
     let (service, worker) = AppService::spawn(handler, halt);
-    let listen = listen_native(listen_addr, service);
+    let listen = listen_native(host_port, service);
     tokio::select! {
         result = listen => Err(ServerError::Listen {
             addr: addr.to_string(),
@@ -207,47 +172,6 @@ pub async fn serve_with<H: AbciHandler, K: Fn(&str) + Send + 'static>(
             stopped.unwrap_or_else(|e| format!("the worker task failed: {e}")),
         )),
     }
-}
-
-/// Removes a stale unix socket an earlier run left at `path`, since exiting skips cleanup.
-///
-/// Only a socket whose probe is refused (`ECONNREFUSED`) is removed; anything else is left in
-/// place. On macOS a live listener with a full backlog also refuses, so it looks stale there.
-async fn remove_stale_socket(addr: &str, path: &Path) -> Result<(), ServerError> {
-    use std::{io::ErrorKind, os::unix::fs::FileTypeExt};
-
-    let listen_error = |source: std::io::Error| ServerError::Listen {
-        addr: addr.to_string(),
-        source: source.into(),
-    };
-    let refuse = |reason: String| ServerError::SocketPath { path: path.to_path_buf(), reason };
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(listen_error(e)),
-    };
-    if !meta.file_type().is_socket() {
-        return Err(refuse("the path exists and is not a socket".into()));
-    }
-    let live = "another process listens on the socket";
-    match tokio::time::timeout(SOCKET_PROBE_TIMEOUT, tokio::net::UnixStream::connect(path)).await {
-        Ok(Err(e)) if e.kind() == ErrorKind::ConnectionRefused => {}
-        Ok(Ok(_)) => return Err(refuse(live.into())),
-        Ok(Err(e)) if e.kind() == ErrorKind::WouldBlock => {
-            return Err(refuse(format!("{live} (its backlog is full)")));
-        }
-        Ok(Err(e)) => {
-            return Err(refuse(format!("probing the socket failed ({e}); it is left in place")));
-        }
-        Err(_) => {
-            return Err(refuse(format!(
-                "the socket did not answer a probe within {SOCKET_PROBE_TIMEOUT:?}; it is left in \
-                 place"
-            )));
-        }
-    }
-    tracing::info!(path = %path.display(), "removing the stale ABCI socket");
-    std::fs::remove_file(path).map_err(listen_error)
 }
 
 /// The app worker: answers `queue` one request at a time; returns why it stopped.
@@ -341,41 +265,29 @@ pub(crate) mod tests;
 const MAX_ABCI_MESSAGE_BYTES: usize = 100 * 1024 * 1024;
 
 /// Accepts independent Comet connections and cancels every connection on listener shutdown.
-async fn listen_native(addr: ListenAddr, service: AppService) -> Result<(), BoxError> {
+async fn listen_native(host_port: &str, service: AppService) -> Result<(), BoxError> {
     let mut connections = tokio::task::JoinSet::new();
-    match addr {
-        ListenAddr::Tcp(addr) => {
-            let listener = tokio::net::TcpListener::bind(addr).await?;
-            loop {
-                tokio::select! {
-                    accepted = listener.accept() => {
-                        let (socket, _) = accepted?;
-                        connections.spawn(native_connection(socket, service.clone()));
-                    }
-                    _ = connections.join_next(), if !connections.is_empty() => {}
-                }
+    let listener = TcpListener::bind(host_port).await?;
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (socket, _) = accepted?;
+                connections.spawn(native_connection(socket, service.clone()));
             }
-        }
-        ListenAddr::Unix(path) => {
-            let listener = tokio::net::UnixListener::bind(path)?;
-            loop {
-                tokio::select! {
-                    accepted = listener.accept() => {
-                        let (socket, _) = accepted?;
-                        connections.spawn(native_connection(socket, service.clone()));
-                    }
-                    _ = connections.join_next(), if !connections.is_empty() => {}
-                }
-            }
+            Some(ended) = connections.join_next() => log_failure(ended),
         }
     }
 }
 
+/// Logs why a connection failed: CometBFT sees only the closed socket.
+fn log_failure(ended: Result<Result<(), BoxError>, tokio::task::JoinError>) {
+    if let Ok(Err(error)) = ended {
+        tracing::warn!(%error, "closed a failed ABCI connection");
+    }
+}
+
 /// Serves stock unsigned-varint-delimited protobuf messages in connection order.
-async fn native_connection<S>(mut socket: S, service: AppService) -> Result<(), BoxError>
-where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
+async fn native_connection(mut socket: TcpStream, service: AppService) -> Result<(), BoxError> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     loop {
         let mut size = 0u64;

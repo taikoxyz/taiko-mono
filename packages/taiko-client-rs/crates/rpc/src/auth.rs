@@ -6,7 +6,10 @@ use alethia_reth_primitives::{
     engine::types::TaikoExecutionDataSidecar,
     payload::attributes::{RpcL1Origin, TaikoPayloadAttributes},
 };
-use alloy::rpc::json_rpc::RpcSend;
+use alloy::{
+    rpc::json_rpc::{ErrorPayload, RpcSend},
+    transports::TransportError,
+};
 use alloy_primitives::{B256, Bytes, FixedBytes, U256};
 use alloy_provider::{Provider, RootProvider};
 use alloy_rpc_types_engine::{
@@ -17,10 +20,7 @@ use anyhow::anyhow;
 use serde_json::Value;
 
 use super::client::Client;
-use crate::{
-    error::{Result, RpcClientError},
-    l1_origin::EngineRpcL1Origin,
-};
+use crate::error::{Result, RpcClientError};
 
 /// Methods required for Etna block production and import.
 pub const REQUIRED_ENGINE_METHODS: [&str; 3] =
@@ -149,29 +149,23 @@ fn engine_new_payload_v2_value(
 
 impl Client {
     /// Issue an L1-origin lookup against the given provider, mapping ignorable engine errors to
-    /// `Ok(None)` and converting the transport wrapper into the public [`RpcL1Origin`] type.
+    /// `Ok(None)`.
     pub(crate) async fn request_l1_origin<Params: RpcSend>(
         provider: &RootProvider,
         method: &'static str,
         params: Params,
     ) -> Result<Option<RpcL1Origin>> {
         provider
-            .raw_request::<_, Option<EngineRpcL1Origin>>(Cow::Borrowed(method), params)
+            .raw_request(Cow::Borrowed(method), params)
             .await
             .or_else(handle_ignorable_origin_error)
-            .map(|origin| origin.map(Into::into))
     }
 
     /// Update the execution engine's L1 origin metadata for a given block.
     pub async fn update_l1_origin(&self, origin: &RpcL1Origin) -> Result<Option<RpcL1Origin>> {
-        let origin = EngineRpcL1Origin::from(origin.clone());
         self.l2_auth_provider
-            .raw_request::<_, Option<EngineRpcL1Origin>>(
-                Cow::Borrowed("taikoAuth_updateL1Origin"),
-                (origin,),
-            )
+            .raw_request(Cow::Borrowed("taikoAuth_updateL1Origin"), (origin,))
             .await
-            .map(|origin| origin.map(Into::into))
             .map_err(Into::into)
     }
 
@@ -182,12 +176,8 @@ impl Client {
         signature: FixedBytes<65>,
     ) -> Result<Option<RpcL1Origin>> {
         self.l2_auth_provider
-            .raw_request::<_, Option<EngineRpcL1Origin>>(
-                Cow::Borrowed("taikoAuth_setL1OriginSignature"),
-                (block_id, signature),
-            )
+            .raw_request(Cow::Borrowed("taikoAuth_setL1OriginSignature"), (block_id, signature))
             .await
-            .map(|origin| origin.map(Into::into))
             .map_err(Into::into)
     }
 
@@ -302,23 +292,24 @@ impl Client {
     }
 }
 
-/// Checks whether the underlying RPC error message represents a "not found" or ignorable response.
+/// Checks whether the execution engine's error answer reports that it holds no usable entry.
 ///
 /// Covers all three "no usable mapping" responses emitted by the execution engine's batch
 /// lookup: missing entry, uncertain match at head, and backward-scan lookback exhaustion.
-fn is_ignorable_origin_error(message: &str) -> bool {
-    message.contains("not found") ||
-        message.contains("proposal last block uncertain") ||
-        message.contains("proposal last block lookback exceeded")
+fn is_ignorable_origin_error(error: &ErrorPayload) -> bool {
+    error.code == -32000 &&
+        (error.message == "not found" ||
+            error.message.starts_with("proposal last block uncertain:") ||
+            error.message.starts_with("proposal last block lookback exceeded:"))
 }
 
 /// Converts an RPC error into an optional origin, mapping ignorable errors to `Ok(None)`.
-pub(crate) fn handle_ignorable_origin_error<T, E>(err: E) -> Result<Option<T>>
-where
-    E: Into<RpcClientError> + std::fmt::Display,
-{
-    let message = err.to_string();
-    if is_ignorable_origin_error(&message) { Ok(None) } else { Err(err.into()) }
+fn handle_ignorable_origin_error<T>(err: TransportError) -> Result<Option<T>> {
+    if err.as_error_resp().is_some_and(is_ignorable_origin_error) {
+        Ok(None)
+    } else {
+        Err(err.into())
+    }
 }
 
 #[cfg(test)]
@@ -354,14 +345,26 @@ mod tests {
 
     #[test]
     fn ignorable_origin_errors_cover_all_engine_lookup_miss_messages() {
-        assert!(is_ignorable_origin_error("not found"));
-        assert!(is_ignorable_origin_error(
-            "proposal last block uncertain: BatchToLastBlockID missing and no newer proposal observed"
-        ));
-        assert!(is_ignorable_origin_error(
-            "proposal last block lookback exceeded: BatchToLastBlockID missing and lookback limit reached"
-        ));
-        assert!(!is_ignorable_origin_error("connection refused"));
+        for (code, message, ignorable) in [
+            (-32000, "not found", true),
+            (
+                -32000,
+                "proposal last block uncertain: BatchToLastBlockID missing and no newer proposal observed",
+                true,
+            ),
+            (
+                -32000,
+                "proposal last block lookback exceeded: BatchToLastBlockID missing and lookback limit reached",
+                true,
+            ),
+            (-32000, "header not found", false),
+            (-32000, "upstream: proposal last block uncertain: timeout", false),
+            (-32601, "Method not found", false),
+            (-32603, "not found", false),
+        ] {
+            let error = ErrorPayload { code, message: message.into(), data: None };
+            assert_eq!(is_ignorable_origin_error(&error), ignorable, "{code} {message}");
+        }
     }
 
     #[test]
@@ -375,7 +378,8 @@ mod tests {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
-            osaka: None,
+            parent_beacon_block_root: None,
+            withdrawals: None,
         };
 
         let value = engine_new_payload_v2_value(&payload, &sidecar).unwrap();
@@ -407,7 +411,8 @@ mod tests {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
-            osaka: None,
+            parent_beacon_block_root: None,
+            withdrawals: None,
         };
 
         let err = engine_new_payload_v2_value(&payload, &sidecar)
@@ -426,7 +431,8 @@ mod tests {
             taiko_block: Some(true),
             block_access_list: None,
             slot_number: None,
-            osaka: None,
+            parent_beacon_block_root: None,
+            withdrawals: None,
         };
 
         let value = engine_new_payload_v2_value(&payload, &sidecar).unwrap();

@@ -7,9 +7,9 @@ generation on own finalized L1 and the local EL, then publishes the generation's
 which the Comet launchers install. Nothing in the client starts, stops or signals another service,
 or executes the governance transaction.
 
-Use only development chains: the end-to-end fixtures land the dummy `0x00` proof on an explicit
-disposable `MockLandProofVerifier`, and Raiko2 SGX is the only real proof. ZK proving, Unzen migration,
-upgrade activation and verifier-failure rollback are outside this workflow.
+Use this procedure only on development chains. The end-to-end tests submit the dummy proof `0x00`
+to a disposable `MockLandProofVerifier`. They do not cover [SGX and SP1 proving](../README.md#lander).
+Unzen migration, upgrade activation and verifier-failure rollback are outside this workflow.
 
 ## Scope
 

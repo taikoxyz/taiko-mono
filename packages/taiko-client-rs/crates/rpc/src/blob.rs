@@ -19,7 +19,7 @@ use crate::{beacon::BeaconClient, client::DEFAULT_HTTP_TIMEOUT};
 #[derive(Debug, Error)]
 pub enum BlobDataError {
     /// The remote server responded with an unexpected status code.
-    #[error("blob server returned status {status}")]
+    #[error("remote server returned status {status}")]
     HttpStatus {
         /// HTTP status code returned by the remote endpoint.
         status: u16,
@@ -28,7 +28,7 @@ pub enum BlobDataError {
     #[error("beacon error: {0}")]
     Beacon(String),
     /// The remote server returned malformed JSON.
-    #[error("failed to parse blob server response: {0}")]
+    #[error("failed to parse remote server response: {0}")]
     Parse(String),
     /// Any other error type.
     #[error(transparent)]
@@ -121,6 +121,7 @@ impl BlobDataSource {
                     );
                     return Ok(sidecars);
                 }
+                Err(err) if self.blob_server_endpoint.is_none() => return Err(err),
                 Err(err) => {
                     warn!(
                         ?err,
@@ -339,6 +340,16 @@ mod tests {
             assert_eq!(requests.len(), 1);
             assert_eq!(requests[0].path(), expected_path);
         }
+    }
+
+    #[tokio::test]
+    async fn beacon_errors_are_reported_without_a_blob_server() {
+        let beacon = start_beacon(|_| (StatusCode::SERVICE_UNAVAILABLE, String::new())).await;
+        let source = BlobDataSource::new(Some(beacon.endpoint()), None, false).await.unwrap();
+
+        let result = source.get_blobs(0, &[B256::ZERO]).await;
+
+        assert!(matches!(result, Err(BlobDataError::HttpStatus { status: 503 })), "{result:?}");
     }
 
     #[tokio::test]

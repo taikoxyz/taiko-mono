@@ -15,7 +15,7 @@ use crate::{
     engine::Engine,
     envelope::{AnchorWitness, EtnaEnvelope},
     l1::{L1Error, L1Source, header_at, layout::inbox, verify_anchor_witness},
-    metrics::{METRICS, set_u64},
+    metrics::METRICS,
     rules,
     store::AppState,
     types::AnchorState,
@@ -92,7 +92,6 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let height = req.height.value();
         let bft_secs = unix_secs(req.time);
         let finalized = self.l1_read("L1 finalized read", self.l1.finalized_number()).await?;
-        set_u64(&METRICS.l1_finality_lag, finalized.saturating_sub(state.anchor.number));
         let n = self.anchor_to_propose(state, height, finalized, bft_secs).await?;
         let (anchor, anchor_state) = self.select_anchor(state, height, n, bft_secs).await?;
         Ok(Selection { missing, anchor, anchor_state })

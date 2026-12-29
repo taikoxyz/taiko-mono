@@ -2,7 +2,6 @@
 pragma solidity ^0.8.24;
 
 import { Inbox } from "src/layer1/core/impl/Inbox.sol";
-import { LibBlobs } from "src/layer1/core/libs/LibBlobs.sol";
 
 import "./DevnetInbox_Layout.sol"; // DO NOT DELETE
 
@@ -43,7 +42,7 @@ contract DevnetInbox is Inbox {
                 maxProofSubmissionDelay: 3 minutes,
                 ringBufferSize: _RING_BUFFER_SIZE,
                 basefeeSharingPctg: 100,
-                forcedInclusionDelay: 0 seconds, // Devnet: immediate forced inclusion for faster testing
+                forcedInclusionDelay: 0 seconds,
                 forcedInclusionFeeInGwei: 1_000_000,
                 forcedInclusionFeeDoubleThreshold: 50,
                 permissionlessInclusionMultiplier: 160
@@ -51,18 +50,4 @@ contract DevnetInbox is Inbox {
             0
         )
     { }
-
-    // ---------------------------------------------------------------
-    // External Functions
-    // ---------------------------------------------------------------
-
-    /// @inheritdoc Inbox
-    /// @dev Forced inclusion stays enabled on devnets, so that the client tests can cover it.
-    function saveForcedInclusion(LibBlobs.BlobReference memory _blobReference)
-        external
-        payable
-        override
-    {
-        _saveForcedInclusion(_blobReference);
-    }
 }

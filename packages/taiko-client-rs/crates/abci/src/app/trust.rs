@@ -20,6 +20,7 @@ use crate::{
         layout::{inbox, word_u48},
         verify_account_witness,
     },
+    metrics::{METRICS, set_u64},
     store::AppState,
 };
 
@@ -103,7 +104,6 @@ impl Trust {
 
     /// Publishes the trust gauges for a chain committed up to `head`.
     fn publish_metrics(&self, head: u64) {
-        use crate::metrics::{METRICS, set_u64};
         METRICS.checkpoint_trust_phase.set(match self.phase() {
             TrustPhase::Acquiring => 0,
             TrustPhase::CatchingUp => 1,
@@ -193,6 +193,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let Some(state) = &self.state else { return Ok(()) };
         let number =
             within("trust finalized L1", self.opts.l1_timeout, self.l1.finalized_number()).await?;
+        set_u64(&METRICS.l1_finality_lag, number.saturating_sub(state.anchor.number));
         match self.trust.target.as_ref().map(|target| target.l1_number) {
             Some(seen) if seen == number => return Ok(()),
             Some(seen) if number < seen => {

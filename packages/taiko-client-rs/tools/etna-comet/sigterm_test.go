@@ -18,14 +18,21 @@ import (
 
 	"github.com/cometbft/cometbft/abci/server"
 	abci "github.com/cometbft/cometbft/abci/types"
-	cmtjson "github.com/cometbft/cometbft/libs/json"
-	"github.com/cometbft/cometbft/privval"
 	"github.com/cometbft/cometbft/types"
+	"google.golang.org/api/option"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
-// TestMain lets the test binary run as etna-comet.
+// TestMain lets the test binary run as etna-comet. Every process of the tests uses one fake Cloud KMS.
 func TestMain(m *testing.M) {
-	if os.Getenv("RUN_ETNA_COMET") != "" {
+	etnaComet := os.Getenv("RUN_ETNA_COMET") != ""
+	if !etnaComet {
+		os.Setenv("FAKE_KMS", startFakeKMS())
+	}
+	kmsOptions = append(kmsOptions, option.WithEndpoint(os.Getenv("FAKE_KMS")), option.WithoutAuthentication(),
+		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
+	if etnaComet {
 		main()
 		return
 	}
@@ -81,14 +88,13 @@ func freeAddress(t *testing.T) string {
 }
 
 // startNode runs the only validator of a new chain, whose app trusts it from the start if trusted.
-func startNode(t *testing.T, trusted bool, env ...string) (app *holding, node *exec.Cmd, ended chan error, dump func()) {
+func startNode(t *testing.T, key string, trusted bool, env ...string) (app *holding, node *exec.Cmd, ended chan error, dump func()) {
 	t.Parallel()
 	binary, err := os.Executable()
 	check(t, err)
 	root := t.TempDir()
 	home, store, states := filepath.Join(root, "home"), filepath.Join(root, "store"), filepath.Join(root, "states")
 	check(t, os.Mkdir(states, 0o700))
-	key := newKey(t)
 	check(t, initState([]string{"--sign-state-dir", states, "--chain-id", "etna"}))
 	etnaComet := func(args ...string) *exec.Cmd {
 		cmd := exec.Command(binary, args...)
@@ -100,14 +106,12 @@ func startNode(t *testing.T, trusted bool, env ...string) (app *holding, node *e
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	raw, err := os.ReadFile(key)
+	validator, err := loadKey(key)
 	check(t, err)
-	var pv privval.FilePVKey
-	check(t, cmtjson.Unmarshal(raw, &pv))
 	params := types.DefaultConsensusParams()
 	params.Validator.PubKeyTypes = []string{"secp256k1eth"}
 	document := types.GenesisDoc{ChainID: "etna", InitialHeight: 1, GenesisTime: time.Now(), ConsensusParams: params,
-		Validators: []types.GenesisValidator{{PubKey: pv.PubKey, Power: 1}}}
+		Validators: []types.GenesisValidator{{PubKey: validator.PubKey(), Power: 1}}}
 	check(t, os.MkdirAll(filepath.Join(store, "comet"), 0o700))
 	check(t, document.SaveAs(filepath.Join(store, "comet/genesis.json")))
 
@@ -134,7 +138,7 @@ func startNode(t *testing.T, trusted bool, env ...string) (app *holding, node *e
 func TestSigtermDuringTheStartStopsTheNode(t *testing.T) {
 	for name, trusted := range map[string]bool{"with the key": true, "before the switch to the key": false} {
 		t.Run(name, func(t *testing.T) {
-			app, node, ended, dump := startNode(t, trusted)
+			app, node, ended, dump := startNode(t, newKey(t), trusted)
 			close(app.release)
 			// CometBFT asks for Info before it traps signals.
 			select {
@@ -165,7 +169,7 @@ func TestSigtermDuringTheStartStopsTheNode(t *testing.T) {
 }
 
 func TestSigtermEndsTheNodeWhileTheAppHoldsARequest(t *testing.T) {
-	app, node, ended, dump := startNode(t, true)
+	app, node, ended, dump := startNode(t, newKey(t), true)
 	select {
 	case <-app.held:
 	case err := <-ended:
@@ -188,7 +192,7 @@ func TestSigtermEndsTheNodeWhileTheAppHoldsARequest(t *testing.T) {
 
 func TestMetricsShowWhetherTheNodeRunsWithTheKey(t *testing.T) {
 	address := strings.TrimPrefix(freeAddress(t), "tcp://")
-	app, node, ended, dump := startNode(t, false,
+	app, node, ended, dump := startNode(t, newKey(t), false,
 		"CMT_INSTRUMENTATION_PROMETHEUS=true", "CMT_INSTRUMENTATION_PROMETHEUS_LISTEN_ADDR="+address)
 	defer func() { node.Process.Kill(); <-ended }()
 	close(app.release)

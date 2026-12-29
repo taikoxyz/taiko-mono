@@ -10,68 +10,77 @@
 
 - proxy: `0x7bbacc9FFd29442DF3173b7685560fCE96E01b62`
 - impl: `0xB2eAdD09D28bB9b21a3b31d6106d547989A333A0`
-- owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
+- owner: `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - cleared `bridged_erc20`, `bridged_erc721`, and `bridged_erc1155` on Dec 3, 2026 as part of Proposal0029
+  - transferred ownership to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F` on Dec 29, 2026
 
 ### taiko_token
 
 - proxy: `0xf3b83e226202ECf7E7bb2419a4C6e3eC99e963DA`
 - impl: `0xc48387e71C38be79A30e904AaA139A6f1272df67`
-- owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
+- owner: `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - upgraded and initialized to version 2 on Dec 3, 2026 at commit `6f9f391483`
+  - transferred ownership to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F` on Dec 29, 2026
 
 ### signal_service
 
 - proxy: `0x4c70b7F5E153D497faFa0476575903F9299ed811`
 - impl: `0x2D0DF6900fBe181bE5246268Aafd1ecb6c4C8B35`
-- owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
+- owner: `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - upgraded on Feb 4, 2026 at commit `a01f51c`
   - upgraded on Mar 4, 2026 at commit `a01f51c`
+  - transferred ownership to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F` on Dec 29, 2026
 
 ### bridge
 
 - proxy: `0x6a4cf607DaC2C4784B7D934Bcb3AD7F2ED18Ed80`
-- impl: `0x73494Eb5231873A52c864f59A3FdD3Bb7FcE26dF`
-- owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
+- impl: `0x9405EA1Df17d76da5EB2BBbA1199a10C74691cD4`
+- owner: `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - upgraded on Sep 3, 2026 at commit `dd6aad6`
   - upgraded on Nov 29, 2026 at commit `2ee89cf`
   - upgraded on Nov 29, 2026 at commit `bd48a19f29`
+  - upgraded on Dec 28, 2026 at commit `cc7aef9dd` with `recallEnabled` set to `false`
+  - transferred ownership to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F` on Dec 29, 2026
+  - upgraded on Dec 29, 2026 at commit `cc7aef9dd` with `pauser` set to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 
 ### erc20_vault
 
 - proxy: `0x0857cd029937E7a119e492434c71CB9a9Bb59aB0`
 - impl: `0x57Dd64Bd6EFB3064eBFdF2f62b97e2A77929BA0c`
-- owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
+- owner: `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - upgraded on Sep 3, 2026 at commit `dd6aad6`
   - upgraded on Dec 3, 2026 at commit `6f9f391483`
+  - transferred ownership to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F` on Dec 29, 2026
 
 ### erc721_vault
 
 - proxy: `0x4876e7993dD40C22526c8B01F2D52AD8FdbdF768`
 - impl: `0x5eBEcb35a97ECAdb4c0aD2FB2728461a7EE26911`
-- owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
+- owner: `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - upgraded on Dec 3, 2026 at commit `6f9f391483`
+  - transferred ownership to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F` on Dec 29, 2026
 
 ### erc1155_vault
 
 - proxy: `0x81Ff6CcE1e5cFd6ebE83922F5A9608d1752C92c6`
 - impl: `0xDe56e70adcB8875461736c02FD9de0B57Ba9098c`
-- owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
+- owner: `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - upgraded on Dec 3, 2026 at commit `6f9f391483`
+  - transferred ownership to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F` on Dec 29, 2026
 
 ### bridged_erc20
 
@@ -102,45 +111,51 @@
 
 - proxy: `0xeF4bB7A442Bd68150A3aa61A6a097B86b91700BF`
 - impl: `0xEE84213e25407b8D4552217D239Ee21fC844C1f1`
-- owner: `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
+- owner: `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 - logs:
   - deployed on Feb 2, 2026 at commit `392bfa0`
   - upgraded on Feb 4, 2026 at commit `a01f51c`
   - upgraded on Jul 9, 2026 at commit `a01f51c`
   - upgraded on Sep 21, 2026 at commit `a1a7bda`
   - upgraded on Dec 27, 2026 at commit `4d1c6c3e5` plus a final `revert();` in `saveForcedInclusion` (forced inclusion disabled)
+  - transferred ownership to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F` on Dec 29, 2026
 
 ### preconf_whitelist
 
 - proxy : `0x8B969Fcf37122bC5eCB4E0e5Ad65CEEC3f1393ba`
 - impl : `0xeB614BE0Fe964A26B71D8CC02F9D7876352d7d15`
-- owner : `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
+- owner : `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 - logs:
   - deployed on Oct 20, 2025 at commit `2dfbeca`
   - upgraded on Feb 5, 2026 at commit `99429e4`
+  - transferred ownership to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F` on Dec 29, 2026
 
 ### prover_whitelist
 
 - proxy : `0xa9a84b6667A2c60BFdE8c239918d0d9a11c77E89`
 - impl : `0x8bc913253BbB2EcCAf1F74C35cdeb4F5Eebe3785`
-- owner : `0x1D2D1bb9D180541E88a6a682aCf3f61c1605B190`
+- owner : `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 - provers:
-  - taiko prover `0x7B399987D24FC5951f3E94A4cb16E87414bF2229`
+  - taiko prover `0x0bc65a5144037DFD0cf7A5A9562ff490F7d5c7aA`
 - logs:
   - deployed on Feb 2, 2026 at commit `392bfa0`
+  - transferred ownership to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F` on Dec 29, 2026
+  - replaced the taiko prover `0x7B399987D24FC5951f3E94A4cb16E87414bF2229` with `0x0bc65a5144037DFD0cf7A5A9562ff490F7d5c7aA` on Dec 29, 2026
 
 ## L2 Contracts
 
 ### delegate_controller
 
 - proxy: `0xF7176c3aC622be8bab1B839b113230396E6877ab`
-- impl: `0xEe9E92E8C237B22c8bddA6FBfeFe941876d21887`
+- impl: `0xAc7a8b0174c0497c1d345193eaD3F6eb151c7Cfa`
 - owner: `0xF7176c3aC622be8bab1B839b113230396E6877ab`
+- logs:
+  - upgraded on Dec 29, 2026 at commit `cc7aef9dd` with `daoController` set to `0x0185b821d398D6Bf7bB37Cc69BD4475Befd4E60F`
 
 ### bridge
 
 - proxy: `0x1670130000000000000000000000000000000001`
-- impl: `0x342D0d96dCd01e275e9F07E601f97c87e5cDf018`
+- impl: `0x96635130cBE15fd368280eD5749D1e2969Cea55C`
 - owner: `0xF7176c3aC622be8bab1B839b113230396E6877ab`
 - logs:
   - transferred ownership to `0xF7176c3aC622be8bab1B839b113230396E6877ab` on Nov 26, 2025
@@ -148,6 +163,7 @@
   - upgraded on Sep 3, 2026 at commit `dd6aad6`
   - upgraded on Nov 29, 2026 at commit `2ee89cf`
   - upgraded on Nov 29, 2026 at commit `bd48a19f29`
+  - upgraded on Dec 28, 2026 at commit `cc7aef9dd` with `recallEnabled` set to `false`
 
 ### erc20_vault
 

@@ -39,11 +39,11 @@ class CopiesTest(unittest.TestCase):
         )
         (root / "tests/support/mod.rs").write_text("pub const MAX_BASE_FEE: u64 = 1;\n")
         (root / "custom/main.rs").write_text("fn main() { const MIN_BASE_FEE: u64 = 1; }\n")
-        (root / "build.rs").write_text("fn main() { const BLOCK_TIME_TARGET: u64 = 1; }\n")
+        (root / "build.rs").write_text("fn main() { const ETNA_BLOCK_TIME_TARGET: u64 = 1; }\n")
         (root / "target/generated.rs").write_text("const MAX_ANCHOR_OFFSET: u64 = 1;\n")
         self.assertCountEqual(
             [c[0] for c in copies(workspace_crates(cwd=root))],
-            ["SHASTA_EXTRA_DATA_LEN", "MAX_BASE_FEE", "MIN_BASE_FEE", "BLOCK_TIME_TARGET"],
+            ["SHASTA_EXTRA_DATA_LEN", "MAX_BASE_FEE", "MIN_BASE_FEE", "ETNA_BLOCK_TIME_TARGET"],
         )
 
     def test_const_generics_and_trait_requirements_are_not_copies(self):
@@ -53,12 +53,12 @@ pub struct Limits<T, /* local */ const MIN_BASE_FEE: u64 = 1>(T);
 pub struct Cap<#[allow(unused)] const MAX_BASE_FEE: u64 = 1>;
 pub trait Config {
     const MAX_ANCHOR_OFFSET: u64;
-    const BLOCK_TIME_TARGET: u64 = 2;
+    const ETNA_BLOCK_TIME_TARGET: u64 = 2;
 }
 pub const SHASTA_EXTRA_DATA_LEN: [u8; 1] = [7];
 """
         crates = {"driver": self.crate("driver", source)}
-        self.assertEqual([c[0] for c in copies(crates)], ["BLOCK_TIME_TARGET", "SHASTA_EXTRA_DATA_LEN"])
+        self.assertEqual([c[0] for c in copies(crates)], ["ETNA_BLOCK_TIME_TARGET", "SHASTA_EXTRA_DATA_LEN"])
 
     def test_owner_may_define_and_others_may_not(self):
         crates = {
@@ -79,16 +79,16 @@ pub const SHASTA_EXTRA_DATA_LEN: [u8; 1] = [7];
         source = (
             "mod limits {\n    pub const MAX_BASE_FEE: u64 = 1;\n}\n"
             "impl Stub {\n    const MIN_BASE_FEE: u64 = 1;\n}\n"
-            "fn f() {\n    const BLOCK_TIME_TARGET: u64 = 2;\n}\n"
+            "fn f() {\n    const ETNA_BLOCK_TIME_TARGET: u64 = 2;\n}\n"
         )
         crates = {"driver": self.crate("driver", source)}
-        self.assertEqual([c[0] for c in copies(crates)], ["MAX_BASE_FEE", "MIN_BASE_FEE", "BLOCK_TIME_TARGET"])
+        self.assertEqual([c[0] for c in copies(crates)], ["MAX_BASE_FEE", "MIN_BASE_FEE", "ETNA_BLOCK_TIME_TARGET"])
 
     def test_comments_and_string_literals_are_not_code(self):
         source = (
             'pub const EXAMPLE: &str = r#"\nconst MAX_BASE_FEE: u64 = 1;\n"#;\n'
             'pub const QUOTED: &str = "\\"\nconst MIN_BASE_FEE: u64 = 1;\n";\n'
-            "/* outer /* nested */\nconst BLOCK_TIME_TARGET: u64 = 2;\n*/\n"
+            "/* outer /* nested */\nconst ETNA_BLOCK_TIME_TARGET: u64 = 2;\n*/\n"
             "/// const MAX_ANCHOR_OFFSET: u64 = 128;\n"
             "// const MIN_BLOCK_GAS_LIMIT: u64 = 1;\n"
         )

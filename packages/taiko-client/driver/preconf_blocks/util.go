@@ -20,55 +20,44 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
-// payloadPrevRandao returns the canonical preconfirmation randomness carrier.
-func payloadPrevRandao(mixDigest common.Hash) eth.Bytes32 {
-	return eth.Bytes32(mixDigest)
-}
-
-// executionPayloadEnvelope builds an ExecutionPayloadEnvelope from normalized payload fields.
-func executionPayloadEnvelope(
-	baseFee *big.Int,
-	parentHash common.Hash,
-	feeRecipient common.Address,
-	extraData []byte,
-	prevRandao eth.Bytes32,
-	blockNumber uint64,
-	gasLimit uint64,
-	gasUsed uint64,
-	timestamp uint64,
-	blockHash common.Hash,
+// headerToEnvelope converts a sealed header to an ExecutionPayloadEnvelope. It keeps the state root,
+// receipts root and logs bloom, so that peers can check the envelope against its block hash.
+func headerToEnvelope(
+	header *types.Header,
 	txs []eth.Data,
 	endOfSequencing *bool,
 	isForcedInclusion *bool,
 	signature *[65]byte,
-	headerDifficulty *big.Int,
 ) (*eth.ExecutionPayloadEnvelope, error) {
 	// If the base fee is too large to fit in a uint256, we should return an error instead of silently truncating it.
 	var u256 uint256.Int
-	if overflow := u256.SetFromBig(baseFee); overflow {
+	if overflow := u256.SetFromBig(header.BaseFee); overflow {
 		return nil, fmt.Errorf("failed to convert base fee to uint256: %v", overflow)
 	}
 
 	envelope := &eth.ExecutionPayloadEnvelope{
 		ExecutionPayload: &eth.ExecutionPayload{
 			BaseFeePerGas: eth.Uint256Quantity(u256),
-			ParentHash:    parentHash,
-			FeeRecipient:  feeRecipient,
-			ExtraData:     extraData,
-			PrevRandao:    prevRandao,
-			BlockNumber:   eth.Uint64Quantity(blockNumber),
-			GasLimit:      eth.Uint64Quantity(gasLimit),
-			GasUsed:       eth.Uint64Quantity(gasUsed),
-			Timestamp:     eth.Uint64Quantity(timestamp),
-			BlockHash:     blockHash,
+			ParentHash:    header.ParentHash,
+			FeeRecipient:  header.Coinbase,
+			StateRoot:     eth.Bytes32(header.Root),
+			ReceiptsRoot:  eth.Bytes32(header.ReceiptHash),
+			LogsBloom:     eth.Bytes256(header.Bloom),
+			ExtraData:     header.Extra,
+			PrevRandao:    eth.Bytes32(header.MixDigest),
+			BlockNumber:   eth.Uint64Quantity(header.Number.Uint64()),
+			GasLimit:      eth.Uint64Quantity(header.GasLimit),
+			GasUsed:       eth.Uint64Quantity(header.GasUsed),
+			Timestamp:     eth.Uint64Quantity(header.Time),
+			BlockHash:     header.Hash(),
 			Transactions:  txs,
 		},
 		EndOfSequencing:   endOfSequencing,
 		IsForcedInclusion: isForcedInclusion,
 		Signature:         signature,
 	}
-	if headerDifficulty != nil && headerDifficulty.Cmp(common.Big0) > 0 {
-		envelope.HeaderDifficulty = new(big.Int).Set(headerDifficulty)
+	if header.Difficulty != nil && header.Difficulty.Cmp(common.Big0) > 0 {
+		envelope.HeaderDifficulty = new(big.Int).Set(header.Difficulty)
 	}
 	return envelope, nil
 }
@@ -85,49 +74,12 @@ func blockToEnvelope(
 		return nil, fmt.Errorf("failed to encode and compress transaction list: %w", err)
 	}
 
-	return executionPayloadEnvelope(
-		block.BaseFee(),
-		block.ParentHash(),
-		block.Coinbase(),
-		block.Extra(),
-		payloadPrevRandao(block.MixDigest()),
-		block.NumberU64(),
-		block.GasLimit(),
-		block.GasUsed(),
-		block.Time(),
-		block.Hash(),
+	return headerToEnvelope(
+		block.Header(),
 		[]eth.Data{hexutil.Bytes(txs)},
 		endOfSequencing,
 		isForcedInclusion,
 		signature,
-		block.Difficulty(),
-	)
-}
-
-// headerToEnvelope converts a sealed header to an ExecutionPayloadEnvelope.
-func headerToEnvelope(
-	header *types.Header,
-	txs []eth.Data,
-	endOfSequencing *bool,
-	isForcedInclusion *bool,
-	signature *[65]byte,
-) (*eth.ExecutionPayloadEnvelope, error) {
-	return executionPayloadEnvelope(
-		header.BaseFee,
-		header.ParentHash,
-		header.Coinbase,
-		header.Extra,
-		payloadPrevRandao(header.MixDigest),
-		header.Number.Uint64(),
-		header.GasLimit,
-		header.GasUsed,
-		header.Time,
-		header.Hash(),
-		txs,
-		endOfSequencing,
-		isForcedInclusion,
-		signature,
-		header.Difficulty,
 	)
 }
 

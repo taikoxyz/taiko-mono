@@ -18,7 +18,9 @@ use crate::{
 };
 
 use super::{
-    cache_import::{CachedImportDisposition, classify_cached_import_error},
+    cache_import::{
+        CachedImportDisposition, classify_cached_import_error, driver_payload_from_envelope,
+    },
     ingress::{IngressSource, is_stale_at_confirmed_tip, store_admitted_envelope},
     should_enable_preconf_imports,
     validation::{normalize_unsafe_payload_envelope, validate_execution_payload_for_preconf},
@@ -97,6 +99,45 @@ async fn later_response_replaces_pending_response_with_wrong_parent() {
     assert_eq!(cache.get(&hash).unwrap().execution_payload.parent_hash, parent);
     assert!(state.get_recent(&hash).await.is_none());
     assert_eq!(state.end_of_sequencing_for_epoch(9).await, None);
+}
+
+#[tokio::test]
+async fn later_response_does_not_replace_a_response_that_matches_its_hash() {
+    let mut cache = EnvelopeCache::with_capacity(4);
+    let state = SharedPreconfState::new(0);
+    let block = Arc::new(crate::payload::tests::mainnet_response());
+    let mut altered = (*block).clone();
+    altered.execution_payload.gas_limit += 1;
+
+    for response in [Arc::new(altered.clone()), block.clone(), Arc::new(altered)] {
+        store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
+    }
+
+    assert_eq!(cache.get(&block.execution_payload.block_hash), Some(&block));
+}
+
+#[tokio::test]
+async fn only_a_payload_sets_the_forced_inclusion_flag() {
+    let block = crate::payload::tests::mainnet_response();
+    let mut flagged = block.clone();
+    flagged.is_forced_inclusion = Some(true);
+
+    for (envelopes, source, expected) in [
+        ([&flagged, &block], IngressSource::Response, false),
+        ([&block, &flagged], IngressSource::Response, false),
+        ([&block, &flagged], IngressSource::Payload, true),
+    ] {
+        let mut cache = EnvelopeCache::with_capacity(4);
+        let state = SharedPreconfState::new(0);
+        for envelope in envelopes {
+            let envelope = Arc::new(envelope.clone());
+            store_admitted_envelope(&mut cache, &state, envelope, source, None).await;
+        }
+
+        let cached = cache.get(&block.execution_payload.block_hash).unwrap();
+        let payload = driver_payload_from_envelope(cached).unwrap();
+        assert_eq!(payload.l1_origin.is_forced_inclusion, expected);
+    }
 }
 
 #[tokio::test]
@@ -190,12 +231,20 @@ fn assert_rejected(case: &str, payload: &ExecutionPayloadV1, expected: &str) {
 #[test]
 fn classifies_cached_import_errors() {
     use CachedImportDisposition::{Defer, Drop, Propagate};
+    use alloy_provider::transport::{TransportError, TransportErrorKind};
+    use alloy_rpc_types_engine::INVALID_PAYLOAD_ATTRIBUTES_ERROR;
     use driver::{DriverError, sync::error::EngineSubmissionError};
 
     let expected = B256::from([0x11; 32]);
     let actual = B256::from([0x22; 32]);
     let injection_failed =
         |source| DriverError::PreconfInjectionFailed { block_number: 42, source }.into();
+    let engine_failed =
+        |err: TransportError| injection_failed(EngineSubmissionError::Rpc(err.into()));
+    let engine_answered = |code: i64| {
+        let answer = serde_json::json!({ "code": code, "message": "error" });
+        engine_failed(TransportError::ErrorResp(serde_json::from_value(answer).unwrap()))
+    };
 
     for (err, disposition) in [
         (WhitelistPreconfirmationDriverError::InvalidPayload("bad payload".to_string()), Drop),
@@ -215,6 +264,9 @@ fn classifies_cached_import_errors() {
             Drop,
         ),
         (injection_failed(EngineSubmissionError::MissingPayloadId), Defer),
+        (engine_answered(INVALID_PAYLOAD_ATTRIBUTES_ERROR.into()), Drop),
+        (engine_answered(-32603), Propagate),
+        (engine_failed(TransportErrorKind::backend_gone()), Propagate),
     ] {
         assert_eq!(classify_cached_import_error(&err), disposition, "{err:?}");
     }
@@ -246,6 +298,30 @@ fn validate_payload_rejects_zero_fields() {
     ] {
         assert_rejected("zero field", &payload, expected);
     }
+}
+
+#[test]
+fn validate_payload_rejects_base_fee_above_64_bits() {
+    let mut payload = valid_payload();
+    payload.base_fee_per_gas = U256::from(u64::MAX);
+    validate(&payload).expect("the largest base fee of a header must be accepted");
+
+    for base_fee in [U256::from(u64::MAX) + U256::from(1), U256::MAX] {
+        payload.base_fee_per_gas = base_fee;
+        assert_rejected("base fee", &payload, "base fee per gas exceeds 64 bits");
+    }
+}
+
+/// The engine rejects attributes with a non-zero root, and no L2 block commits to one.
+#[test]
+fn driver_payload_leaves_out_the_envelope_beacon_root() {
+    let mut envelope =
+        sample_execution_payload_with_transactions(valid_payload().transactions.clone());
+    envelope.parent_beacon_block_root = None;
+    let expected = driver_payload_from_envelope(&envelope).unwrap();
+
+    envelope.parent_beacon_block_root = Some(B256::repeat_byte(0x07));
+    assert_eq!(driver_payload_from_envelope(&envelope).unwrap(), expected);
 }
 
 #[test]

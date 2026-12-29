@@ -35,7 +35,9 @@ pub enum RpcClientError {
     Contract(String),
 
     /// The execution engine lacks a method required by Etna.
-    #[error("Etna requires the Osaka Engine API. Missing {missing:?}, advertised {advertised:?}")]
+    #[error(
+        "Etna requires the Amsterdam Engine API. Missing {missing:?}, advertised {advertised:?}"
+    )]
     EngineMethodsUnsupported {
         /// Required methods missing from the engine's list.
         missing: Vec<&'static str>,

@@ -1,4 +1,8 @@
 //! Composite libp2p behaviour for the whitelist preconfirmation network.
+#![expect(
+    unreachable_code,
+    reason = "the NetworkBehaviour derive converts connection_limits' event, which is `!`"
+)]
 
 use libp2p::{
     connection_limits::{self, ConnectionLimits},

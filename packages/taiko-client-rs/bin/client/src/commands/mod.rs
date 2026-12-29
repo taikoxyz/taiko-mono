@@ -112,8 +112,8 @@ pub trait Subcommand {
 
 /// Initialize tracing for a command that does not require Engine API arguments.
 pub fn init_logs(args: &ObservabilityArgs) -> Result<()> {
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(args.log_level().as_str().to_lowercase()));
+    let env_filter =
+        EnvFilter::builder().with_default_directive(args.log_level().into()).from_env_lossy();
     let ansi = match std::env::var("RUST_LOG_STYLE") {
         Ok(value) => match value.to_lowercase().as_str() {
             "always" => true,

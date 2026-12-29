@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
+use test_harness::TestCa;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -24,16 +25,35 @@ impl Request {
 pub(crate) async fn serve(
     respond: impl Fn(&Request) -> (u16, Value) + Send + Sync + 'static,
 ) -> (Url, Arc<Mutex<Vec<Request>>>) {
+    serve_with_tls(None, respond).await
+}
+
+pub(crate) async fn serve_with_tls(
+    tls: Option<(&TestCa, &str)>,
+    respond: impl Fn(&Request) -> (u16, Value) + Send + Sync + 'static,
+) -> (Url, Arc<Mutex<Vec<Request>>>) {
+    let acceptor = tls.map(|(ca, name)| ca.acceptor(name));
+    let scheme = if tls.is_some() { "https" } else { "http" };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let url = Url::parse(&format!("{scheme}://{}/", listener.local_addr().unwrap())).unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
     let respond = Arc::new(respond);
     tokio::spawn(async move {
         loop {
-            let (mut stream, _) = listener.accept().await.unwrap();
+            let (stream, _) = listener.accept().await.unwrap();
+            let acceptor = acceptor.clone();
             let (log, respond) = (log.clone(), respond.clone());
             tokio::spawn(async move {
+                trait Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+                impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Stream for T {}
+                let mut stream: Box<dyn Stream> = match acceptor {
+                    Some(acceptor) => {
+                        let Ok(tls) = acceptor.accept(stream).await else { return };
+                        Box::new(tls)
+                    }
+                    None => Box::new(stream),
+                };
                 let mut wire = Vec::new();
                 let mut block = [0u8; 65536];
                 let (head, body) = loop {

@@ -56,7 +56,7 @@ yet, so run the client only on development chains.
 Run the EL from the published `alethia-reth` image of that revision, which `just test` also runs;
 `ALETHIA_RETH_IMAGE` overrides it. When updating the EL revision, also update the image digest in
 `tests/entrypoint.sh`, the test harness and `.github/workflows/taiko-client-rs--test.yml`, which
-checks the image's revision against `Cargo.toml`. The client requires Rust 1.99.
+checks the image's revision against `Cargo.toml`. The client requires Rust 1.100.
 
 Never reset signed state or Comet history to force a start. At each `Commit` the app writes its
 state to `state/<height>` under the app data directory, and it deletes the states below the
@@ -82,9 +82,9 @@ to propose or accept an unsupported ruleset, and waits for upgraded software dur
 
 ## Prerequisites
 
-- Rust toolchain (1.99 or later)
+- Rust toolchain (1.100 or later)
 - [Just](https://github.com/casey/just) and [cargo-nextest](https://nexte.st) 0.9.145 or later
-- Python 3 (for `just unit`)
+- Python 3 and `anvil` from [Foundry](https://getfoundry.sh) (for `just unit`)
 - Docker (for the integration tests)
 
 ## Build the source
@@ -99,6 +99,10 @@ cargo build --release
 ### `abci`
 
 Serves the ABCI++ application to a CometBFT node.
+
+`--abci.addr` accepts only `tcp://<host>:<port>`. ABCI does not authenticate clients. Keep the
+default `tcp://127.0.0.1:26658` on a dedicated host or in an isolated network namespace. If
+CometBFT runs on another host, allow connections only from that host.
 
 `taiko-client abci --help` lists every flag with its environment variable and default. `RUST_LOG`
 overrides `--verbosity`.
@@ -169,12 +173,18 @@ The permissionless lander reads decided blocks from its own CometBFT node (`/sta
 and the checkpoint from its own L1 node, and submits `land(input, leaves, proof)` blob transactions.
 It trusts these nodes: it checks only that each block extends the checkpoint by height and parent
 hash and that the finalized L1 reference reached the last block's anchor. The proof and the Inbox
-verify every batch. Proofs come from Raiko2 SGX ([below](#raiko2-sgx-proofs)) or, without
+verify every batch. Proofs come from Raiko2 ([SGX and SP1, or SGX only](#raiko2-proofs)) or, without
 `--raiko2.url`, from `DummyProofProvider`, which returns exactly `0x00` for a disposable devnet with
 an explicitly compatible dummy verifier.
 
 Supply `--l1.http`, `--l2.http`, `--comet.http`, a [signer](#lander-signer), `--min-blocks` and
 `--max-blocks`. Landing pays no reward. Each block's beneficiary receives its base fees and tips.
+
+Before you run this example, check that Raiko2 accepts both `sgx` and `sp1` for Etna.
+[Raiko2 at `21e08279`](https://github.com/taikoxyz/raiko2/blob/21e08279f341e418d9afb96995e640d9116c1c22/bin/raiko2/src/server/handlers/proof_api/v4/etna.rs#L66-L68)
+accepts only SGX on `POST /v4/proof/etna`. It rejects SP1 with HTTP 400, so the lander exits
+before submitting the first batch to L1. With such a Raiko2, add `--raiko2.sgx-only` if the Inbox's
+verifier does not require an SP1 proof.
 
 ```sh
 taiko-client lander --l1.http http://l1-node:8545 \
@@ -269,25 +279,59 @@ cause:
 | `RPC error code -32010`                            | op-signer could not sign: its KMS failed or its key is not `--signer.address`      |
 | `RPC error code -32000`                            | op-signer has no `auth` entry for the client name                                  |
 
-### Raiko2 SGX proofs
+### Raiko2 proofs
 
-With `--raiko2.url` the lander posts each batch as a compact `raiko2-etna-host-request-v1` job to
-the main Raiko2 service (`POST /v4/proof/etna`, `x-api-key` from `--raiko2.api-key` when its ACL
-requires one) and polls `GET /v4/tasks/{id}` until the task ends, within `--proof.timeout`. The
-job carries the batch's statement, original blobs and digest; Raiko2 fetches every witness and
-checks the range natively before the SGX enclave signs it. Reposting the same job reattaches to
-its task. Raiko2 limits the blocks it proves in one range through the host's
-`[prover.etna].max_blocks` and the SGX backend's
-`--etna-max-blocks`, both 64 by default; `--raiko2.max-blocks` (default 64) must be at most the
-lower of the two and caps every batch with `--max-blocks` and the Inbox's `maxBatchBlocks`. The
-lander does not follow redirects, so `x-api-key` never leaves the configured origin.
+With `--raiko2.url` the lander lands every batch with two proofs, SGX and SP1. With
+`--raiko2.sgx-only` it requests and lands only the SGX proof. The flag must match the Inbox's
+verifier: `SgxAndZkVerifier` and `ZkRequiredVerifier` refuse a landing without a ZK proof.
 
-The lander lands the completed task's proof as a one-element `ComposeVerifier.SubProof[]` with
-`SGX_RETH` (4). L1 checks the proof at gas estimation, so a proof that the Inbox refuses costs no
-gas and stops the lander, and so does a job that Raiko2 refuses to accept.
+For mutual TLS, point `--raiko2.url` at the HTTPS gateway for the Raiko2 API and supply
+all three PEM paths. Keep the existing API key when required. For example, add these flags
+to the lander command, replacing the example IP and paths.
+
+```sh
+--raiko2.url https://192.0.2.1:29090 \
+--raiko2.tls.ca ./raiko2/server-ca.crt \
+--raiko2.tls.cert ./raiko2/client.crt \
+--raiko2.tls.key ./raiko2/client.key
+```
+
+The matching environment variables are `LANDER_RAIKO2_TLS_CA`, `LANDER_RAIKO2_TLS_CERT`
+and `LANDER_RAIKO2_TLS_KEY`. The client trusts only the configured CA bundle and verifies the
+server identity, including the IP subject alternative name for an IP URL. Use a dedicated identity
+separate from the op-signer credentials. The lander reads these three files at startup, so restart
+it after rotation. Omitting all three keeps the existing HTTP or HTTPS behavior.
+
+The lander posts the batch as a compact `raiko2-etna-host-request-v1` job to the main Raiko2 service
+(`POST /v4/proof/etna`, `x-api-key` from `--raiko2.api-key` when its ACL requires one), once for
+each proof with `proof_type` `sgx` or `sp1`. Raiko2 must answer each type with its own task. The
+lander polls the tasks (`GET /v4/tasks/{id}`) until all complete or one fails. The job carries the
+batch's statement, original blobs and digest; Raiko2 fetches every witness and checks the range
+natively before the SGX enclave signs it.
+
+The lander stops if the gateway returns HTTP 400 on submission. If the response has no Raiko2
+error message, check the gateway logs. A rejected client certificate is one possible cause.
+Check that the certificate is valid and that the gateway trusts its issuer.
+
+`--proof.timeout` (default 300 seconds) covers all proofs of a batch. Reposting the same job
+reattaches to a running or completed task, so neither a missed deadline nor a temporary failure of
+one proof loses the other proof.
+
+`--raiko2.max-blocks` (default 64) must be at most the lowest block limit of the Raiko2 host
+(`[prover.etna].max_blocks`, default 64), the SGX backend (`--etna-max-blocks`, default 64) and, if
+SP1 is used, the SP1 prover. It caps every batch with `--max-blocks` and the Inbox's
+`maxBatchBlocks`. The lander does not follow redirects, so `x-api-key` never leaves the configured
+origin.
+
+The lander lands the proofs as a `ComposeVerifier.SubProof[]` with exactly two elements, `SGX_RETH`
+(4) and then `SP1_RETH` (6), or with only the first in SGX-only mode. It leaves the bytes of each
+task's proof unchanged. The SP1 bytes must be what `SP1Verifier` reads: the 32-byte wrapper program
+id, the 32-byte range program id, then the SNARK bytes. L1 checks the proofs at gas estimation, so a
+proof that the Inbox refuses costs no gas and stops the lander, and so does a job that Raiko2
+refuses to accept for a requested type.
 
 When a task fails with `data.etna.error_code = "resource_limit"`, the lander rebuilds from the
-checkpoint with at most half as many blocks and requests a new proof over the new blobs and digest.
+checkpoint with at most half as many blocks and requests new proofs over the new blobs and digest.
 The batch already qualified for submission, so a smaller retry can fall below `--min-blocks`.
 A new checkpoint or recovery generation restores the configured limits. If a single block
 exceeds capacity, the lander stops with a capacity error unless the checkpoint has moved. After any other failure the lander posts the same job again. A
@@ -327,6 +371,7 @@ most two blocks above the generation's start, CometBFT starts from genesis inste
 | Genesis | empty, latest checkpoint at most two blocks above the start | the generation's start (S for generation zero, the recovery start c later), or that checkpoint                  | the generation's genesis document                 |
 | Refused | a superseded generation                                     | any                                                                                                             | none: exit 1                                      |
 | Waiting | empty                                                       | below the latest checkpoint: at most two blocks above the generation's start, or between two landed checkpoints | none yet: the EL syncs to the latest checkpoint   |
+| Waiting | empty                                                       | this generation's block above the latest checkpoint                                                             | none yet: waits for a landing at or above it      |
 | Refused | empty                                                       | any other block, or none                                                                                        | none: exit 1                                      |
 
 - **Landed checkpoint.** The EL head s must be a landed checkpoint on the settled chain of the
@@ -423,6 +468,20 @@ sign, consensus halts until enough of them return or governance recovery replace
    fallback key needs no proof: give its public key to the DAO. Never use `keygen` to recover an
    existing validator.
 
+   Instead of a file, the key can be in Google Cloud KMS, which signs with it and never gives it out.
+   Create an HSM key with the algorithm `EC_SIGN_SECP256K1_SHA256`. Grant
+   `roles/cloudkms.signerVerifier` on that key to this validator's identity alone, and run
+   `etna-comet` with that identity as its Application Default Credentials. Then run `pubkey` instead
+   of `keygen`, and give `pop` and `start` the same `--priv-key`:
+
+   ```sh
+   etna-comet pubkey \
+     --priv-key gcpkms://projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<n>
+   ```
+
+   Every identity that may sign with the key, also through a role on its key ring or project, counts
+   as a copy of the key.
+
 3. **Initialize and configure CometBFT.** Run `etna-comet init --home ./cmt`, then edit
    `./cmt/config/config.toml`:
 
@@ -470,10 +529,9 @@ sign, consensus halts until enough of them return or governance recovery replace
    ```
 
    `etna-l2-genesis.json` must preserve the pinned Alethia devnet genesis fields outside `alloc` and
-   `config.chainId` (a chain id other than 167001 needs alethia-reth `284fcd7` or later) and include
-   the canonical EIP-4788 beacon-roots and EIP-2935 history-storage predeploy code at their
-   protocol addresses. The timestamp override alone does not install these contracts. Build the
-   allocation with the Etna genesis builder,
+   `config.chainId` and include the canonical EIP-4788 beacon-roots and EIP-2935 history-storage
+   predeploy code at their protocol addresses. The timestamp override alone does not install these
+   contracts. Build the allocation with the Etna genesis builder,
    `packages/protocol/script/layer2/build_etna_genesis.py`, and use the resulting block-0 hash and
    state root when initializing the Inbox. For a chain id other than 167001, first set
    `config.chainId` in the builder's base genesis and remove the accounts at 167001's constant
@@ -498,7 +556,8 @@ sign, consensus halts until enough of them return or governance recovery replace
    The directory holds one stock FilePV state per chain, `<chain_id>.json`. `init-state` never
    replaces a file. Never reset, copy or restore a signing state from a backup: a backup can miss
    signatures that were already sent, and nothing detects that. If a state is lost, that key must not
-   sign its chain again.
+   sign its chain again. This also holds for a KMS key. Its state is in this directory too, so the key
+   survives the loss of the disk and its state does not.
 
 7. **Start CometBFT**. Run it and the app under a process manager that restarts them after a few
    seconds whatever their exit status, such as the container runtime or systemd with `Restart=always`
@@ -537,6 +596,11 @@ order:
 exits with an error at once, so that the process manager starts it again: CometBFT alone can hang when
 the app exits during a request. After SIGTERM it exits within 15 seconds, also while the app holds a
 request.
+
+With a KMS key, `etna-comet start` exits with an error when it cannot read the public key. While KMS
+does not sign, the validator's consensus waits, and `start` logs an error and tries again until KMS
+signs. The other validators go on without it. If a third or more of the voting power waits, the chain
+halts until KMS signs again.
 
 When the height H of the key's last signature is still undecided, the key resumes only in the home it
 signed with, where stock CometBFT replays its WAL and restores the round and the lock (RECOV-8.2-2).
@@ -577,7 +641,7 @@ CometBFT and EL RPCs need a gateway of their own if they must withhold output be
   `getFallbackKeys()` at the anchor's L1 block. For a generation record it calls it at the
   `finalized` block, or, once the DAO has replaced the list, at the block that wrote the record. If
   the call fails, it scans the Inbox's `FallbackKeysUpdated` logs backward from the anchor's block, or
-  from the block that wrote the record, in `eth_getLogs` queries of at most 10,000 blocks. So the own
+  from the block that wrote the record, in `eth_getLogs` queries of at most 5,000 blocks. So the own
   L1 node must keep the state of those blocks, which can be older than the 128 blocks of a geth full
   node, or the Inbox's logs back to the list's `setFallbackKeys` call (or the Inbox's
   initialization). Each read has a deadline of 30 s, or `--l1.timeout` when longer. A list the node

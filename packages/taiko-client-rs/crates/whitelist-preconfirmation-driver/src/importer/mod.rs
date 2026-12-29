@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::{
-    cache::{EnvelopeCache, PENDING_ENVELOPE_CAPACITY, RequestThrottle, SharedPreconfState},
+    cache::{EnvelopeCache, RequestThrottle, SharedPreconfState},
     error::{Result, WhitelistPreconfirmationDriverError},
     metrics::WhitelistPreconfirmationDriverMetrics,
     network::{NetworkCommand, NetworkEvent},
@@ -57,8 +57,6 @@ pub(crate) struct WhitelistPreconfirmationImporter {
     state: SharedPreconfState,
     /// Beacon client used for EOS epoch validation.
     beacon_client: Arc<BeaconClient>,
-    /// Out-of-order payload cache waiting for parent availability.
-    cache: EnvelopeCache,
     /// Cooldown gate for repeated missing-parent requests.
     request_throttle: RequestThrottle,
     /// Command channel used to publish P2P requests/responses.
@@ -90,21 +88,18 @@ impl WhitelistPreconfirmationImporter {
         } = params;
         let anchor_address = *rpc.shasta.anchor.address();
 
-        let importer = Self {
+        Self {
             event_syncer,
             rpc,
             chain_id,
             state,
             beacon_client,
-            cache: EnvelopeCache::with_capacity(PENDING_ENVELOPE_CAPACITY),
             request_throttle: RequestThrottle::default(),
             network_command_tx,
             sync_ready: false,
             head_origin_written: false,
             anchor_address,
-        };
-        importer.update_pending_cache_gauge();
-        importer
+        }
     }
 
     /// Record an importer event outcome metric based on a handler result.
@@ -255,8 +250,8 @@ impl WhitelistPreconfirmationImporter {
     }
 
     /// Update the pending-cache gauge after pending-cache mutations.
-    pub(super) fn update_pending_cache_gauge(&self) {
-        WhitelistPreconfirmationDriverMetrics::set_cache_pending_count(self.cache.len());
+    pub(super) fn update_pending_cache_gauge(pending: &EnvelopeCache) {
+        WhitelistPreconfirmationDriverMetrics::set_cache_pending_count(pending.len());
     }
 }
 

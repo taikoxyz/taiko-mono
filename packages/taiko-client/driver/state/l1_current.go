@@ -39,7 +39,7 @@ func (s *State) ResetL1Current(ctx context.Context, blockID *big.Int) error {
 	// If blockID is zero, reset to genesis L1 height.
 	if blockID.Cmp(common.Big0) == 0 {
 		log.Info("Reset L1 current cursor to genesis L1 height", "blockID", blockID)
-		l1Current, err := s.rpc.L1.HeaderByNumber(ctx, s.GenesisL1Height)
+		l1Current, err := s.rpc.GetGenesisL1Header(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to get L1 header at genesis height: %w", err)
 		}

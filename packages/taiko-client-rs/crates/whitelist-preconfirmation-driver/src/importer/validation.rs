@@ -3,7 +3,7 @@
 use alethia_reth_primitives::SHASTA_EXTRA_DATA_LEN;
 use alloy_consensus::TxEnvelope;
 use alloy_eips::Decodable2718;
-use alloy_primitives::Address;
+use alloy_primitives::{Address, U256};
 use protocol::{
     codec::ZlibTxListCodec,
     shasta::{unzen_active_for_chain_timestamp, validate_anchor_transaction},
@@ -42,6 +42,12 @@ pub(crate) fn validate_execution_payload_for_preconf(
     if payload.base_fee_per_gas.is_zero() {
         return Err(WhitelistPreconfirmationDriverError::invalid_payload(
             "non-zero base fee per gas is required",
+        ));
+    }
+
+    if payload.base_fee_per_gas > U256::from(u64::MAX) {
+        return Err(WhitelistPreconfirmationDriverError::invalid_payload(
+            "base fee per gas exceeds 64 bits",
         ));
     }
 
@@ -121,7 +127,7 @@ pub(super) fn normalize_unsafe_payload_envelope(
 pub(crate) fn validate_envelope_header_difficulty(
     chain_id: u64,
     timestamp: u64,
-    header_difficulty: Option<alloy_primitives::U256>,
+    header_difficulty: Option<U256>,
 ) -> Result<()> {
     let unzen = unzen_active_for_chain_timestamp(chain_id, timestamp).map_err(|err| {
         WhitelistPreconfirmationDriverError::invalid_payload_with_context(

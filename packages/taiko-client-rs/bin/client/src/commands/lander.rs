@@ -44,6 +44,15 @@ impl LanderSubCommand {
         let raiko2 = args.raiko2();
         init_logs(&self.observability_flags)?;
         LanderMetrics::init(raiko2.is_none());
+        let proof_provider = match &raiko2 {
+            Some(config) if config.sgx_only => "raiko2-sgx",
+            Some(_) => "raiko2-sgx-sp1",
+            None => "dummy",
+        };
+        let proofs: Arc<dyn ProofProvider> = match raiko2 {
+            Some(config) => Arc::new(Raiko2ProofProvider::new(config)?),
+            None => Arc::new(DummyProofProvider),
+        };
         init_metrics(&self.observability_flags)?;
         let l1 = connect_http_with_timeout(args.l1_http_endpoint.clone(), args.rpc_timeout());
         let l2 = connect_http_with_timeout(args.l2_http_endpoint.clone(), args.rpc_timeout());
@@ -96,13 +105,9 @@ impl LanderSubCommand {
             chain_id,
             inbox = %snapshot.inbox,
             sender = %sender.sender(),
-            proof_provider = if raiko2.is_some() { "raiko2-sgx" } else { "dummy" },
+            proof_provider,
             "running the permissionless Etna lander"
         );
-        let proofs: Arc<dyn ProofProvider> = match raiko2 {
-            Some(config) => Arc::new(Raiko2ProofProvider::new(config)?),
-            None => Arc::new(DummyProofProvider),
-        };
         Runner::new(batches, landing, sender, proofs, args.runner()).run().await?;
         Ok(())
     }

@@ -55,10 +55,14 @@ pub struct LanderArgs {
     /// it up, rechecks its batch and sends again from the account's latest nonce.
     #[clap(long = "tx.send-timeout", env = "LANDER_TX_SEND_TIMEOUT", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub send_timeout_secs: u64,
-    /// Base URL of the main Raiko2 service proving Etna ranges with SGX. Without it the lander
-    /// lands the dummy 0x00 proof.
+    /// Base URL of the main Raiko2 service, which must prove Etna ranges with SGX and, unless
+    /// `--raiko2.sgx-only` is set, SP1. Without it the lander lands the dummy 0x00 proof.
     #[clap(long = "raiko2.url", env = "LANDER_RAIKO2_URL", value_parser = http_url)]
     pub raiko2_url: Option<Url>,
+    /// Land each batch with an SGX proof only, for an Inbox whose verifier does not require an SP1
+    /// proof.
+    #[clap(long = "raiko2.sgx-only", env = "LANDER_RAIKO2_SGX_ONLY", requires = "raiko2_url")]
+    pub raiko2_sgx_only: bool,
     /// Raiko2 `x-api-key`, for a service with a submit ACL.
     #[clap(
         long = "raiko2.api-key",
@@ -67,20 +71,40 @@ pub struct LanderArgs {
         requires = "raiko2_url"
     )]
     pub raiko2_api_key: Option<String>,
-    /// The most blocks Raiko2 proves in one range: the lower of the host's
-    /// `[prover.etna].max_blocks` and the SGX backend's `--etna-max-blocks` (both default to 64).
-    /// It caps batches with `--max-blocks` and the Inbox's `maxBatchBlocks`.
+    /// Optional Raiko2 client identity, independent of the transaction signer.
+    #[command(flatten)]
+    pub raiko2_tls: Option<Raiko2TlsArgs>,
+    /// The most blocks Raiko2 proves in one range: the lowest of the host's
+    /// `[prover.etna].max_blocks`, the SGX backend's `--etna-max-blocks` (both default to 64) and
+    /// the SP1 prover's limit, if SP1 is used. It caps batches with `--max-blocks` and the Inbox's
+    /// `maxBatchBlocks`.
     #[clap(long = "raiko2.max-blocks", env = "LANDER_RAIKO2_MAX_BLOCKS", default_value_t = 64, value_parser = positive_usize, requires = "raiko2_url")]
     pub raiko2_max_blocks: usize,
     /// Deadline of each read-only RPC operation, in seconds.
     #[clap(long = "rpc.timeout", env = "LANDER_RPC_TIMEOUT", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub rpc_timeout_secs: u64,
-    /// Deadline of one proof, from submission to the completed Raiko2 task, in seconds.
+    /// Deadline of one batch's proofs, from submission until every Raiko2 task completes, in
+    /// seconds.
     #[clap(long = "proof.timeout", env = "LANDER_PROOF_TIMEOUT", default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS))]
     pub proof_timeout_secs: u64,
     /// Idle, receipt and Raiko2 task polling and minimum retry interval, in milliseconds.
     #[clap(long = "poll.interval", env = "LANDER_POLL_INTERVAL", default_value_t = 1000, value_parser = clap::value_parser!(u64).range(1..=3_600_000))]
     pub poll_interval_ms: u64,
+}
+
+/// Mutual TLS to an HTTPS Raiko2 service. All three PEM files are read at startup.
+#[derive(Args, Clone, Debug)]
+#[group(requires_all = ["raiko2_url", "raiko2_tls_ca", "raiko2_tls_cert", "raiko2_tls_key"])]
+pub struct Raiko2TlsArgs {
+    /// The only CA certificates trusted for the Raiko2 server.
+    #[clap(long = "raiko2.tls.ca", env = "LANDER_RAIKO2_TLS_CA", required = false)]
+    pub raiko2_tls_ca: PathBuf,
+    /// Client certificate chain for Raiko2.
+    #[clap(long = "raiko2.tls.cert", env = "LANDER_RAIKO2_TLS_CERT", required = false)]
+    pub raiko2_tls_cert: PathBuf,
+    /// Private key for the Raiko2 client certificate.
+    #[clap(long = "raiko2.tls.key", env = "LANDER_RAIKO2_TLS_KEY", required = false)]
+    pub raiko2_tls_key: PathBuf,
 }
 
 /// An op-signer that holds the landing key; its flags are only valid together.
@@ -163,8 +187,14 @@ impl LanderArgs {
         Some(Raiko2Config {
             url: self.raiko2_url.clone()?,
             api_key: self.raiko2_api_key.clone(),
+            tls: self.raiko2_tls.as_ref().map(|files| TlsFiles {
+                ca: files.raiko2_tls_ca.clone(),
+                cert: files.raiko2_tls_cert.clone(),
+                key: files.raiko2_tls_key.clone(),
+            }),
             poll_interval: self.poll_interval(),
             request_timeout: self.rpc_timeout(),
+            sgx_only: self.raiko2_sgx_only,
         })
     }
 }
@@ -276,14 +306,15 @@ mod tests {
     #[test]
     fn raiko2_flags_require_its_url_and_cap_the_batch() {
         let url = "--raiko2.url=http://raiko2:8080";
-        for extra in ["--raiko2.api-key=k", "--raiko2.max-blocks=100"] {
+        for extra in ["--raiko2.api-key=k", "--raiko2.max-blocks=100", "--raiko2.sgx-only"] {
             let error = parse(&[extra]).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument, "{extra}");
         }
-        for (extra, max_blocks) in [
-            (None, 64),
-            (Some("--raiko2.max-blocks=100"), 100),
-            (Some("--raiko2.max-blocks=200"), 120),
+        for (extra, max_blocks, sgx_only) in [
+            (None, 64, false),
+            (Some("--raiko2.max-blocks=100"), 100, false),
+            (Some("--raiko2.max-blocks=200"), 120, false),
+            (Some("--raiko2.sgx-only"), 64, true),
         ] {
             let mut flags = vec![url, "--raiko2.api-key=secret", "--rpc.timeout=5"];
             flags.extend(extra);
@@ -294,10 +325,44 @@ mod tests {
                 Some(Raiko2Config {
                     url: "http://raiko2:8080".parse().unwrap(),
                     api_key: Some("secret".into()),
+                    tls: None,
                     poll_interval: Duration::from_secs(1),
                     request_timeout: Duration::from_secs(5),
+                    sgx_only,
                 })
             );
+        }
+    }
+
+    #[test]
+    fn raiko2_tls_requires_all_files_and_the_url_and_is_separate_from_signer_tls() {
+        let url = "--raiko2.url=https://192.0.2.1:29090";
+        let [ca_env, cert_env, key_env] =
+            ["LANDER_RAIKO2_TLS_CA", "LANDER_RAIKO2_TLS_CERT", "LANDER_RAIKO2_TLS_KEY"];
+        let tls = [
+            ("--raiko2.tls.ca", ca_env, "/raiko/server-ca.crt"),
+            ("--raiko2.tls.cert", cert_env, "/raiko/client.crt"),
+            ("--raiko2.tls.key", key_env, "/raiko/client.key"),
+        ];
+        let missing_url = parse_settings(&[LOCAL_SIGNER], &tls, &[]).unwrap_err();
+        assert_eq!(missing_url.kind(), ErrorKind::MissingRequiredArgument);
+        for index in 0..tls.len() {
+            let mut partial = tls.to_vec();
+            let (missing_flag, _, _) = partial.remove(index);
+            let error = parse_settings(&REMOTE_SIGNER, &partial, &[url]).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+            assert!(error.to_string().contains(missing_flag));
+        }
+        for from_env in 0..=tls.len() {
+            let (env, flags) = tls.split_at(from_env);
+            let flags = [&REMOTE_SIGNER[..], flags].concat();
+            let args = parse_settings(&flags, env, &[url]).unwrap();
+            let files = args.raiko2().unwrap().tls.unwrap();
+            assert_eq!(
+                [files.ca, files.cert, files.key],
+                tls.map(|(_, _, path)| PathBuf::from(path))
+            );
+            assert_eq!(args.remote_signer.unwrap().tls().key, PathBuf::from("/tls/tls.key"));
         }
     }
 

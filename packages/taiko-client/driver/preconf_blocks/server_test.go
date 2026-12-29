@@ -13,20 +13,28 @@ import (
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
+	consensus "github.com/ethereum/go-ethereum/consensus/taiko"
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/trie"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/labstack/echo/v4"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
+	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/preconf"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
+	anchortxvalidator "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/anchor_tx_validator"
 )
 
 func TestValidateExecutionPayloadExtraData(t *testing.T) {
@@ -100,6 +108,147 @@ func TestTryPutEnvelopeIntoCacheRejectsInvalidExtraData(t *testing.T) {
 		},
 	}, "")
 	require.False(t, server.envelopesCache.hasExact(1, hash))
+}
+
+// goldenTouchCaller answers every contract call with the golden touch address.
+type goldenTouchCaller struct{ bind.ContractBackend }
+
+func (goldenTouchCaller) CallContract(context.Context, ethereum.CallMsg, *big.Int) ([]byte, error) {
+	return common.LeftPadBytes(consensus.GoldenTouchAccount.Bytes(), 32), nil
+}
+
+// newResponseTestServer creates a server that caches valid responses, since it is not ready to
+// insert blocks.
+func newResponseTestServer(t *testing.T) *PreconfBlockAPIServer {
+	anchor, err := shastaBindings.NewShastaAnchor(common.Address{}, goldenTouchCaller{})
+	require.NoError(t, err)
+	validator, err := anchortxvalidator.New(
+		common.Address{}, common.Big1, &rpc.Client{ShastaClients: &rpc.ShastaClients{Anchor: anchor}},
+	)
+	require.NoError(t, err)
+	seen, err := lru.New[common.Hash, time.Time](maxTrackedPayloads)
+	require.NoError(t, err)
+
+	return &PreconfBlockAPIServer{
+		anchorValidator:   validator,
+		envelopesCache:    newEnvelopeQueue(),
+		responseSeenCache: seen,
+	}
+}
+
+// newPreconfResponse builds the response that a node sends for a block with an anchor transaction.
+func newPreconfResponse(t *testing.T) *eth.ExecutionPayloadEnvelope {
+	key, err := crypto.HexToECDSA(encoding.GoldenTouchPrivKey)
+	require.NoError(t, err)
+	anchorTx, err := types.SignNewTx(key, types.LatestSignerForChainID(common.Big1), &types.DynamicFeeTx{
+		ChainID: common.Big1,
+		To:      new(common.Address),
+		Data:    encoding.ShastaAnchorABI.Methods["anchorV4"].ID,
+	})
+	require.NoError(t, err)
+
+	txs := types.Transactions{anchorTx}
+	block := types.NewBlockWithHeader(&types.Header{
+		UncleHash:        types.EmptyUncleHash,
+		Coinbase:         common.Address{1},
+		Root:             common.Hash{2},
+		TxHash:           types.DeriveSha(txs, trie.NewStackTrie(nil)),
+		ReceiptHash:      common.Hash{3},
+		Difficulty:       big.NewInt(4),
+		Number:           big.NewInt(5),
+		GasLimit:         46_000_000,
+		GasUsed:          21_000,
+		Time:             6,
+		Extra:            []byte{0, 0, 0, 0, 0, 0, 1},
+		BaseFee:          big.NewInt(7),
+		WithdrawalsHash:  &types.EmptyWithdrawalsHash,
+		BlobGasUsed:      new(uint64),
+		ExcessBlobGas:    new(uint64),
+		ParentBeaconRoot: new(common.Hash),
+		RequestsHash:     &types.EmptyRequestsHash,
+	}).WithBody(types.Body{Transactions: txs})
+
+	response, err := blockToEnvelope(block, nil, nil, &[65]byte{1})
+	require.NoError(t, err)
+	return response
+}
+
+func TestOnUnsafeL2ResponseKeepsResponseThatMatchesItsHash(t *testing.T) {
+	s := newResponseTestServer(t)
+	block := newPreconfResponse(t).ExecutionPayload
+	altered := newPreconfResponse(t)
+	altered.ExecutionPayload.ParentHash = common.Hash{8}
+
+	require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", altered))
+	require.True(t, s.envelopesCache.hasExact(uint64(block.BlockNumber), block.BlockHash))
+	require.False(t, s.responseSeenCache.Contains(block.BlockHash))
+
+	for _, response := range []*eth.ExecutionPayloadEnvelope{newPreconfResponse(t), altered} {
+		require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", response))
+		require.Equal(t, block, s.envelopesCache.get(uint64(block.BlockNumber), block.BlockHash).Payload)
+		require.True(t, s.responseSeenCache.Contains(block.BlockHash))
+	}
+}
+
+func TestOnUnsafeL2ResponseKeepsThePositionOfAReplacedEnvelope(t *testing.T) {
+	s := newResponseTestServer(t)
+	altered := newPreconfResponse(t)
+	altered.ExecutionPayload.ParentHash = common.Hash{8}
+	next := newPreconfResponse(t)
+	next.ExecutionPayload.BlockNumber++
+
+	for _, response := range []*eth.ExecutionPayloadEnvelope{altered, next, newPreconfResponse(t)} {
+		require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", response))
+	}
+	require.Equal(t, next.ExecutionPayload, s.envelopesCache.getLatestEnvelope().Payload)
+}
+
+func TestOnUnsafeL2ResponseKeepsResponseWhenTheL2NodeFails(t *testing.T) {
+	s := newResponseTestServer(t)
+	block := newPreconfResponse(t).ExecutionPayload
+	altered := newPreconfResponse(t)
+	altered.ExecutionPayload.ParentHash = common.Hash{8}
+	require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", altered))
+
+	el := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":"0x1"}`)
+		require.NoError(t, err)
+	}))
+	l2, err := rpc.NewEthClient(t.Context(), el.URL, 0)
+	require.NoError(t, err)
+	el.Close()
+	s.syncReady, s.rpc = true, &rpc.Client{L2: l2}
+
+	require.ErrorContains(
+		t, s.OnUnsafeL2Response(t.Context(), "", newPreconfResponse(t)), "failed to fetch header by hash",
+	)
+	require.Equal(t, block, s.envelopesCache.get(uint64(block.BlockNumber), block.BlockHash).Payload)
+}
+
+func TestImportPendingBlocksFromCacheWaitsForMessageHandlers(t *testing.T) {
+	s := newResponseTestServer(t)
+	block := newPreconfResponse(t).ExecutionPayload
+	require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", newPreconfResponse(t)))
+
+	// A message handler holds the mutex while it changes the cache.
+	s.mutex.Lock()
+	imported := make(chan error, 1)
+	go func() { imported <- s.ImportPendingBlocksFromCache(t.Context()) }()
+	time.Sleep(50 * time.Millisecond)
+	s.envelopesCache.remove(uint64(block.BlockNumber), block.BlockHash)
+	s.mutex.Unlock()
+
+	require.NoError(t, <-imported)
+	require.Nil(t, s.envelopesCache.getLatestEnvelope())
+}
+
+func TestOnUnsafeL2ResponseIgnoresForcedInclusionFlag(t *testing.T) {
+	s := newResponseTestServer(t)
+	response, forcedInclusion := newPreconfResponse(t), true
+	response.IsForcedInclusion = &forcedInclusion
+
+	require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", response))
+	require.False(t, s.envelopesCache.getLatestEnvelope().IsForcedInclusion)
 }
 
 type stubPreconfBlockChainSyncer struct {

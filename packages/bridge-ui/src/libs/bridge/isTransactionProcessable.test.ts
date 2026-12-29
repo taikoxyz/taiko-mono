@@ -4,10 +4,11 @@
  * is why the zero-fee manual claim entry was offered on transactions whose claim BridgeProver
  * was certain to reject.
  */
-import { getPublicClient, readContract } from '@wagmi/core';
+import { getPublicClient, getTransactionReceipt, readContract } from '@wagmi/core';
 import { concat, keccak256, numberToHex, stringToHex, zeroHash } from 'viem';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('@wagmi/core', () => ({ getPublicClient: vi.fn(), getTransactionReceipt: vi.fn(), readContract: vi.fn() }));
 vi.mock('$libs/chain', () => ({ isL2Chain: (chainId: number) => chainId === 2 }));
 vi.mock('$libs/wagmi', () => ({ config: {} }));
 
@@ -63,6 +64,9 @@ const clientWithEtnaHead = (anchor: bigint) => ({
 beforeEach(() => {
   vi.mocked(getPublicClient).mockReset();
   vi.mocked(readContract).mockReset();
+  vi.mocked(getTransactionReceipt)
+    .mockReset()
+    .mockResolvedValue({ blockNumber: BigInt(SENT_AT) } as never);
 });
 
 describe('isTransactionProcessable', () => {
@@ -84,6 +88,50 @@ describe('isTransactionProcessable', () => {
 
   it('is false when the source block is in a shape BigInt cannot read', async () => {
     await expect(isTransactionProcessable(l2ToL1({ blockNumber: 'not a number' as never }))).resolves.toBe(false);
+  });
+
+  describe('when a reorg moved the message to another block after the relayer saved it', () => {
+    const syncedTo = (blockNumber: bigint) =>
+      vi.mocked(getPublicClient).mockReturnValue(clientWithCheckpoints([blockNumber]) as never);
+    const minedIn = (blockNumber: bigint) =>
+      vi.mocked(getTransactionReceipt).mockResolvedValue({ blockNumber } as never);
+
+    it('is false until the destination has synced the later block', async () => {
+      const bridgeTx = l2ToL1({ blockNumber: numberToHex(100) });
+      minedIn(102n);
+
+      syncedTo(101n);
+      await expect(isTransactionProcessable(bridgeTx)).resolves.toBe(false);
+
+      syncedTo(102n);
+      await expect(isTransactionProcessable(bridgeTx)).resolves.toBe(true);
+    });
+
+    it('is true as soon as the destination has synced the earlier block', async () => {
+      minedIn(100n);
+      syncedTo(101n);
+
+      await expect(isTransactionProcessable(l2ToL1({ blockNumber: numberToHex(102) }))).resolves.toBe(true);
+    });
+  });
+
+  it('reads the receipt of a message once', async () => {
+    vi.mocked(getPublicClient).mockReturnValue(clientWithCheckpoints([10_868_490n]) as never);
+    const bridgeTx = l2ToL1();
+
+    await isTransactionProcessable(bridgeTx);
+    await isTransactionProcessable(bridgeTx);
+
+    expect(getTransactionReceipt).toHaveBeenCalledTimes(1);
+  });
+
+  it('is null while the receipt cannot be read, and settles once it can', async () => {
+    vi.mocked(getPublicClient).mockReturnValue(clientWithCheckpoints([10_868_490n]) as never);
+    vi.mocked(getTransactionReceipt).mockRejectedValueOnce(new Error('rate limited'));
+    const bridgeTx = l2ToL1();
+
+    await expect(isTransactionProcessable(bridgeTx)).resolves.toBe(null);
+    await expect(isTransactionProcessable(bridgeTx)).resolves.toBe(true);
   });
 
   describe('L2 to L1', () => {

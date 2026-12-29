@@ -3,10 +3,14 @@
 use std::time::Instant;
 
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
+use alloy_primitives::B256;
+use alloy_rpc_types_engine::INVALID_PAYLOAD_ATTRIBUTES_ERROR;
 use driver::{PreconfPayload, PreconfSubmissionOutcome};
+use rpc::RpcClientError;
 use tracing::{debug, info, warn};
 
 use crate::{
+    cache::EnvelopeCache,
     codec::{WhitelistExecutionPayloadEnvelope, decompress_tx_list},
     error::{Result, WhitelistPreconfirmationDriverError},
     metrics::WhitelistPreconfirmationDriverMetrics,
@@ -15,7 +19,7 @@ use crate::{
 use super::WhitelistPreconfirmationImporter;
 
 /// Build the driver payload from a whitelist envelope.
-fn driver_payload_from_envelope(
+pub(super) fn driver_payload_from_envelope(
     envelope: &WhitelistExecutionPayloadEnvelope,
 ) -> Result<TaikoPayloadAttributes> {
     let compressed_tx_list = envelope.execution_payload.transactions.first().ok_or_else(|| {
@@ -26,7 +30,6 @@ fn driver_payload_from_envelope(
     Ok(crate::payload::build_driver_payload(
         &envelope.execution_payload,
         tx_list,
-        envelope.parent_beacon_block_root,
         envelope.is_forced_inclusion.unwrap_or(false),
         envelope.signature.unwrap_or([0u8; 65]),
     ))
@@ -36,7 +39,7 @@ impl WhitelistPreconfirmationImporter {
     /// Attempt to import cached envelopes if sync is ready.
     pub(crate) async fn maybe_import_from_cache(&mut self) -> Result<()> {
         self.refresh_sync_ready().await?;
-        if !self.sync_ready || self.cache.is_empty() {
+        if !self.sync_ready || self.state.lock_pending().await.is_empty() {
             return Ok(());
         }
 
@@ -57,18 +60,19 @@ impl WhitelistPreconfirmationImporter {
             // (`block_number <= head_l1_origin` stays rejected at ingress). An unwritten origin
             // means no confirmed boundary yet (genesis cold start).
             let head_l1_origin_block_id = self.head_l1_origin_block_id().await?.unwrap_or(0);
-            let hashes = self.cache.sorted_hashes_by_block_number();
+            let hashes = self.state.lock_pending().await.sorted_hashes_by_block_number();
 
             for hash in hashes {
-                let Some(entry) = self.cache.get(&hash).cloned() else {
+                let mut pending = self.state.lock_pending().await;
+                let Some(entry) = pending.get(&hash).cloned() else {
                     continue;
                 };
-                match self.try_import_cached(&entry, head_l1_origin_block_id).await {
+                match self.try_import_cached(&mut pending, &entry, head_l1_origin_block_id).await {
                     Ok(true) => {
                         WhitelistPreconfirmationDriverMetrics::inc_cache_import_result(
                             "progressed",
                         );
-                        self.cache.remove(&hash);
+                        pending.remove(&hash);
                         progressed = true;
                     }
                     Ok(false) => {
@@ -94,14 +98,15 @@ impl WhitelistPreconfirmationImporter {
                                 error = %err,
                                 "dropping cached whitelist preconfirmation payload after invalid import"
                             );
-                            self.cache.remove(&hash);
+                            pending.remove(&hash);
+                            self.state.remove_recent(&entry).await;
                             progressed = true;
                         }
                         CachedImportDisposition::Propagate => {
                             WhitelistPreconfirmationDriverMetrics::inc_cache_import_result(
                                 "fatal_error",
                             );
-                            self.update_pending_cache_gauge();
+                            Self::update_pending_cache_gauge(&pending);
                             return Err(err);
                         }
                     },
@@ -113,13 +118,14 @@ impl WhitelistPreconfirmationImporter {
             }
         }
 
-        self.update_pending_cache_gauge();
+        Self::update_pending_cache_gauge(&*self.state.lock_pending().await);
         Ok(())
     }
 
     /// Try to import one cached envelope against the pass-level confirmed boundary.
     async fn try_import_cached(
         &mut self,
+        pending: &mut EnvelopeCache,
         envelope: &WhitelistExecutionPayloadEnvelope,
         head_l1_origin_block_id: u64,
     ) -> Result<bool> {
@@ -144,7 +150,7 @@ impl WhitelistPreconfirmationImporter {
                 block_hash = %block_hash,
                 "dropping already-inserted whitelist preconfirmation payload"
             );
-            self.state.retire_reached_gossip(&block_hash).await;
+            self.record_reached_block(pending, &block_hash).await;
             return Ok(true);
         }
 
@@ -184,22 +190,6 @@ impl WhitelistPreconfirmationImporter {
             if submit_result.is_ok() { "success" } else { "failure" },
             submit_start.elapsed().as_secs_f64(),
         );
-        if let Err(driver::DriverError::PreconfInjectionFailed {
-            source:
-                driver::sync::error::EngineSubmissionError::PayloadBlockHashMismatch { actual, .. },
-            ..
-        }) = &submit_result
-        {
-            // The envelope does not build the block whose hash it carries, so the block was not
-            // inserted; stop re-serving the envelope to peers.
-            warn!(
-                block_number,
-                envelope_block_hash = %block_hash,
-                built_block_hash = %actual,
-                "envelope hash mismatches built block; purging envelope"
-            );
-            self.state.remove_recent(&block_hash).await;
-        }
         match submit_result? {
             PreconfSubmissionOutcome::Inserted { block_hash: inserted_block_hash } => {
                 if inserted_block_hash == block_hash {
@@ -220,15 +210,15 @@ impl WhitelistPreconfirmationImporter {
                         inserted_block_hash = %inserted_block_hash,
                         "operator-signed envelope hash mismatches inserted block; purging envelope"
                     );
-                    self.state.remove_recent(&block_hash).await;
+                    self.state.remove_recent(envelope).await;
                 }
                 self.state.record_inserted_block(block_number);
-                self.state.retire_reached_gossip(&inserted_block_hash).await;
+                self.record_reached_block(pending, &inserted_block_hash).await;
             }
             PreconfSubmissionOutcome::AlreadyMaterialized {
                 block_hash: materialized_block_hash,
             } => {
-                self.state.retire_reached_gossip(&materialized_block_hash).await;
+                self.record_reached_block(pending, &materialized_block_hash).await;
                 if materialized_block_hash == block_hash {
                     debug!(
                         block_number,
@@ -242,7 +232,7 @@ impl WhitelistPreconfirmationImporter {
                         materialized_block_hash = %materialized_block_hash,
                         "operator-signed envelope hash mismatches materialized block; purging envelope"
                     );
-                    self.state.remove_recent(&block_hash).await;
+                    self.state.remove_recent(envelope).await;
                 }
             }
             PreconfSubmissionOutcome::Stale => {
@@ -255,6 +245,13 @@ impl WhitelistPreconfirmationImporter {
         }
 
         Ok(true)
+    }
+
+    /// Drop the pending gossip of a block on this node's chain and the older cached blocks that it
+    /// supersedes.
+    async fn record_reached_block(&self, pending: &mut EnvelopeCache, hash: &B256) {
+        self.state.retire_reached_gossip(hash).await;
+        pending.remove_older_siblings(hash);
     }
 }
 
@@ -304,6 +301,13 @@ fn classify_cached_driver_error(err: &driver::DriverError) -> CachedImportDispos
             EngineSubmissionError::EngineSyncing(_) |
             EngineSubmissionError::MissingPayloadId |
             EngineSubmissionError::MissingInsertedBlock(_) => CachedImportDisposition::Defer,
+            EngineSubmissionError::Rpc(RpcClientError::Rpc(err))
+                if err.as_error_resp().is_some_and(|resp| {
+                    resp.code == i64::from(INVALID_PAYLOAD_ATTRIBUTES_ERROR)
+                }) =>
+            {
+                CachedImportDisposition::Drop
+            }
             _ => CachedImportDisposition::Propagate,
         },
         _ => CachedImportDisposition::Propagate,

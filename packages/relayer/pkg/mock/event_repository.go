@@ -170,7 +170,6 @@ func (r *EventRepository) FindAllByAddress(
 
 		if data.Owner == opts.Address.Hex() {
 			appendToSlice(events, *e)
-			break
 		}
 	}
 

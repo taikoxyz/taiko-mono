@@ -178,11 +178,7 @@ fn validate_anchor_numbers(
         parent_anchor = anchor;
     }
 
-    if !is_forced_inclusion && highest_anchor <= parent_anchor_block_number {
-        return false;
-    }
-
-    true
+    is_forced_inclusion || highest_anchor > parent_anchor_block_number
 }
 
 /// Ensure each block's gas limit respects both the per-block delta and absolute bounds.

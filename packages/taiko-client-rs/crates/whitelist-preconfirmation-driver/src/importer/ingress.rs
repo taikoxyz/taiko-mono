@@ -48,7 +48,8 @@ pub(super) fn is_stale_at_confirmed_tip(block_number: u64, confirmed_tip: Option
     confirmed_tip.is_some_and(|tip| block_number <= tip)
 }
 
-/// A response is signed only over its block hash, so it cannot replace a payload or mark EOS.
+/// A response is signed only over its block hash, so it cannot replace a payload, mark EOS or set
+/// the forced inclusion flag.
 pub(super) async fn store_admitted_envelope(
     cache: &mut EnvelopeCache,
     state: &SharedPreconfState,
@@ -66,7 +67,11 @@ pub(super) async fn store_admitted_envelope(
                 state.record_end_of_sequencing(epoch, hash).await;
             }
         }
-        IngressSource::Response => cache.insert_response(envelope),
+        IngressSource::Response => {
+            let mut envelope = Arc::unwrap_or_clone(envelope);
+            envelope.is_forced_inclusion = None;
+            cache.insert_response(Arc::new(envelope));
+        }
     }
 }
 
@@ -116,8 +121,9 @@ impl WhitelistPreconfirmationImporter {
         }
 
         let eos_epoch = self.end_of_sequencing_epoch(&envelope, ingress_source);
-        store_admitted_envelope(&mut self.cache, &self.state, envelope, source, eos_epoch).await;
-        self.update_pending_cache_gauge();
+        let mut pending = self.state.lock_pending().await;
+        store_admitted_envelope(&mut pending, &self.state, envelope, source, eos_epoch).await;
+        Self::update_pending_cache_gauge(&pending);
     }
 
     /// Return the beacon epoch of the envelope timestamp when `end_of_sequencing` is set.
@@ -215,7 +221,7 @@ impl WhitelistPreconfirmationImporter {
                 source,
                 "refusing to serve stale whitelist preconfirmation envelope"
             );
-            self.state.remove_recent(&hash).await;
+            self.state.remove_recent(&envelope).await;
             return Ok(None);
         }
 
@@ -288,7 +294,9 @@ impl WhitelistPreconfirmationImporter {
         })?;
 
         let end_of_sequencing = self
-            .cache
+            .state
+            .lock_pending()
+            .await
             .get(&hash)
             .and_then(|envelope| envelope.end_of_sequencing)
             .filter(|&enabled| enabled);

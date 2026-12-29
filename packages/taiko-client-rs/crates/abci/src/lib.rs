@@ -41,7 +41,7 @@ pub use genesis::GenesisDoc;
 pub use l1::{L1Source, RpcL1Source};
 pub use metrics::AbciMetrics;
 pub use rules::HeaderInputs;
-pub use server::{ListenAddr, SAFETY_HALT_EXIT_CODE, ServerError, serve, serve_with};
+pub use server::{SAFETY_HALT_EXIT_CODE, ServerError, serve, serve_with};
 pub use store::{AppState, FallbackReason, Signers, Store, TrustRoot};
 pub use switch::l2_signal_service_address;
 pub use types::{GenerationRecord, GenesisRecord};

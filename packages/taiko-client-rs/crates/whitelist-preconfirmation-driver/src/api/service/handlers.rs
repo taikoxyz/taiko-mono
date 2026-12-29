@@ -104,8 +104,11 @@ impl WhitelistApi for WhitelistApiService {
         let driver_payload =
             self.driver_payload_from_request(&data, is_forced_inclusion, prev_randao, [0u8; 65])?;
         let submission_outcome = self
-            .event_syncer
-            .submit_preconfirmation_payload(PreconfPayload::new(driver_payload, data.parent_hash))
+            .state
+            .insert_local_block(&data.parent_hash, async {
+                let payload = PreconfPayload::new(driver_payload, data.parent_hash);
+                Ok(self.event_syncer.submit_preconfirmation_payload(payload).await?)
+            })
             .await?;
         let bound_block_hash = match submission_outcome {
             PreconfSubmissionOutcome::Inserted { block_hash } |
@@ -211,16 +214,11 @@ impl WhitelistApi for WhitelistApiService {
                 ))
             })?;
             self.state.record_end_of_sequencing(epoch, block_hash).await;
-            if let Err(err) = self
-                .eos_notification_tx
-                .send(EndOfSequencingNotification { current_epoch: epoch, end_of_sequencing: true })
-            {
-                warn!(
-                    error = %err,
-                    current_epoch = epoch,
-                    "failed to deliver end-of-sequencing websocket notification"
-                );
-            }
+            // Sending fails only while no websocket client is connected.
+            let _ = self.eos_notification_tx.send(EndOfSequencingNotification {
+                current_epoch: epoch,
+                end_of_sequencing: true,
+            });
         }
 
         crate::metrics::WhitelistPreconfirmationDriverMetrics::observe_build_preconf_block_duration(
