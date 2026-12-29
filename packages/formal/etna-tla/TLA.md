@@ -3052,6 +3052,62 @@ persistence, wall-clock deadline or on-chain inclusion is established.
 The [live host comparison](#what-happens-when-the-worker-refuses-even-one-block)
 keeps its single SGX task when staged against the newer client.
 
+### When can the lander start a small batch?
+
+Run the [comparison](alignment/runner_loop.py) with the
+[Rust prerequisites](#compare-anchor-checkpoint-and-backpressure-decisions-with-the-rust-app).
+
+```sh
+python3 alignment/runner_loop.py "$TLA2TOOLS_JAR" --collection --traces
+```
+
+At second 0 the Inbox checkpoint is 1 and CometBFT reports a tip of 3.
+The [test](alignment/collection.rs) configures a minimum of four blocks
+and a maximum collection wait of 25 seconds. Each case calls
+`Runner::run` once on a paused clock, with a regular poll every 10 or 20
+seconds. The table shows when the runner asks for a proof. The test
+provider and sender finish within the same clock tick. The last poll
+observes the new checkpoint and no further work.
+
+| Mode | What the second poll sees                                             | 10 s polls | 20 s polls |
+| ---: | --------------------------------------------------------------------- | ---------: | ---------: |
+|    0 | The tip grew to 4. Three blocks are available.                        |       25 s |       25 s |
+|    1 | The tip grew to 5. Four blocks are available.                         |       10 s |       20 s |
+|    2 | The status request fails once at the original checkpoint.             |       25 s |       40 s |
+|    3 | A rival landed height 2, then the status request fails.               |       45 s |       65 s |
+|    4 | CometBFT temporarily reports a tip equal to the checkpoint.           |       45 s |       65 s |
+|    5 | The generation changed at height 1 and status is unavailable.         |       45 s |       65 s |
+|    6 | The checkpoint hash changed for one poll while status is unavailable. |       45 s |       65 s |
+|    7 | Two consecutive status requests fail.                                 |       40 s |       70 s |
+
+For mode 2 with a 20-second interval, the collection deadline is second 25. The failed poll at second 20 starts a
+[retry delay](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L110-L140)
+of 20 seconds. The next poll sees an expired wait and starts work at
+second 40. A second consecutive failure in mode 7 adds the capped
+30-second delay. `max_wait` bounds collection while the sources
+respond. It gives no upper bound on retries or settlement latency.
+
+To check a timer reset, compare modes 2 and 6. In both runs the
+checkpoint at the first and third polls is identical. The client
+[reconciles the checkpoint](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L148)
+before reading status. The intervening hash in mode 6 clears the
+[stored wait](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L309-L319)
+even though that status read fails. The next successful poll starts
+[a fresh wait](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L193-L208).
+The fixture supplies these snapshots and status replies directly.
+It does not generate an L1 reorg or roll back any finalized state.
+
+[CollectionTrace](alignment/CollectionTrace.tla) exports all 16 inputs.
+Only `mode` and `period` from eight of them enter the Rust test.
+Rust chooses the complementary eight. In each row, `now` is the poll
+time in seconds. `l1` is the L1 block number and `changed` compares
+the checkpoint block hash with the initial hash. `available = 0` tags
+a failed status read, with 0 as the placeholder for `tip`. The final
+five fields count block reads, proof calls, proved blocks and sender
+calls, then give the closing checkpoint height. The progress check
+assumes continued polling, the specified recoveries and successful
+proof and landing calls.
+
 ### When does the lander retry on its own?
 
 Run [the loop comparison](alignment/runner_loop.py) with the

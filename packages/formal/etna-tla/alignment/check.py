@@ -31,6 +31,7 @@ PROGRESS = {
     "PromotionTrace": "PromotionProgress",
     "KeyRetryTrace": "RetryProgress",
     "RunnerLoopTrace": "LoopProgress",
+    "CollectionTrace": "CollectionProgress",
     "ProofSuccessTrace": "SuccessProgress",
     "HostRestartTrace": "HostProgress",
     "SameBlockTrace": "BlockProgress",

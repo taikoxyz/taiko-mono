@@ -33,6 +33,11 @@ submits both tasks again. If both tasks finished and the transaction
 reverted, the lander reuses both results. A competing landing halfway
 through the batch leaves the original range intact in either case.
 
+**How long can a small batch wait?** In the [collection test](TLA.md#when-can-the-lander-start-a-small-batch),
+a healthy runner wakes at the 25-second deadline. A failed status call at
+second 20 delays the next poll to second 40. If the checkpoint also
+changed, a fresh 25-second wait starts at that poll.
+
 **When will it retry on its own?** In the [continuous polling test](TLA.md#when-does-the-lander-retry-on-its-own),
 the second job fails three times. The runner waits 10, 20 and 30 seconds
 after the failures. If the provider stays silent, each five-second deadline

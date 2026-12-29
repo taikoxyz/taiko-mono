@@ -28,7 +28,7 @@ class SensitivityTest(unittest.TestCase):
                 source = (check.HERE / f"{module}.tla").read_text()
                 changes = list(sensitivity.progress_changes(module))
                 counts = {"ProofSuccessTrace": 3, "HostRestartTrace": 3, "SameBlockTrace": 5,
-                          "PendingTrace": 5}
+                          "PendingTrace": 5, "CollectionTrace": 3}
                 self.assertEqual(len(changes), counts.get(module, 1))
                 for i, (_, old, new) in enumerate(changes):
                     mutated = edit(source, old, new)

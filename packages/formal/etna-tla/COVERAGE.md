@@ -280,6 +280,14 @@ on retry. A reverted transaction leads to a resend using the stored
 pair. This comparison uses a local HTTP fixture and opaque proof bytes.
 It does not establish that a worker can produce either proof.
 
+The [collection test](TLA.md#when-can-the-lander-start-a-small-batch)
+uses the same lander with two polling intervals. At `7de6b358ee`,
+`ced0cb0a23` and `74deb43413`, eight TLC inputs produce 44 polls.
+Rust chooses eight more inputs with 42 polls. TLC rejects 551 altered
+histories per revision. The check includes the poll after landing.
+Keeping the deadline across a temporary status failure and resetting it
+on a checkpoint change produce different poll times.
+
 The [continuous polling test](TLA.md#when-does-the-lander-retry-on-its-own)
 separates provider timeouts from the runner's retry delay. At both
 `7de6b358ee` and `ced0cb0a23`, TLC supplies 4 histories with 28 polls and
@@ -437,6 +445,7 @@ A syntax error, a timeout or a different violation fails the check.
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
 | ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
+| CollectionTrace      |      12 | Carry the wait into a new generation         | `CollectionOrder`  |
 | RunnerLoopTrace      |      12 | Start the retry delay before the timeout     | `LoopOrder`        |
 | RemoteArchiveTrace   |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
 | ChargeTrace          |       6 | Count a held vote in the successor           | `ChargeOrder`      |
@@ -453,14 +462,14 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 227 changes exercise 31 projections. The 33 baseline runs include
+These 239 changes exercise 32 projections. The 34 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-Twenty-two additional checks target progress. Ten remove weak fairness
-across eight trace modules, including both replay policies. Twelve keep
+Twenty-five additional checks target progress. Eleven remove weak fairness
+across nine trace modules, including both replay policies. Fourteen keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -468,6 +477,8 @@ pending pool, rechecking after a refusal, execution of the second
 transaction in a block or retry after a failed receipt.
 For a pending rival, four probes disable a repeated estimate, a fresh
 send after removal, retirement after mining or the next idle poll.
+For collection, two probes stop the runner on its first error or before
+the first idle poll after landing.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

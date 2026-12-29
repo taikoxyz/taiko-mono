@@ -43,6 +43,7 @@ import withdrawal
 # cannot earn credit against a baseline missing one of its schedules.
 BASELINES = {
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
+    "CollectionTrace": (runner_loop.CollectionRow, runner_loop.collection_index),
     "ProofPairTrace": (proof_pair.Row, proof_pair.index),
     "SameBlockTrace": (same_block.Row, same_block.group),
     "PendingTrace": (pending.Row, pending.index),
@@ -79,6 +80,24 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "CollectionTrace": ("Collection", "CollectionOrder", (
+        ("reset the timer at the first L1 advance", "<<Generation,Height,HashChanged>>",
+         "<<Generation,Height,HashChanged,Bit(Changed)>>"),
+        ("keep the age across generations", "<<Generation,Height,HashChanged>>",
+         "<<Height,HashChanged>>"),
+        ("ignore a changed checkpoint hash", "<<Generation,Height,HashChanged>>",
+         "<<Generation,Height>>"),
+        ("reconcile only on a successful status", "IF waiting.id = Id", r"IF Outage \/ waiting.id = Id"),
+        ("clear the wait on a temporary error", "Outage -> prior", "Outage -> Empty"),
+        ("retain the age across an empty backlog", "count = 0 \\/ due", "due"),
+        ("miss the minimum by one block", "count >= 4", "count > 4"),
+        ("wake after a whole interval", "Min(period,started+25-now)", "period"),
+        ("cap an error retry at the collection deadline", "Outage -> delay",
+         "Outage -> IF now < 25 THEN Min(delay,25-now) ELSE delay"),
+        ("exceed the retry cap", "Min(2*delay,30)", "2*delay"),
+        ("read blocks before the deadline", "Tip,size,Bit(due)", "Tip,count,Bit(due)"),
+        ("retry the idle poll at the old delay", "waiting' = Empty -> period", "waiting' = Empty -> delay"),
+    )),
     "RunnerLoopTrace": ("RunnerLoop", "LoopOrder", (
         ("start backoff before the deadline", "due + spent +", "due +"),
         ("hide time spent inside the provider", "frontier',spent,", "frontier',0,"),
@@ -444,6 +463,7 @@ FAIRNESS = {
     "PromotionTrace": "WF_promotionVars(PromotionNext)",
     "KeyRetryTrace": "WF_retryVars(RetryNext)",
     "RunnerLoopTrace": "WF_loopVars(LoopNext)",
+    "CollectionTrace": "WF_vars(Poll)",
     "ProofSuccessTrace": "WF_successVars(SuccessNext)",
     "HostRestartTrace": "WF_hostVars(HostNext)",
     "SameBlockTrace": "WF_blockVars(BlockNext)",
@@ -458,6 +478,11 @@ def progress_changes(module):
         yield "never restore within deadline", r'/\ phase \in {"down","offline"}', (
             r'/\ (phase = "down" \/ (phase = "offline" /\ mode = 3))')
         yield "never resubmit after timeout", r'/\ phase = "expired"', r'/\ FALSE'
+    if module == "CollectionTrace":
+        yield "never resume after the first error", r"/\ ~Done /\ UNCHANGED", (
+            r"/\ ~Done /\ (delay = period) /\ UNCHANGED")
+        yield "skip the first idle poll", r"/\ ~Done /\ UNCHANGED", (
+            r"/\ ~Done /\ settled = 0 /\ UNCHANGED")
     if module == "PendingTrace":
         yield "skip a second refusal", r'/\ phase = "estimate"', r'/\ phase = "estimate" /\ (pool[2] = 0 \/ covered = 0)'
         yield "never send after removal", r'/\ result = "ok"', r'/\ FALSE'
