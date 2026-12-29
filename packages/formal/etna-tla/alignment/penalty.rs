@@ -53,6 +53,81 @@ fn last_commit_uses_rpc_order() -> Result<()> {
     Ok(())
 }
 
+// verify starts from zero consecutive misses at first-1. A later signature
+// can reset this counter, so the value at the stop alone is insufficient.
+async fn check_prefix(
+    first: u64,
+    stop: u64,
+    target: usize,
+    seat: u8,
+    mut read: impl AsyncFnMut(u64) -> Result<(bool, bool, u16)>,
+) -> Result<()> {
+    let mut early = None;
+    let mut prior: Option<u64> = None;
+    for h in first - 1..=stop {
+        let (missed, bit, count) = read(h).await?;
+        let count = u64::from(count);
+        ensure!(
+            missed == bit && bit == (count > 0) && (!bit || prior.is_none_or(|n| count == n + 1)),
+            "inconsistent node {target} seat {seat} at {h}: \
+             missed={missed}, bit={bit}, count={count}, prior={prior:?}"
+        );
+        if missed {
+            early.get_or_insert((h, count));
+        }
+        prior = Some(count);
+    }
+    if let Some((h, count)) = early {
+        anyhow::bail!(
+            "node {target} seat {seat} missed a vote before the planned stop at {stop}. \
+             Miss count {count} at {h} (commit {}). Please rerun with a clean prefix.",
+            h - 1
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn pre_outage_history() -> Result<()> {
+    for (first, stop) in [(117, 117), (225, 225), (225, 226)] {
+        // A miss at STOP+1 belongs to the outage experiment, including a
+        // delayed final precommit. Only inspect the already committed prefix.
+        let mut read = Vec::new();
+        check_prefix(first, stop, 5, 3, async |h| {
+            read.push(h);
+            let missed = h == stop + 1;
+            Ok((missed, missed, u16::from(missed)))
+        })
+        .await?;
+        assert_eq!(read, (first - 1..=stop).collect::<Vec<_>>());
+    }
+    for early in 224..=226 {
+        let error = check_prefix(225, 226, 5, 3, async |h| {
+            // A single miss at H224 or H225 is already reset at H226.
+            let missed = h == early;
+            Ok((missed, missed, u16::from(missed)))
+        })
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains(&format!("at {early}")));
+        assert!(error.to_string().contains("rerun"));
+    }
+    // An early miss must not mask a later mismatch, including a counter
+    // that failed to advance on a second consecutive miss.
+    for bad in
+        [(true, false, 0), (false, true, 1), (false, false, 1), (true, true, 0), (true, true, 1)]
+    {
+        let error = check_prefix(225, 226, 5, 3, async |h| {
+            Ok(if h == 224 { (true, true, 1) } else { bad })
+        })
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("inconsistent"));
+        assert!(!error.to_string().contains("rerun"));
+    }
+    Ok(())
+}
+
 struct Run {
     sets: Committees,
     params: StakingParams,
@@ -89,9 +164,36 @@ impl Run {
         self.sets.bonds[self.target - 2]
     }
 
-    async fn drive(&self, net: &mut Devnet, hold: Duration) -> Result<()> {
+    async fn before_stop(&self, net: &Devnet) -> Result<()> {
         let (first, _) = self.window();
         peers(net, first, self.stop).await?;
+        let seat = self.target_bond().seat;
+        let store = Store::new(net.app_data_dir(0));
+        let state = |h| -> Result<AppState> {
+            let state = store.load_at(h)?.with_context(|| format!("pre-outage state {h}"))?;
+            assert_eq!((state.last_height, state.parent.number), (h, h));
+            Ok(state)
+        };
+        let el = net.l2_provider(0);
+        check_prefix(first, self.stop, self.target, seat, async |h| {
+            // H commits the vote for H-1, signed by the set queued at H-3.
+            let previous = state(h - 3)?;
+            let parent = state(h - 1)?;
+            let block =
+                el.get_block_by_number(BlockNumberOrTag::Number(h)).await?.context("EL block")?;
+            assert_eq!(block.header.hash, state(h)?.parent.hash);
+            assert_eq!(block.header.parent_hash, parent.parent.hash);
+            let bitmap = decode_extra_data(&block.header.extra_data)?.miss_bitmap;
+            let (missed, bit) =
+                self.misses(net, &parent, &previous.next_validators, bitmap).await?;
+            let at = BlockId::hash_canonical(block.header.hash);
+            Ok((missed, bit, self.sets.staking.miss_count(seat, at).await?))
+        })
+        .await
+    }
+
+    async fn drive(&self, net: &mut Devnet, hold: Duration) -> Result<()> {
+        self.before_stop(net).await?;
         net.node_stop(self.target).await;
         self.drive_offline(net, hold).await
     }

@@ -1566,6 +1566,13 @@ intermediate L1 checkpoint schedule.
 
 The [Rust fixture](alignment/penalty.rs) takes only the stop height
 from TLC. Two fresh networks choose the stops in Rust for reverse replay.
+Before stopping the selected node, the fixture checks its miss counter
+at each committed height from 224 through the stop. A late precommit
+can leave a nonzero counter even while the node is online. The next
+vote can [reset it](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer2/etna/EtnaStaking.sol#L523-L542)
+before the stop. If the initial history contains a miss, rerun the
+comparison to obtain the clean prefix these schedules require.
+
 At every height 225–388 the fixture checks the parent's canonical commit,
 looks up absent keys at the parent EL hash, reconstructs the entire bitmap
 and checks the live bond, counter, snapshot words, signing sets and
@@ -1851,10 +1858,9 @@ It does not execute an L1 vote, verify a signal proof or simulate each
 intervening block.
 
 **Read the second message and bond 0 together.** At m−1 withdrawal is
-too early. If message 2 arrives first, the controller requires execution
-
-1. The bridge records `RETRIABLE` and the controller stays at zero.
-   After message 1 succeeds, order within m matters.
+too early. If message 2 arrives first, the controller is still waiting
+for message 1. The bridge records `RETRIABLE` and the controller stays
+at zero. After message 1 succeeds, order within m matters.
 
 | Modes (10%, 100%) | Delivery and withdrawal order                     | Message 2 | Last execution | Withdrawal in tenths |
 | ----------------- | ------------------------------------------------- | --------- | -------------: | -------------------- |

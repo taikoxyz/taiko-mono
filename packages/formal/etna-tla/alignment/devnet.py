@@ -382,6 +382,7 @@ def build(client):
     executable = build_test(client, "abci", "formal_devnet")
     for test in ("takeover::commit_requires_distinct_weighted_quorum",
                  "takeover::penalty::last_commit_uses_rpc_order",
+                 "takeover::penalty::pre_outage_history",
                  "takeover::delivery::requires_stable_successor_receipt"):
         if "1 passed" not in run([executable, "--exact", test], client):
             raise SystemExit(f"Missing commit check {test}")

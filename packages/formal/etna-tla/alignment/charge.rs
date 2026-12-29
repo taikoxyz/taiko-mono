@@ -59,7 +59,7 @@ async fn decision(
 }
 
 async fn drive(net: &mut Devnet, run: &Run, hold: Duration, direct: bool) -> Result<Observation> {
-    peers(net, run.window().0, STOP).await?;
+    run.before_stop(net).await?;
     let members = net.cmt(0).signing_set(STOP).await?;
     let next = net.cmt(0).signing_set(STOP + 1).await?;
     assert_eq!(members, run.sets.candidate);
