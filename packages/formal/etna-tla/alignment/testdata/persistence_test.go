@@ -78,7 +78,7 @@ func withDiskStores(t *testing.T, dir string, run func(d diskStores)) {
 	defer func() { require.NoError(t, db.Close()) }()
 	states := sm.NewStore(open("state"), sm.StoreOptions{})
 	defer func() { require.NoError(t, states.Close()) }()
-	blocks := store.NewBlockStore(open("block"))
+	blocks := store.NewBlockStore(open("blockstore"))
 	defer func() { require.NoError(t, blocks.Close()) }()
 	client := abcicli.NewLocalClient(nil, kvstore.NewApplication(db))
 	app := &diskApp{
@@ -203,13 +203,17 @@ func (history diskHistory) read(t *testing.T, d diskStores) []int64 {
 	return []int64{app, d.blocks.Height(), h, persisted}
 }
 
-func persistenceTrace(t *testing.T, initial, target, cut int64, observe func([]int64)) [][]int64 {
+const persistenceChain = "persistence"
+
+func persistenceTrace(t *testing.T, initial, target, cut int64, observe func([]int64),
+	snapshot func(*testing.T, string, diskHistory, *types.GenesisDoc),
+) [][]int64 {
 	dir := t.TempDir()
 	validator := types.NewMockPV()
 	pub, err := validator.GetPubKey()
 	require.NoError(t, err)
 	gen := &types.GenesisDoc{
-		ChainID: "persistence", GenesisTime: time.Unix(1600000000, 0).UTC(), InitialHeight: initial,
+		ChainID: persistenceChain, GenesisTime: time.Unix(1600000000, 0).UTC(), InitialHeight: initial,
 		Validators: []types.GenesisValidator{{PubKey: pub, Power: 1}},
 	}
 
@@ -281,6 +285,10 @@ func persistenceTrace(t *testing.T, initial, target, cut int64, observe func([]i
 		}
 		record(d, 5, 0, 0)
 	})
+	// Give the launcher a copy before either direct restart reopens the stores.
+	if snapshot != nil {
+		snapshot(t, dir, history, gen)
+	}
 	for event := int64(7); event <= 8; event++ {
 		withDiskStores(t, dir, func(d diskStores) {
 			if event == 7 {
@@ -323,7 +331,7 @@ func TestEtnaPersistence(t *testing.T) {
 		require.Contains(t, pairs, [2]int64{c[0], c[1]})
 		require.True(t, c[2] >= 1 && c[2] <= 5, "invalid cut %d", c[2])
 		t.Run(fmt.Sprint(c), func(t *testing.T) {
-			rows := persistenceTrace(t, c[0], c[1], c[2], nil)
+			rows := persistenceTrace(t, c[0], c[1], c[2], nil, nil)
 			data, err := json.Marshal(rows)
 			require.NoError(t, err)
 			fmt.Println("ETNA " + string(data))

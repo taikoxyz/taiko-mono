@@ -5,13 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
 
 	abcicli "github.com/cometbft/cometbft/abci/client"
 	abci "github.com/cometbft/cometbft/abci/types"
-	"github.com/cometbft/cometbft/crypto/secp256k1eth"
-	"github.com/cometbft/cometbft/privval"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,13 +31,11 @@ func (s *promotionStatus) Query(_ context.Context, req *abci.RequestQuery) (*abc
 }
 
 func promotionTrace(t *testing.T, initial, target, poll, cut int64) [][]int64 {
-	signer := privval.NewFilePV(secp256k1eth.GenPrivKey(), "", "")
-	signer.LastSignState.Height = target
-	record := filepath.Join(t.TempDir(), "validator-key")
+	launch := newPromotionLaunch(t, target)
 	var rows [][]int64
 	// Poll inside the actual write callbacks. Polling at Commit still
 	// permits the consensus save to complete before the cold restart.
-	persistenceTrace(t, initial, target, cut, func(disk []int64) {
+	direct := persistenceTrace(t, initial, target, cut, func(disk []int64) {
 		event, head, block, state := disk[3], disk[4], disk[5], disk[6]
 		if head == 0 {
 			head = initial - 1
@@ -49,12 +44,12 @@ func promotionTrace(t *testing.T, initial, target, poll, cut int64) [][]int64 {
 			rows = append(rows, []int64{initial, target, poll, cut, step, head, block, state, gate, result, replayed})
 		}
 		check := func(step int64) {
-			require.NoFileExists(t, record)
+			require.NoFileExists(t, launch.marker)
 			app := &promotionStatus{t: t, head: head, phase: "catching_up"}
-			require.NotEmpty(t, keyMustWait(app, signer, record))
+			require.NotEmpty(t, keyMustWait(app, launch.signer, launch.marker))
 			app.phase = "ready"
 			var gate int64 = 1
-			if keyMustWait(app, signer, record) == "" {
+			if keyMustWait(app, launch.signer, launch.marker) == "" {
 				gate = 2
 			}
 			require.Equal(t, 2, app.queries)
@@ -77,7 +72,8 @@ func promotionTrace(t *testing.T, initial, target, poll, cut int64) [][]int64 {
 			require.Equal(t, []int64{0, 0, 0}, disk[10:13], "promotion repeated an app call")
 			emit(8, 0, disk[8], disk[9])
 		}
-	})
+	}, launch.snapshot)
+	launch.compare(t, direct[len(direct)-3:])
 	return rows
 }
 

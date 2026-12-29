@@ -105,6 +105,15 @@ def apply_replay(work, env, stock, patch):
     print(f"Experimental v0.40.1 with CometBFT #{number} replay.go only", flush=True)
 
 
+def stage_fixtures(work):
+    names = ("persistence_test.go", "promotion_test.go", "launch_test.go")
+    for name in names:
+        if os.path.lexists(work / name):
+            raise SystemExit(f"Launcher already provides {name}")
+    for name in names:
+        shutil.copyfile(HERE / "testdata" / name, work / name)
+
+
 def stage(work, revision, env, patch):
     archive = subprocess.check_output(
         ["git", "archive", "--format=zip", f"{revision}:packages/taiko-client-rs/tools/etna-comet"],
@@ -115,10 +124,7 @@ def stage(work, revision, env, patch):
     stock = stock_consensus(work, "--pin-only")
     if patch:
         apply_replay(work, env, stock, patch)
-    for name in ("persistence_test.go", "promotion_test.go"):
-        if (work / name).exists():
-            raise SystemExit(f"Launcher already provides {name}")
-        shutil.copyfile(HERE / "testdata" / name, work / name)
+    stage_fixtures(work)
     run(["go", "test", "-c", "-mod=readonly", "-buildvcs=false", "-o", "disk.test", "."],
         work, env=env, timeout=300)
 

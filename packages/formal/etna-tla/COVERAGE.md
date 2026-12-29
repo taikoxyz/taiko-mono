@@ -124,8 +124,11 @@ on different runs.
 
 The [runner](alignment/persistence.py) repeats 15 disk inputs and three
 launcher inputs across directions. The 63 runs cover 45 distinct schedules.
-The Go tests use the launcher's CometBFT pin, a KVStore app on disk and
-the actual key check with a synthetic status reply. The stock histories
+The Go tests use the launcher's CometBFT pin and a KVStore app on disk.
+For each of the 18 launcher runs, [two child processes](alignment/testdata/launch_test.go)
+open a copy of the same stores with the real `newNode` constructor.
+They use a synthetic status reply and stop before consensus. These
+checks add no schedules to the table. The stock histories
 include nine blocked disk restarts and two blocked starts after the key
 check in the independent direction. These selected inputs cannot
 estimate a failure rate. The counts exclude the two experimental builds.

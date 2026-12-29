@@ -2290,13 +2290,30 @@ The Go fixture rejects a live FinalizeBlock, Commit or InitChain at
 either promotion cut. It also checks the second cold restart even
 though the promotion trace ends at the first handshake.
 
+**Check what the launcher opens.** Each promotion run copies the three
+closed databases before either handshake. The [launcher test](alignment/testdata/launch_test.go)
+starts two fresh processes in sequence on that copy. Each calls
+[`newNode`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L135-L159)
+with the same temporary FilePV. The fixture sets its last signed height
+to the target and supplies a ready `/status` response over a loopback
+socket using KVStore's committed height.
+
+On the first open the ownership file is absent at the status query.
+By the time CometBFT asks for ABCI Info, the file contains the key's
+address. It persists even if the handshake fails. The second process
+finds the file already present. For each open the test compares the
+database contents and startup result with the direct handshake and
+checks that the signing state did not change. A successful constructor
+must return a node with the configured FilePV. The test stops before
+starting consensus.
+
 The two progress properties assume weak fairness of the finite test
 steps, including the scripted peers. They require the unconstrained
 schedules to reach a final observation, which can be a blocked start.
 `--require-recovery` also runs the stronger `SuccessfulRecovery` properties
 on the TLC inputs and checks the Go outcomes in both directions.
-These tests isolate the observed ordering. They do not run the Rust app,
-replace a process, measure timing or simulate power loss. The
+The fixture controls the restart point. It does not run the Rust app,
+trigger the launcher's own `exec`, measure timing or simulate power loss. The
 [live rejoin run](#recovery-with-a-live-launcher-and-three-peers) observed
 one such interruption. The [later-block comparison](#crash-between-saving-a-block-and-saving-comet-state)
 checks replay against Rust.

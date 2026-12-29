@@ -96,8 +96,10 @@ still asks B to wait. Only a successful retry makes B ready.
 Yes. At the [first block after checkpoint 6](TLA.md#can-the-launcher-restart-before-cometbft-saves-state),
 the app and block store can both report 7 while CometBFT's saved
 consensus state is still at 0. Both key checks pass. The v0.40.1
-handshake fails if the process restarts now. If the state save
-finishes between the first check and the restart, it succeeds.
+handshake fails if the process restarts now. The launcher has already
+written the key's ownership file, so its presence alone cannot tell
+you that startup succeeded. If the state save finishes between the
+first check and the restart, the handshake succeeds.
 
 **What if the record comes from the wrong L1 block?**
 The [checkpoint comparison](TLA.md#checkpoint-checks-and-the-height-limit) exercises two replies
