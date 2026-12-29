@@ -389,7 +389,7 @@ With it, all four cases revert and every existing Etna test that does not concer
 | Existing question  | None                                                                    |
 | Verification       | Confirmed by test: `test_F13_startWrittenAtL1BlockZeroReadsAsUnwritten` |
 
-**The conflict.** START-10-11 (`SPEC.md:586`, `main` :579) only requires `L1_0` < 2^48, and vector 11.e (`rules/vectors/10.md:208`, `main` :202) accepts `L1_0` = 0. STOR-B-13 says the start is written "exactly when that word is nonzero", and vector 13.n (`rules/vectors/B.md:66`) rejects reading a zero as written.
+**The conflict.** Of `L1_0`, START-10-11 (`SPEC.md:586`, `main` :579) requires only `L1_0` < 2^48, with no lower bound. Vector 11.e (`rules/vectors/10.md:208`, `main` :202) accepts `L1_0` = 0. STOR-B-13 says the start is written "exactly when that word is nonzero", and vector 13.n (`rules/vectors/B.md:66`) rejects reading a zero as written.
 
 **What the code does.** `_isStartWritten()` tests that word (`contracts/layer1/etna/impl/EtnaInbox.sol:697`). With the L1 block number forced to 0, the test writes the start twice and the forwarder stays open. No transaction executes in L1 block 0, so no real network reaches this.
 
@@ -485,7 +485,7 @@ No report and no test here covers these. Each needs its own evidence before laun
 
 ## 8. The seven source reports
 
-The files are unchanged copies; only the file names were made uniform. Their "Track A" means contract findings and "Track B" means design questions. They mention attachments such as `applicability.csv` and `poc/`, which were not part of the material I received.
+The files are unchanged copies; only the file names were made uniform. Their "Track A" means contract findings and "Track B" means design questions. They mention attachments such as `applicability.csv` and `poc/`, which were not part of the material I received. Where a source report disagrees with this one, use this one. In particular, the `partsTotal` claim in DeepSeek's B-04 is wrong (see F-06).
 
 | Report                                                   | Auditor ID                     | Operator | Contract rules reviewed | Track A | Track B |
 | -------------------------------------------------------- | ------------------------------ | -------- | ----------------------- | ------- | ------- |
