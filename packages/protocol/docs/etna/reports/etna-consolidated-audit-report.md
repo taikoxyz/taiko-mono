@@ -2,11 +2,11 @@
 
 ## 1. Result
 
-Seven models audited the Etna contracts of `taikoxyz/taiko-mono` with the same prompt, at commit [`15158315`](https://github.com/taikoxyz/taiko-mono/tree/15158315ed5e48bf942ea5f18c4f702fe68eb383). Together they raised 21 items. After merging duplicates these are 14 distinct findings, plus one group of wording errors that the auditors noted without raising. This report checks each of the 15 against the specification and the code, and gives each a priority, a category and a proposed change.
+Seven models audited the Etna contracts of `taikoxyz/taiko-mono` with the same prompt, at commit [`15158315`](https://github.com/taikoxyz/taiko-mono/tree/15158315ed5e48bf942ea5f18c4f702fe68eb383). Together they raised 21 items. After merging duplicates these are 14 distinct findings, plus one group of wording errors that the auditors noted without raising. This report checks each of the 15 against the specification and the code, and gives each a priority, a category, a status and a proposed change. It changes no code and no specification: every finding is marked **Needs fix** with the files concerned, and the fixes are left to later work.
 
 - **No launch blocker was found.** On a chain deployed as `contracts/layer1/etna/README.md` describes, and under the trust model of the specification, none of the 15 lets anyone take or lock funds, forge a checkpoint, or stop landing, recovery, exit or withdrawal.
 - **Only one finding is a code defect** (F-11), and it needs an L2 height of 2^48 − 1, about 35.7 million years away at 4 s blocks. The other 14 are gaps, contradictions or wrong text in the specification and its supporting files.
-- **Three findings should be settled before launch** (F-01 to F-03). Each is cheap to settle now and costly afterwards, because it concerns a one-time deployment step or the bytecode of a contract whose address is built into clients and guests.
+- **Three findings should be settled before launch** (F-01 to F-03). F-01 concerns a deployment step that happens once, F-02 can mislead operators during an incident, and F-03 decides whether stake can be slashed before launch.
 - **All 15 are still open on `main`** at `74deb434` (2026-12-29). The Etna contract sources there are identical to the audited commit, and the tests of this report give the same results.
 - **This is not a security clearance.** Section 7 lists what no auditor tested, above all real proof verification and gas under the Amsterdam rules.
 
@@ -14,23 +14,23 @@ The original reports sit next to this file ([section 8](#8-the-seven-source-repo
 
 ### Findings by priority
 
-| ID                                                                                              | Finding                                                                            | Priority | Category               | Verification                              | Change needed in                |
-| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------- | ---------------------- | ----------------------------------------- | ------------------------------- |
-| [F-01](#f-01-the-readiness-gate-does-not-check-how-the-etnainbox-proxy-was-deployed)            | The readiness gate does not check how the `EtnaInbox` proxy was deployed           | P1       | Spec gap               | Confirmed by test                         | SPEC, SWITCH                    |
-| [F-02](#f-02-pausing-etnainbox-or-etnastaking-stops-nothing-and-no-rule-says-so)                | Pausing `EtnaInbox` or `EtnaStaking` stops nothing, and no rule says so            | P1       | Spec gap               | Confirmed by test                         | SPEC, contracts                 |
-| [F-03](#f-03-no-rule-says-which-evidence-generation-is-valid-before-the-first-block-start-call) | No rule says which evidence generation is valid before the first block-start call  | P1       | Spec gap               | Confirmed by test                         | SPEC, vectors                   |
-| [F-04](#f-04-vector-6e-demands-an-unzen-check-in-land-that-other-rules-forbid)                  | Vector 6.e demands an Unzen check in `land` that other rules forbid                | P2       | Doc or vector mismatch | Confirmed by reading and an existing test | vectors                         |
-| [F-05](#f-05-appendix-b-does-not-say-where-slot-257-and-258-records-live)                       | Appendix B does not say where slot 257 and 258 records live                        | P2       | Spec gap               | Confirmed by test                         | SPEC                            |
-| [F-06](#f-06-the-valid-range-of-a-votes-height-and-round-is-not-specified)                      | The valid range of a vote's height and round is not specified                      | P2       | Spec gap               | Confirmed by test; one sub-claim refuted  | SPEC, vectors                   |
-| [F-07](#f-07-recover-does-not-check-the-dao-authorization-its-rules-describe)                   | `recover` does not check the DAO authorization its rules describe                  | P2       | Spec gap               | Confirmed by test                         | SPEC                            |
-| [F-08](#f-08-forfeit-does-not-check-the-published-attribution-and-incidentid-is-not-unique)     | `forfeit` does not check the published attribution, and `incidentId` is not unique | P2       | Spec gap               | Confirmed by test                         | SPEC                            |
-| [F-09](#f-09-slot-261-is-in-use-but-missing-from-appendix-b)                                    | Slot 261 is in use but missing from Appendix B                                     | P2       | Spec gap               | Confirmed by test                         | SPEC                            |
-| [F-10](#f-10-a-start-written-too-low-leaves-higher-unzen-checkpoints-usable)                    | A start written too low leaves higher Unzen checkpoints usable                     | P2       | Spec gap               | Confirmed by test                         | SPEC, SWITCH                    |
-| [F-11](#f-11-etnastaking-mishandles-l2-heights-from-248--1)                                     | `EtnaStaking` mishandles L2 heights from 2^48 − 1                                  | P3       | Code                   | Confirmed by test                         | contracts                       |
-| [F-12](#f-12-the-rules-disagree-on-the-largest-l2-height)                                       | The rules disagree on the largest L2 height                                        | P3       | Spec contradiction     | Confirmed by test                         | SPEC, vectors                   |
-| [F-13](#f-13-start-10-11-allows-l1_0--0-which-reads-as-no-start)                                | START-10-11 allows `L1_0 = 0`, which reads as "no start"                           | P3       | Spec contradiction     | Confirmed by test                         | SPEC, vectors                   |
-| [F-14](#f-14-the-index-row-of-param-11-12-admits-a-forfeiture-rate-of-0)                        | The INDEX row of PARAM-11-12 admits a forfeiture rate of 0                         | P3       | Doc or vector mismatch | Confirmed by reading and an existing test | INDEX                           |
-| [F-15](#f-15-three-wording-errors-in-supporting-documents)                                      | Three wording errors in supporting documents                                       | P3       | Doc or vector mismatch | Confirmed by reading                      | vectors, ACCEPTANCE, ANCHORLESS |
+| ID                                                                                              | Finding                                                                            | Priority | Category               | Verification                              | Status                                                                    |
+| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------- | ---------------------- | ----------------------------------------- | ------------------------------------------------------------------------- |
+| [F-01](#f-01-the-readiness-gate-does-not-check-how-the-etnainbox-proxy-was-deployed)            | The readiness gate does not check how the `EtnaInbox` proxy was deployed           | P1       | Spec gap               | Confirmed by test                         | **Needs fix** in `SPEC.md`, `SWITCH.md`                                   |
+| [F-02](#f-02-pausing-etnainbox-or-etnastaking-stops-nothing-and-no-rule-says-so)                | Pausing `EtnaInbox` or `EtnaStaking` stops nothing, and no rule says so            | P1       | Spec gap               | Confirmed by test                         | **Needs fix** in `SPEC.md`, contracts README, `incident_response_plan.md` |
+| [F-03](#f-03-no-rule-says-which-evidence-generation-is-valid-before-the-first-block-start-call) | No rule says which evidence generation is valid before the first block-start call  | P1       | Spec gap               | Confirmed by test                         | **Needs fix** in `SPEC.md`, vectors, `SWITCH.md`, `ACCEPTANCE.md`, tests  |
+| [F-04](#f-04-vector-6e-demands-an-unzen-check-in-land-that-other-rules-forbid)                  | Vector 6.e demands an Unzen check in `land` that other rules forbid                | P2       | Doc or vector mismatch | Confirmed by reading and an existing test | **Needs fix** in `rules/vectors/6.1.md`                                   |
+| [F-05](#f-05-appendix-b-does-not-say-where-slot-257-and-258-records-live)                       | Appendix B does not say where slot 257 and 258 records live                        | P2       | Spec gap               | Confirmed by test                         | **Needs fix** in `SPEC.md`                                                |
+| [F-06](#f-06-the-valid-range-of-a-votes-height-and-round-is-not-specified)                      | The valid range of a vote's height and round is not specified                      | P2       | Spec gap               | Confirmed by test; one sub-claim refuted  | **Needs fix** in `SPEC.md`, vectors                                       |
+| [F-07](#f-07-recover-does-not-check-the-dao-authorization-its-rules-describe)                   | `recover` does not check the DAO authorization its rules describe                  | P2       | Spec gap               | Confirmed by test                         | **Needs fix** in `SPEC.md`                                                |
+| [F-08](#f-08-forfeit-does-not-check-the-published-attribution-and-incidentid-is-not-unique)     | `forfeit` does not check the published attribution, and `incidentId` is not unique | P2       | Spec gap               | Confirmed by test                         | **Needs fix** in `SPEC.md`                                                |
+| [F-09](#f-09-slot-261-is-in-use-but-missing-from-appendix-b)                                    | Slot 261 is in use but missing from Appendix B                                     | P2       | Spec gap               | Confirmed by test                         | **Needs fix** in `SPEC.md`                                                |
+| [F-10](#f-10-a-start-written-too-low-leaves-higher-unzen-checkpoints-usable)                    | A start written too low leaves higher Unzen checkpoints usable                     | P2       | Spec gap               | Confirmed by test                         | **Needs fix** in `SPEC.md`, `SWITCH.md`                                   |
+| [F-11](#f-11-etnastaking-mishandles-l2-heights-from-248--1)                                     | `EtnaStaking` mishandles L2 heights from 2^48 − 1                                  | P3       | Code                   | Confirmed by test                         | **Needs fix** in `EtnaStaking.sol`                                        |
+| [F-12](#f-12-the-rules-disagree-on-the-largest-l2-height)                                       | The rules disagree on the largest L2 height                                        | P3       | Spec contradiction     | Confirmed by test                         | **Needs fix** in `SPEC.md`, vectors                                       |
+| [F-13](#f-13-start-10-11-allows-l1_0--0-which-reads-as-no-start)                                | START-10-11 allows `L1_0 = 0`, which reads as "no start"                           | P3       | Spec contradiction     | Confirmed by test                         | **Needs fix** in `SPEC.md`, vectors                                       |
+| [F-14](#f-14-the-index-row-of-param-11-12-admits-a-forfeiture-rate-of-0)                        | The INDEX row of PARAM-11-12 admits a forfeiture rate of 0                         | P3       | Doc or vector mismatch | Confirmed by reading and an existing test | **Needs fix** in `rules/INDEX.md`                                         |
+| [F-15](#f-15-three-wording-errors-in-supporting-documents)                                      | Three wording errors in supporting documents                                       | P3       | Doc or vector mismatch | Confirmed by reading                      | **Needs fix** in `rules/vectors/8.3.md`, `ACCEPTANCE.md`, `ANCHORLESS.md` |
 
 ### Priorities
 
@@ -53,7 +53,7 @@ The original reports sit next to this file ([section 8](#8-the-seven-source-repo
 
 Only the specification owner decides specification questions. The changes in this report are proposals.
 
-1. **Before the implementations are frozen: F-02, F-03, F-06, F-11.** Each may change the bytecode of `EtnaStaking`, and F-02 also changes `EtnaInbox`. Clients and guests build in the `EtnaStaking` implementation address (PARAM-11-12a), so a later change means a new client and guest release. For F-03 and F-06 the recommended answer keeps today's code; only a different decision would change it.
+1. **Decide before the implementations are frozen: F-02, F-03, F-06, F-11.** The recommended answers to F-02, F-03 and F-06 keep today's code, so F-11 is the only proposed contract change. A different decision on any of them would change the bytecode of `EtnaStaking`. Clients and guests build in its implementation address (PARAM-11-12a), so a later change means a new client and guest release.
 2. **In the switch procedure: F-01, F-10.** Add the deployment check to the readiness gate, and add the repair rule for a wrong start to the failure table of `SWITCH.md`.
 3. **In one specification change: F-04, F-05, F-07, F-08, F-09, F-12 to F-15**, together with the text for F-02, F-03 and F-06. Update the vectors and the INDEX in the same change, delete the review questions it closes, and run `python3 packages/protocol/docs/etna/rules/tools/check.py`.
 
@@ -74,7 +74,7 @@ Only the specification owner decides specification questions. The changes in thi
 | `test/shared/signal/**`                  | 32      | 0      |
 | **Total**                                | **360** | **0**  |
 
-**Proposed code changes.** I applied the code changes of F-02 and F-11 to a separate copy and reran the Etna suites of both layers. Only the tests that assert the old behaviour failed: three existing tests on ignoring pause, and six of my own.
+**Trial of contract changes.** In a separate copy I tried the change F-11 proposes and the alternative of F-02 that makes pausing revert, then reran the Etna suites of both layers. Only the tests that assert the old behaviour failed: three existing tests on ignoring pause, and six of my own.
 
 **Current `main`.** I compared the audited commit with `74deb434`. `contracts/layer1/etna`, `contracts/layer2/etna`, `contracts/shared/etna` and `contracts/shared/signal` have no difference. Every rule, vector and document line that a finding rests on still says the same, though some line numbers moved. The 18 tests also pass there.
 
@@ -89,6 +89,7 @@ Only the specification owner decides specification questions. The changes in thi
 |                    |                                                                                                                   |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------- |
 | Priority, category | P1, spec gap                                                                                                      |
+| Status             | **Needs fix** in `SPEC.md`, `SWITCH.md`                                                                           |
 | Raised by          | DeepSeek B-02. Muse dismissed the takeover, because the deployment script leaves no window                        |
 | Existing question  | Q10-1 (the proxy's owner at deployment)                                                                           |
 | Verification       | Confirmed by test: `test_F01_bareProxyCanBeTakenOver`, `test_F01_ownerAndImplementationChecksMissPoisonedStorage` |
@@ -115,7 +116,8 @@ The creation data is the check that matters. The slot check is only a cross-chec
 
 |                    |                                                                                                                     |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| Priority, category | P1, spec gap with a recommended code change                                                                         |
+| Priority, category | P1, spec gap                                                                                                        |
+| Status             | **Needs fix** in `SPEC.md`, contracts README, `incident_response_plan.md`                                           |
 | Raised by          | Muse B-01, DeepSeek B-01, Opus B-02. Gemini and Grok dismissed it as intended                                       |
 | Existing question  | Q1-1, which does not mention `EtnaStaking`                                                                          |
 | Verification       | Confirmed by test: `test_F02_pausedInboxStillRunsEveryEntryPoint`, `test_F02_pausedStakingStillRunsEveryEntryPoint` |
@@ -130,29 +132,27 @@ The creation data is the check that matters. The slot check is only a cross-chec
 
 **Settling the disagreement.** Gemini and Grok are right that the code breaks no rule, and RECOV-8-25 does name other means of containment: pausing `SignalService` and the Bridge, and QuotaManager limits. The gap is still real. An operator who pauses `EtnaStaking` during an incident sees `paused() == true` and an event, while stake keeps leaving. `incident_response_plan.md` does not mention pausing at all.
 
-**Proposed change.** Make the switch fail loudly, and say why:
+**Proposed change.** Document the behaviour and leave the contracts as they are.
 
-```solidity
-/// @dev Pausing has no effect on this contract, so both switches revert.
-function _authorizePause(address, bool) internal pure override {
-    revert PauseNotSupported();
-}
-```
+- MODEL-1-3: "Pausing `EtnaInbox` or `EtnaStaking` has no effect: every other function of both contracts keeps working. Pausing `SignalService` stops signal verification and not `saveCheckpoint`, so `land` keeps working."
+- `contracts/layer1/etna/README.md`: state the same for both contracts. Today it names only the two setters.
+- `incident_response_plan.md`: warn that pausing either Etna contract contains nothing, and name the controls that do: pausing `SignalService` and the Bridge, and QuotaManager limits (RECOV-8-25).
 
-Add it, with the error, to both contracts. MODEL-1-3 then becomes: "`EtnaInbox` and `EtnaStaking` have no pause. Pausing `SignalService` stops signal verification and not `saveCheckpoint`, so `land` keeps working."
+The switch stays and a call to it still succeeds, so the warning has to reach whoever is on call.
 
-| Alternative                                | Why it is second choice                                                                                                                                           |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Document the behaviour and keep the switch | Leaves a control that reports success and does nothing                                                                                                            |
-| Make pause block some functions            | Needs new rules on who may freeze exits and slashing. It must never cover `land` or `onBlockStart`: a failing block-start call hands signing to the fallback keys |
+| Alternative                                             | Trade-off                                                                                                                                                                                                                                   |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Make `pause()` and `unpause()` revert in both contracts | The call can no longer look successful, but the bytecode of both contracts changes. In the trial only three existing tests had to change: `EtnaInboxSwitch.t.sol:331`, `EtnaInboxFallbackKeys.t.sol:44` and `EtnaStakingRegister.t.sol:183` |
+| Make pause block some functions                         | Needs new rules on who may freeze exits and slashing. It must never cover `land` or `onBlockStart`: a failing block-start call hands signing to the fallback keys                                                                           |
 
-**Done when** the text covers both contracts and the tests match it. With the change above, `EtnaInboxSwitch.t.sol:331`, `EtnaInboxFallbackKeys.t.sol:44` and `EtnaStakingRegister.t.sol:183` must expect the revert. The rest of the existing Etna suite passes unchanged.
+**Done when** the three documents say so and Q1-1 is closed.
 
 #### F-03: No rule says which evidence generation is valid before the first block-start call
 
 |                    |                                                                           |
 | ------------------ | ------------------------------------------------------------------------- |
 | Priority, category | P1, spec gap                                                              |
+| Status             | **Needs fix** in `SPEC.md`, vectors, `SWITCH.md`, `ACCEPTANCE.md`, tests  |
 | Raised by          | Opus B-01. DeepSeek dismissed it: 0 is the only bound that fits the rules |
 | Existing question  | None                                                                      |
 | Verification       | Confirmed by test: `test_F03_slashBeforeFirstBlockStart`                  |
@@ -176,6 +176,7 @@ Add it, with the error, to both contracts. MODEL-1-3 then becomes: "`EtnaInbox` 
 |                    |                                                                                                                        |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | Priority, category | P2, doc or vector mismatch                                                                                             |
+| Status             | **Needs fix** in `rules/vectors/6.1.md`                                                                                |
 | Raised by          | Fable B-01, Gemini B-02                                                                                                |
 | Existing question  | None                                                                                                                   |
 | Verification       | Confirmed by reading, and by the existing test `EtnaInboxSwitch.t.sol:349` (`test_land_FirstLandingReadsNoUnzenState`) |
@@ -201,6 +202,7 @@ Add it, with the error, to both contracts. MODEL-1-3 then becomes: "`EtnaInbox` 
 |                    |                                                       |
 | ------------------ | ----------------------------------------------------- |
 | Priority, category | P2, spec gap                                          |
+| Status             | **Needs fix** in `SPEC.md`                            |
 | Raised by          | Grok B-01, Muse B-04                                  |
 | Existing question  | Q-B-1                                                 |
 | Verification       | Confirmed by test: `test_F05_elementSlotsOf257And258` |
@@ -218,6 +220,7 @@ Add it, with the error, to both contracts. MODEL-1-3 then becomes: "`EtnaInbox` 
 |                    |                                                                                                          |
 | ------------------ | -------------------------------------------------------------------------------------------------------- |
 | Priority, category | P2, spec gap                                                                                             |
+| Status             | **Needs fix** in `SPEC.md`, vectors                                                                      |
 | Raised by          | Fable B-02, DeepSeek B-04. Opus dismissed it                                                             |
 | Existing question  | None                                                                                                     |
 | Verification       | Confirmed by test: `test_F06_outOfRangeVotesAreRejected`. DeepSeek's claim about `partsTotal` is refuted |
@@ -239,6 +242,7 @@ Add it, with the error, to both contracts. MODEL-1-3 then becomes: "`EtnaInbox` 
 |                    |                                                                  |
 | ------------------ | ---------------------------------------------------------------- |
 | Priority, category | P2, spec gap                                                     |
+| Status             | **Needs fix** in `SPEC.md`                                       |
 | Raised by          | Muse B-02                                                        |
 | Existing question  | Q8.3-1, Q8.3-2                                                   |
 | Verification       | Confirmed by test: `test_F07_recoverBindsNothingButCurrentState` |
@@ -258,6 +262,7 @@ Add it, with the error, to both contracts. MODEL-1-3 then becomes: "`EtnaInbox` 
 |                    |                                                              |
 | ------------------ | ------------------------------------------------------------ |
 | Priority, category | P2, spec gap                                                 |
+| Status             | **Needs fix** in `SPEC.md`                                   |
 | Raised by          | Muse B-03                                                    |
 | Existing question  | Q4.4-2, Q4.4-3                                               |
 | Verification       | Confirmed by test: `test_F08_incidentIdIsNotCheckedOrUnique` |
@@ -277,6 +282,7 @@ Add it, with the error, to both contracts. MODEL-1-3 then becomes: "`EtnaInbox` 
 |                    |                                                                 |
 | ------------------ | --------------------------------------------------------------- |
 | Priority, category | P2, spec gap                                                    |
+| Status             | **Needs fix** in `SPEC.md`                                      |
 | Raised by          | Muse B-05. Fable and GPT treated it as a recorded README choice |
 | Existing question  | Q-B-2                                                           |
 | Verification       | Confirmed by test: `test_F09_slot261HoldsTheFallbackKeyList`    |
@@ -296,6 +302,7 @@ Add it, with the error, to both contracts. MODEL-1-3 then becomes: "`EtnaInbox` 
 |                    |                                                                          |
 | ------------------ | ------------------------------------------------------------------------ |
 | Priority, category | P2, spec gap                                                             |
+| Status             | **Needs fix** in `SPEC.md`, `SWITCH.md`                                  |
 | Raised by          | DeepSeek B-03. Muse dismissed it as covered by LAND-6.1-8a               |
 | Existing question  | None. Q10-7 is related: it asks for a lower bound on landing checkpoints |
 | Verification       | Confirmed by test: `test_F10_lowStartLeavesHigherUnzenCheckpoints`       |
@@ -320,6 +327,7 @@ Add it, with the error, to both contracts. MODEL-1-3 then becomes: "`EtnaInbox` 
 |                    |                                                                   |
 | ------------------ | ----------------------------------------------------------------- |
 | Priority, category | P3, code                                                          |
+| Status             | **Needs fix** in `EtnaStaking.sol`                                |
 | Raised by          | Gemini A-01, rated Low. DeepSeek dismissed it as unreachable      |
 | Existing question  | None                                                              |
 | Verification       | Confirmed by test: five `test_F11_*` tests, one of them a control |
@@ -346,7 +354,7 @@ function _currentHeight() private view returns (uint48 height_) {
 }
 ```
 
-With it, all four cases revert, and the existing suite passes apart from the pause test of F-02. It is worth taking only while the bytecode is open for F-02. If the team prefers no change, record the assumption of F-12 instead.
+With it, all four cases revert and every existing Etna test that does not concern pausing still passes. It is worth taking only before the implementation is frozen. If the team prefers no change, record the assumption of F-12 instead.
 
 **Done when** the casts are checked, or the assumption is written down.
 
@@ -355,6 +363,7 @@ With it, all four cases revert, and the existing suite passes apart from the pau
 |                    |                                                    |
 | ------------------ | -------------------------------------------------- |
 | Priority, category | P3, spec contradiction                             |
+| Status             | **Needs fix** in `SPEC.md`, vectors                |
 | Raised by          | Gemini B-01                                        |
 | Existing question  | None                                               |
 | Verification       | Confirmed by test: `test_F12_maxStartCanNeverLand` |
@@ -375,6 +384,7 @@ With it, all four cases revert, and the existing suite passes apart from the pau
 |                    |                                                                         |
 | ------------------ | ----------------------------------------------------------------------- |
 | Priority, category | P3, spec contradiction                                                  |
+| Status             | **Needs fix** in `SPEC.md`, vectors                                     |
 | Raised by          | Gemini B-03                                                             |
 | Existing question  | None                                                                    |
 | Verification       | Confirmed by test: `test_F13_startWrittenAtL1BlockZeroReadsAsUnwritten` |
@@ -392,6 +402,7 @@ With it, all four cases revert, and the existing suite passes apart from the pau
 |                    |                                                                                   |
 | ------------------ | --------------------------------------------------------------------------------- |
 | Priority, category | P3, doc or vector mismatch                                                        |
+| Status             | **Needs fix** in `rules/INDEX.md`                                                 |
 | Raised by          | Fable B-03, Opus B-03, GPT B-01                                                   |
 | Existing question  | None                                                                              |
 | Verification       | Confirmed by reading, and by the existing test `EtnaStakingConstructor.t.sol:111` |
@@ -405,6 +416,7 @@ With it, all four cases revert, and the existing suite passes apart from the pau
 |                    |                                                                                     |
 | ------------------ | ----------------------------------------------------------------------------------- |
 | Priority, category | P3, doc or vector mismatch                                                          |
+| Status             | **Needs fix** in `rules/vectors/8.3.md`, `ACCEPTANCE.md`, `ANCHORLESS.md`           |
 | Raised by          | Noted by Fable, Opus and Gemini among their dismissed items, not raised as findings |
 | Existing question  | None                                                                                |
 | Verification       | Confirmed by reading                                                                |
