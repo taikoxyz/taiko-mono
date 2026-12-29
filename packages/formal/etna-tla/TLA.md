@@ -669,6 +669,67 @@ the composed verifier on each successful publication. This supplies no
 evidence of hardware attestation, ZK proving or production throughput.
 The competing send uses the same returned proof.
 
+#### What if the lander times out first?
+
+Run this [comparison](alignment/host_restart.py) with the
+[native worker setup](#who-publishes-a-successful-worker-result).
+Use [both version options](COVERAGE.md#native-worker-restarts) for the second pair.
+
+```sh
+python3 alignment/host_restart.py "$TLA2TOOLS_JAR" --raiko2-repo "$RAIKO2_REPO" --traces
+```
+
+The [fixture](alignment/host_restart.rs) holds a successful development
+worker reply for (0, 2] before it reaches the host. It checks that reply
+against the original batch and verifier. The [lander's 12-second timer](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L226-L235)
+expires while the host still has a 45-second worker timeout. The
+[runner retains the job](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L174).
+Both deadlines are fixture settings.
+
+With `cold = 0`, keep the original host. With `cold = 1`, stop it,
+discard its pending reply and start a new process at the same URL
+with the same configuration and an empty memory store. Leave the
+lander and worker running. Advance L1 by one block, sample the host
+queue, then release the reply if the original host is still up. With
+`covered = 1`, a rival publishes the original proof before the lander's
+[next checkpoint check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L295-L334).
+
+| Input source | cold | covered | Provider calls | Worker POSTs | Local outcome |
+| ------------ | ---: | ------: | -------------: | -----------: | ------------- |
+| TLC          |    0 |       0 |              2 |            1 | Settled       |
+| Rust         |    1 |       0 |              2 |            2 | Settled       |
+| Rust         |    0 |       1 |              1 |            1 | Rebuild       |
+| TLC          |    1 |       1 |              1 |            1 | Rebuild       |
+
+Read [the trace](alignment/HostRestartTrace.tla) from left to right.
+After the two inputs and the event, `calls`, `posts`, `replies`, `sent`
+and `rival` count calls to the provider, worker POSTs, replies to the
+lander and sends by each account. The local outcome is 3 for the
+deadline, 1 for Settled, 2 for Rebuild and 0 elsewhere. At events 6
+and 7, `same = 1` requires two equal prepared batches, including the L1
+pin. Columns 11–15 give the included and finalized tips, the local head,
+its committed checkpoint and whether the next height is blocked.
+
+The final column counts running tasks from the isolated host's
+[SGX queue](https://github.com/taikoxyz/raiko2/blob/e51744fafeca4759d9969d6d9a82ebe0cc60ee19/bin/raiko2/src/server/handlers/proof_api.rs#L1335-L1394).
+It reads 1 at the deadline. Before the next poll it reads 1 on the
+original host or 0 after restart, even if a rival will publish.
+The counter measures running work. It cannot identify a stored
+result or a task incarnation. A successful retry with one worker POST
+is the evidence for reuse.
+
+Follow events 1–4 from the first stop through the held reply, deadline
+and host decision. Event 5 records the rival receipt. Event 6 occurs
+only on a second worker POST. By event 7 exactly one account has landed
+the batch, yet the apps still report height 2 with checkpoint 0. Event
+8 observes height 4 with checkpoint 2 after finality. The fixture checks
+the mined transaction, sender and proof on both publication paths.
+
+`HostProgress` requires every modeled deadline to reach event 8 under
+weak fairness of `HostNext`. The model schedules host availability and
+L1 progress. This leaves persistent host storage, simultaneous lander
+restart and recovery of two pending proof types untested.
+
 #### Which checkpoint survives a competing landing and a restart?
 
 Use the [native worker setup](#who-publishes-a-successful-worker-result).

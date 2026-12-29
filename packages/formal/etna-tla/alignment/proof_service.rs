@@ -124,13 +124,29 @@ async fn wait_service(service: &mut Child, url: &url::Url) -> Result<()> {
     Ok(())
 }
 
+struct Host {
+    child: Child,
+    url: url::Url,
+}
+
+fn spawn_host(dir: &tempfile::TempDir) -> Result<Child> {
+    Ok(Command::new(env::var("ETNA_SERVICE_BIN")?)
+        .current_dir(dir.path())
+        .env_clear()
+        .env("RUST_LOG", "warn")
+        .env("TOKIO_WORKER_THREADS", "2")
+        .args(["--config", "service.toml"])
+        .kill_on_drop(true)
+        .spawn()?)
+}
+
 async fn launch(
     f: &ContractFixture,
     nodes: &ContractConsensus,
     worker: &url::Url,
     verifier: Address,
     dir: &tempfile::TempDir,
-) -> Result<(Child, Arc<Observer>)> {
+) -> Result<(Host, Arc<Observer>)> {
     let genesis = f.anvil.provider.get_block_by_number(0.into()).await?.context("L1 genesis")?;
     let port = free_port()?;
     let config = format!(
@@ -181,18 +197,11 @@ prepare_timeout_ms = 45000
         nodes.cmt.url(),
     );
     fs::write(dir.path().join("service.toml"), config)?;
-    let mut service = Command::new(env::var("ETNA_SERVICE_BIN")?)
-        .current_dir(dir.path())
-        .env_clear()
-        .env("RUST_LOG", "warn")
-        .env("TOKIO_WORKER_THREADS", "2")
-        .args(["--config", "service.toml"])
-        .kill_on_drop(true)
-        .spawn()?;
     let url = url::Url::parse(&format!("http://127.0.0.1:{port}"))?;
-    wait_service(&mut service, &url).await?;
+    let mut service = Host { child: spawn_host(dir)?, url };
+    wait_service(&mut service.child, &service.url).await?;
     let inner = Raiko2ProofProvider::new(Raiko2Config {
-        url,
+        url: service.url.clone(),
         api_key: None,
         poll_interval: POLL,
         request_timeout: Duration::from_secs(10),
@@ -434,7 +443,7 @@ async fn replay(
     let (mut service, observed) = launch(f, nodes, &worker.url, f.verifier, &dir).await?;
     let mut trace = Trace { f, nodes, inputs, observed, rows: Vec::new(), packets: 0 };
     let result = trace.run(&mut worker).await;
-    let stopped = service.kill().await;
+    let stopped = service.child.kill().await;
     result?;
     stopped?;
     Ok(trace.rows)

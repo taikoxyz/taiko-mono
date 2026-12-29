@@ -32,6 +32,7 @@ PROGRESS = {
     "KeyRetryTrace": "RetryProgress",
     "RunnerLoopTrace": "LoopProgress",
     "ProofSuccessTrace": "SuccessProgress",
+    "HostRestartTrace": "HostProgress",
 }
 Row = namedtuple("Row", "p h trial status checkpoint generation nonce "
                         "parent40 parent41 parent42 parent43 parent44 start generation42 parent45")

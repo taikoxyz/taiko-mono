@@ -131,9 +131,13 @@ impl Relay {
         Self::listen(Some(native.clone()), std::convert::identity).await
     }
 
+    pub fn posts(&self) -> usize {
+        self.posts.count.load(Ordering::SeqCst)
+    }
+
     pub fn check_posts(&self, expected: usize) -> Result<()> {
         ensure!(!self.posts.overlap.load(Ordering::SeqCst), "overlapping host requests");
-        let total = self.posts.count.load(Ordering::SeqCst);
+        let total = self.posts();
         ensure!(
             total == expected && self.pending.is_empty(),
             "expected {expected} POSTs, got {total}"

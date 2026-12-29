@@ -21,7 +21,7 @@ class SensitivityTest(unittest.TestCase):
                 check.require_property(module, (check.HERE / f"{module}.cfg").read_text())
                 source = (check.HERE / f"{module}.tla").read_text()
                 changes = list(sensitivity.progress_changes(module))
-                self.assertEqual(len(changes), 3 if module == "ProofSuccessTrace" else 1)
+                self.assertEqual(len(changes), 3 if module in {"ProofSuccessTrace", "HostRestartTrace"} else 1)
                 for i, (_, old, new) in enumerate(changes):
                     mutated = edit(source, old, new)
                     self.assertEqual(fairness in mutated, i != 0)
@@ -135,7 +135,8 @@ class SensitivityTest(unittest.TestCase):
                                      ("PromotionTrace", "InitialPromotion"),
                                      ("KeyRetryTrace", "SignerRestart"),
                                      ("RunnerLoopTrace", "RunnerLoop"),
-                                     ("ProofSuccessTrace", "Backpressure")]:
+                                     ("ProofSuccessTrace", "Backpressure"),
+                                     ("HostRestartTrace", "Backpressure")]:
                 with self.assertRaisesRegex(SystemExit, "temporal"):
                     sensitivity.probe(Path("tools.jar"), module, scenario)
                 with self.assertRaisesRegex(SystemExit, "temporal"):

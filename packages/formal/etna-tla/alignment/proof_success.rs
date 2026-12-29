@@ -138,6 +138,21 @@ async fn verify_native(
     Ok(())
 }
 
+// Validate a complete worker reply independently of the waiting provider.
+async fn worker_proof(
+    f: &ContractFixture,
+    signer: Address,
+    batch: &PreparedBatch,
+    body: &[u8],
+) -> Result<Bytes> {
+    let envelope: serde_json::Value = serde_json::from_slice(body)?;
+    let raw = envelope["result"]["proof"].as_str().context("missing native proof")?;
+    let part = Component { verifierId: 4, proof: alloy::hex::decode(raw)?.into() };
+    let proof = vec![part].abi_encode().into();
+    verify_native(f, signer, batch, &proof).await?;
+    Ok(proof)
+}
+
 struct Gate {
     provider: Arc<Observer>,
     ready: mpsc::Sender<Reply>,
@@ -213,6 +228,24 @@ impl LandingSender for Account {
         self.counts.receipts.lock().unwrap().push(receipt);
         Ok(receipt)
     }
+}
+
+fn proof_runner(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    sender: Arc<Account>,
+    provider: Arc<dyn ProofProvider>,
+    proof_timeout: Duration,
+) -> Result<Runner> {
+    let comet = Arc::new(HttpCometSource::new(nodes.cmt.url(), Duration::from_secs(10))?);
+    let l1 = Arc::new(RpcLandingSource::new(f.anvil.provider.clone(), f.params.clone()));
+    Ok(Runner::new(
+        BatchBuilder::new(comet, l1.clone(), 2),
+        l1,
+        sender,
+        provider,
+        RunnerConfig { min_blocks: 2, max_wait: WAIT, poll_interval: POLL, proof_timeout },
+    ))
 }
 
 struct Successful<'a> {
@@ -296,10 +329,7 @@ impl Successful<'_> {
         let result = Relay::prove(&worker.url, packet.clone()).await?;
         // Check the discarded result independently. Only a result that
         // reaches the lander increments the trace's verified counter.
-        let envelope: serde_json::Value = serde_json::from_slice(result.body())?;
-        let raw = envelope["result"]["proof"].as_str().context("missing discarded proof")?;
-        let proof = vec![Component { verifierId: 4, proof: alloy::hex::decode(raw)?.into() }];
-        verify_native(self.f, self.signer, &batch, &proof.abi_encode().into()).await?;
+        worker_proof(self.f, self.signer, &batch, result.body()).await?;
         worker.stop().await?;
         drop(result);
         drop(reply);
@@ -484,21 +514,7 @@ impl Successful<'_> {
     async fn run(&mut self, worker: &mut NativeWorker) -> Result<()> {
         let (ready, mut rx) = mpsc::channel(1);
         let gate = Arc::new(Gate { provider: self.observed.clone(), ready });
-        let comet = Arc::new(HttpCometSource::new(self.nodes.cmt.url(), Duration::from_secs(10))?);
-        let l1 =
-            Arc::new(RpcLandingSource::new(self.f.anvil.provider.clone(), self.f.params.clone()));
-        let mut runner = Runner::new(
-            BatchBuilder::new(comet, l1.clone(), 2),
-            l1,
-            self.account.clone(),
-            gate,
-            RunnerConfig {
-                min_blocks: 2,
-                max_wait: WAIT,
-                poll_interval: POLL,
-                proof_timeout: WAIT,
-            },
-        );
+        let mut runner = proof_runner(self.f, self.nodes, self.account.clone(), gate, WAIT)?;
         ensure!(self.account.sender() != self.rival.sender(), "same lander account");
         self.record(1, 0, None).await?;
         if self.inputs.2 == 1 {
@@ -552,6 +568,7 @@ async fn with_worker<const N: usize>(
         Address,
         Arc<Observer>,
         &mut NativeWorker,
+        &mut Host,
     ) -> Result<Vec<[u64; N]>>,
 ) -> Result<Vec<[u64; N]>> {
     ensure!(nodes.peers.len() == 4 && f.params.unsettled_limit == 2, "fixture setup");
@@ -568,8 +585,8 @@ async fn with_worker<const N: usize>(
         }
         let endpoint = worker.relay.as_ref().map_or(&worker.url, |relay| &relay.url);
         let (mut service, observed) = launch(f, nodes, endpoint, sgx, &worker.dir).await?;
-        let result = play(f, nodes, signer, observed, &mut worker).await;
-        let stopped = service.kill().await;
+        let result = play(f, nodes, signer, observed, &mut worker, &mut service).await;
+        let stopped = service.child.kill().await;
         let rows = result?;
         stopped?;
         if let Some(expected) = expected_posts {
@@ -598,7 +615,7 @@ async fn replay(
         3 => Some(5),
         _ => None,
     };
-    with_worker(f, nodes, limit, posts, async |f, nodes, signer, observed, worker| {
+    with_worker(f, nodes, limit, posts, async |f, nodes, signer, observed, worker, _host| {
         let mut trace = Successful {
             f,
             nodes,

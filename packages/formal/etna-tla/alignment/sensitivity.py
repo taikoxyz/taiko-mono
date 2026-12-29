@@ -11,6 +11,7 @@ import check
 import cutover
 import delivery
 import handover_delay
+import host_restart
 import interrupted
 import key_retry
 import live_switch
@@ -41,6 +42,7 @@ import withdrawal
 BASELINES = {
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "ProofPairTrace": (proof_pair.Row, proof_pair.index),
+    "HostRestartTrace": (host_restart.Row, host_restart.index),
     "WalTrace": (restart.WalRow, partial(restart.index, expected=restart.WAL)),
     "KeyRetryTrace": (key_retry.Row, key_retry.index),
     "PersistenceTrace": (persistence.Row, persistence.index),
@@ -85,6 +87,19 @@ SUITES = {
         ("ignore the competing landing", "due >= 60", "due > 100"),
         ("send the fully covered batch", "active == start < h", "active == start < h \\/ ~fresh"),
         ("forget to cap the first job", "Min(start+6,Tip)", "Tip"),
+    )),
+    "HostRestartTrace": ("Backpressure", "HostOrder", (
+        ("clear the batch on a lander deadline", "Retained(TRUE,1,FALSE)", "0"),
+        ("keep a task across a memory-only restart", "IF cold = 1 THEN FALSE ELSE task", "task"),
+        ("forget the running task", "IF cold = 1 THEN FALSE ELSE task", "FALSE"),
+        ("rebuild against a newer L1 pin", "IF held = 1 THEN ticket", "IF FALSE THEN ticket"),
+        ("request work on a covered batch", r'/\ Active /\ ~task', r'/\ ~task'),
+        ("skip the second worker request", "posts' = posts+1", "posts' = posts"),
+        ("report a running task after a cold restart", r"IF event \in {2,3,4,6} /\ task'",
+         r"IF event \in {2,3,4,6}"),
+        ("count the original response twice", "replies' = replies+1", "replies' = replies+2"),
+        ("treat rival coverage as local publication", "Sample(7,2)", "Sample(7,1)"),
+        ("equate inclusion with finality", "c'.final.height-40", "Frontier'-40"),
     )),
     "ProofPairTrace": ("ProofPair", "PairOrder", (
         ("swap the first reply", "IF fail THEN 0 ELSE first", "IF fail THEN 0 ELSE 3-first"),
@@ -376,6 +391,7 @@ FAIRNESS = {
     "KeyRetryTrace": "WF_retryVars(RetryNext)",
     "RunnerLoopTrace": "WF_loopVars(LoopNext)",
     "ProofSuccessTrace": "WF_successVars(SuccessNext)",
+    "HostRestartTrace": "WF_hostVars(HostNext)",
 }
 
 
@@ -386,6 +402,11 @@ def progress_changes(module):
         yield "never restore within deadline", r'/\ phase \in {"down","offline"}', (
             r'/\ (phase = "down" \/ (phase = "offline" /\ mode = 3))')
         yield "never resubmit after timeout", r'/\ phase = "expired"', r'/\ FALSE'
+    if module == "HostRestartTrace":
+        # Leave all warm retries enabled while isolating each branch.
+        yield "never repost after a cold restart", r'/\ Active /\ ~task', r'/\ FALSE'
+        yield "never retire a covered batch", r'/\ phase \in {"check","submitted"}', (
+            r'/\ phase \in {"check","submitted"} /\ Active')
 
 
 def edit(source, old, new):

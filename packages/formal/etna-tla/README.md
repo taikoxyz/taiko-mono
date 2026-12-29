@@ -62,6 +62,12 @@ the lander calls the provider again with the same prepared batch.
 Look at the last column. It stays at 2 in the first case and rises
 to 3 in the second.
 
+**What if the lander gives up first?** Compare the first two rows of
+[the host restart table](TLA.md#what-if-the-lander-times-out-first).
+Both runs retry the same batch. Replacing the in-memory host adds
+one worker request. If another account already landed the batch,
+the lander skips the second provider call in either case.
+
 **What if the other account publishes only block 1?**
 The [original proof](TLA.md#which-checkpoint-survives-a-competing-landing-and-a-restart)
 still covers both blocks. The Inbox checks block 1 and saves it as the
