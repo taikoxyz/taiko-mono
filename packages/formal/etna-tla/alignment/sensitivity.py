@@ -26,6 +26,7 @@ import proof_success
 import proposer
 import pruned_join
 import pruned_peer
+import reference
 import rejoin
 import remote_archive
 import restart
@@ -44,6 +45,7 @@ import withdrawal
 BASELINES = {
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "CollectionTrace": (runner_loop.CollectionRow, runner_loop.collection_index),
+    "ReferenceTrace": (reference.Row, reference.group),
     "ProofPairTrace": (proof_pair.Row, proof_pair.index),
     "SameBlockTrace": (same_block.Row, same_block.group),
     "PendingTrace": (pending.Row, pending.index),
@@ -80,6 +82,23 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "ReferenceTrace": ("Backpressure", "ReferenceOrder", (
+        ("start history reads at age 256", "a > 256", "a >= 256"),
+        ("skip the first history slot", "a > 256", "a > 257"),
+        ("discard a usable quote at age 8190", "a < 8191", "a < 8190"),
+        ("quote a job one block too late", "a < 8191", "a <= 8191"),
+        ("refuse the final readable block", "1..8191", "1..8190"),
+        ("extend the contract window", "1..8191", "1..8192"),
+        ("ignore time after estimation", "quoted + (IF First THEN delay ELSE 0)", "quoted"),
+        ("quote a fully covered job", "Frontier < ticket.packet.tip.height",
+         "Frontier <= ticket.packet.tip.height"),
+        ("lose a paid failed send", "sends == Bit(receipt # 0)", "sends == Bit(receipt = 1)"),
+        ("misplace the post-receipt read", "2*ClientReads(mined)", "ClientReads(mined)"),
+        ("rebuild after exhausted gas", r"failed /\ Sendable(mined)", "FALSE"),
+        ("prove a retained publication twice", "!.fresh = FALSE", "!.fresh = TRUE"),
+        ("rebuild on the old parent", "Packet(Frontier,Applied)", "Packet(40,Applied)"),
+        ("hide the stored parent", "inbox'.records[Frontier'].parent-40", "0"),
+    )),
     "CollectionTrace": ("Collection", "CollectionOrder", (
         ("reset the timer at the first L1 advance", "<<Generation,Height,HashChanged>>",
          "<<Generation,Height,HashChanged,Bit(Changed)>>"),
@@ -466,6 +485,7 @@ FAIRNESS = {
     "KeyRetryTrace": "WF_retryVars(RetryNext)",
     "RunnerLoopTrace": "WF_loopVars(LoopNext)",
     "CollectionTrace": "WF_vars(Poll)",
+    "ReferenceTrace": "WF_referenceVars(ReferenceNext)",
     "ProofSuccessTrace": "WF_successVars(SuccessNext)",
     "HostRestartTrace": "WF_hostVars(HostNext)",
     "SameBlockTrace": "WF_blockVars(BlockNext)",
@@ -475,6 +495,11 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "ReferenceTrace":
+        yield "never mine the quoted publication", "Mine ==", "Mine ==\n    /\\ FALSE"
+        yield "never rebuild an expired publication", 'Frontier < Applied', r'Frontier < Applied /\ First'
+        yield "never recheck a retained publication", r'/\ phase = "check"', r'/\ phase = "check" /\ ticket.fresh'
+        yield "never poll after settlement", 'Frontier = Applied', 'FALSE'
     if module == "ProofSuccessTrace":
         # Keep fairness. Disable only one recovery path in each run.
         yield "never restore within deadline", r'/\ phase \in {"down","offline"}', (

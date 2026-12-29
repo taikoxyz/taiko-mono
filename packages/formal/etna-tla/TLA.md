@@ -3052,6 +3052,85 @@ persistence, wall-clock deadline or on-chain inclusion is established.
 The [live host comparison](#what-happens-when-the-worker-refuses-even-one-block)
 keeps its single SGX task when staged against the newer client.
 
+### When can the lander reuse a proof after a reference ages?
+
+Use the Rust, Go, Forge and [local devnet](#repeat-the-checkpoint-sequence-on-a-local-devnet)
+prerequisites. Run with the lander's pinned Anvil and Reth images available
+locally. Each schedule starts a fresh pair of nodes.
+
+```sh
+python3 alignment/reference.py "$TLA2TOOLS_JAR" --traces
+```
+
+Start with the [contract rule](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L343-L349).
+Age is the L1 block number at the observation minus the number in the
+proof request. The [lander](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/l1.rs#L115-L150)
+checks the current head. The [Inbox](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L612-L625)
+checks the block that executes the transaction. Even immediate inclusion
+adds one block.
+
+Lean's [L1 environment](https://github.com/taikoxyz/taiko-mono/blob/7398c48fa6e50221f271132e8e745bcc0f47c6dc/packages/formal/etna/EtnaModel/Land.lean#L47-L55)
+supplies a hash or zero. Its [landing rule](https://github.com/taikoxyz/taiko-mono/blob/7398c48fa6e50221f271132e8e745bcc0f47c6dc/packages/formal/etna/EtnaModel/Land.lean#L73-L96)
+requires a past reference with a nonzero hash. The TLA+ actions
+`Recheck` and `Mine` separate the client's decision to send from the
+later lookup. Compare the two ages before checking the stored parent.
+
+| Age at proof return | Extra empty blocks after estimation | Age at execution | Observation                                                                                                   |
+| ------------------: | ----------------------------------: | ---------------: | ------------------------------------------------------------------------------------------------------------- |
+|                 255 |                                   0 |              256 | The Inbox still uses `BLOCKHASH`.                                                                             |
+|                 255 |                                   1 |              257 | The quote used the cheaper path. The Inbox now calls EIP-2935. A paid gas failure can leave the proof usable. |
+|                 256 |                                   0 |              257 | The client checks the canonical hash. Estimation and execution already use EIP-2935.                          |
+|                 257 |                                   0 |              258 | The client also reads EIP-2935 before sending.                                                                |
+|                8189 |                                   1 |             8191 | The extra block still leaves a readable reference.                                                            |
+|                8190 |                                   0 |             8191 | This is the last successful inclusion age.                                                                    |
+|                8190 |                                   1 |             8192 | The transaction pays for a `ReferenceBlockUnavailable()` revert. The runner rebuilds.                         |
+|        8191 or 8192 |                                   0 |          No send | The runner already knows the next block will be too late.                                                     |
+
+For each row, a rival can settle `(0, 2]` during proving. A usable proof
+still submits all of `(0, 4]`. A rebuilt proof starts at 2 with a new
+reference. Both successful landings record parent 2. A rival that
+settles all four blocks leaves no local transaction or second proof.
+The [runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L256-L307)
+checks the checkpoint before validating the reference.
+
+To review a retry, find the rows starting with `[255,1,2` in the
+`native_reference` output. The first receipt failed at age 257. In the
+next step, the proof count is zero and a new estimate precedes settlement
+at 258. The final poll does no work. Compare `[8190,1,2`, where the second
+step requests a new proof. The [test](alignment/reference.rs) checks
+the sender, nonce, balance change, signed gas limit, ordered blob hashes,
+calldata and stored EL and Comet hashes. The [RPC observer](alignment/reference_rpc.rs)
+checks the number and canonical snapshot hash of each client EIP-2935
+request. It also checks the Inbox's history calls in the mined transaction.
+
+Each trace row starts with the three inputs `age, delay, rival`. The
+remaining fields are `step, p, h, proofs, check_age, history_reads,
+attempts, submissions, mined_age, contract_history, receipt, outcome,
+checkpoint, parent`. The fixture samples `check_age` when it releases
+the proof or starts a retry. It records zero on the idle poll. The
+sample exists even if a rival covered the whole job and the runner
+skipped validation. In `history_reads`, bit 0 records a client EIP-2935
+request before sending and bit 1 records one after a failed receipt.
+`contract_history` counts EIP-2935 calls during execution. Receipt codes
+0 to 3 mean absent, success, expired reference and propagated gas
+exhaustion. Outcome codes 1 to 4 mean waiting, rebuild, settled and
+retryable transaction error. An absent transaction has mined age zero.
+
+[ReferenceTrace](alignment/ReferenceTrace.tla) starts at model height
+40, maps four decisions to the fixture's heights 1 through 4 and uses
+the shared settlement rules. It admits both gas outcomes for the two
+inputs where estimation and execution straddle age 256. Only the first
+receipt selects between them. The extra `margin_reference` runs increase
+the first local quote by one eighth and require first-attempt success.
+This controls the experiment. It gives no general gas bound.
+
+The [driver](alignment/reference.py) checks the Inbox, SignalService and
+mock verifier creation bytecode against a fresh build at the client
+revision. The fixture supplies decided blocks and a statement-bound mock
+proof. Progress assumes continued steps, successful proof replies, the
+fixture's two-block finality lag and no further delay after the first
+attempt. This comparison covers neither live voting nor proof generation.
+
 ### When can the lander start a small batch?
 
 Run the [comparison](alignment/runner_loop.py) with the

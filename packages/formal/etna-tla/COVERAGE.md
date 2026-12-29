@@ -68,7 +68,8 @@ The comparison also checks which checkpoint is visible before mining.
 [A separate test](TLA.md#what-if-the-pending-rival-disappears) lets the
 rival stay pending through one or two refused estimates. It checks
 whether the runner reuses the proof after removal and retires the job
-after either sender lands.
+after either sender lands. The [reference comparison](#reference-age-at-inclusion)
+also lets one empty L1 block separate estimation from inclusion.
 
 For startup, the first comparison follows the launcher's signing gate
 with controlled L1 and EL responses. The second runs one EL and
@@ -320,6 +321,26 @@ to each driver with `--revision`. The counts below are per revision.
   The same results hold at `8d0fdae789e77fce502531553ad29bdccc7959ec` for
   these three contract drivers.
 
+### Reference age at inclusion
+
+The [reference driver](alignment/reference.py) runs against the same three
+client and contract revisions. [Follow the proof](TLA.md#when-can-the-lander-reuse-a-proof-after-a-reference-ages)
+to see why two transactions with the same final parent can require
+different proof requests.
+
+| Input source                     | Histories | Runner steps | Altered histories rejected by TLC |
+| -------------------------------- | --------: | -----------: | --------------------------------: |
+| TLC to Rust                      |        16 |           36 |                                   |
+| Rust to TLC                      |        15 |           34 |                               485 |
+| Controlled first estimate to TLC |         2 |            4 |                                57 |
+
+Counts are per revision. The first two rows partition the 31 schedules.
+The last row repeats the two changes of lookup path with a larger
+first quote. These runs use the compiled Inbox and an EIP-2935 history
+contract on Anvil. They use a mock verifier and supplied decisions.
+The 12.5% increase tests a different gas outcome on these two inputs.
+The model makes no claim about gas sufficiency for other batches.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -446,6 +467,7 @@ A syntax error, a timeout or a different violation fails the check.
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
 | ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
+| ReferenceTrace       |      14 | Rebuild a usable job after a gas failure     | `ReferenceOrder`   |
 | CollectionTrace      |      14 | Carry the wait into a new generation         | `CollectionOrder`  |
 | RunnerLoopTrace      |      12 | Start the retry delay before the timeout     | `LoopOrder`        |
 | RemoteArchiveTrace   |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
@@ -463,14 +485,14 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 241 changes exercise 32 projections. The 34 baseline runs include
+These 255 changes exercise 33 projections. The 35 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-Twenty-five additional checks target progress. Eleven remove weak fairness
-across nine trace modules, including both replay policies. Fourteen keep
+Thirty additional checks target progress. Twelve remove weak fairness
+across ten trace modules, including both replay policies. Eighteen keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -480,6 +502,8 @@ For a pending rival, four probes disable a repeated estimate, a fresh
 send after removal, retirement after mining or the next idle poll.
 For collection, two probes stop the runner on its first error or before
 the first idle poll after landing.
+Four reference probes block mining after a quote, rebuilding an expired
+job, rechecking a retained proof or polling the settled chain.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

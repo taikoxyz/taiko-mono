@@ -8,6 +8,7 @@ use lander::{comet::CometSource, contracts::AlreadySettled, statement::cut_leaf}
 
 #[path = "estimate.rs"]
 mod estimate;
+use estimate::CallFrame;
 
 const RETURNING: usize = 3;
 type Sample = [u64; 17];
@@ -27,36 +28,6 @@ impl Execution {
 
     fn exhausted(&self, root: &CallFrame) -> bool {
         self.failed && self.output.is_empty() && root.propagates_exhaustion()
-    }
-}
-
-#[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CallFrame {
-    error: Option<String>,
-    output: Option<Bytes>,
-    gas: Option<alloy_primitives::U64>,
-    gas_used: Option<alloy_primitives::U64>,
-    #[serde(default)]
-    calls: Vec<CallFrame>,
-}
-
-impl CallFrame {
-    // Follow only the last child of an empty revert. An earlier failed
-    // subcall could have been handled before execution continued.
-    fn propagates_exhaustion(&self) -> bool {
-        if self.output.as_ref().is_some_and(|bytes| !bytes.is_empty()) {
-            return false;
-        }
-        match self.error.as_deref() {
-            Some("execution reverted") => {
-                self.calls.last().is_some_and(Self::propagates_exhaustion)
-            }
-            Some("out of gas") => {
-                self.gas.is_some_and(|gas| !gas.is_zero()) && self.gas == self.gas_used
-            }
-            _ => false,
-        }
     }
 }
 

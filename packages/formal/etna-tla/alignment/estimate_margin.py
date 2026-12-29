@@ -12,26 +12,39 @@ from publication import parse
 from restart import check_recorded
 
 
-def decode(output, workspace, projection):
+def check_quotes(output, *, require_gas=False):
     """Pair each Rust history with one adjusted estimate in the same test run."""
-    histories = parse(output, workspace, projection.Row)
-    pending = False
+    pending = None
+    used = None
     for line in output.splitlines():
         if line.startswith("ETNA-QUOTE"):
             match = re.fullmatch(r"ETNA-QUOTE ([0-9]{1,20}) ([0-9]{1,20})", line)
-            if not match or pending:
+            if not match or pending is not None:
                 raise SystemExit("Malformed or duplicate local gas estimate")
             original, offered = map(int, match.groups())
             if not (0 < original < offered < 2**64 and offered == original + original // 8):
                 raise SystemExit("Unexpected local gas estimate margin")
-            pending = True
+            pending = offered
+        elif require_gas and line.startswith("ETNA-GAS"):
+            match = re.fullmatch(r"ETNA-GAS ([0-9]{1,20}) ([0-9]{1,20}) 1", line)
+            if not match or used is not None:
+                raise SystemExit("Expected one successful local receipt")
+            signed, used = map(int, match.groups())
+            if pending != signed or not 0 < used <= signed:
+                raise SystemExit("Receipt does not match the adjusted estimate")
         elif line.startswith("ETNA "):
-            if not pending:
+            if pending is None:
                 raise SystemExit("Missing local gas estimate")
-            pending = False
-    if pending:
+            if require_gas and used is None:
+                raise SystemExit("Missing local gas receipt")
+            pending = used = None
+    if pending is not None:
         raise SystemExit("Local gas estimate without a history")
 
+
+def decode(output, workspace, projection):
+    histories = parse(output, workspace, projection.Row)
+    check_quotes(output)
     # The unmodified projections allow a mined revert and a successful retry.
     # Require the other branch here, even though both end at the same tip.
     cases = {(1, 1)} if projection is same_block else {(1, 0, 2), (1, 1, 2)}

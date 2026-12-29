@@ -21,8 +21,52 @@ use tower::{ServiceExt, service_fn};
 
 use super::{AlreadySettled, WAIT};
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CallFrame {
+    pub(super) to: Option<alloy_primitives::Address>,
+    pub(super) input: Option<Bytes>,
+    pub(super) error: Option<String>,
+    pub(super) output: Option<Bytes>,
+    gas: Option<alloy_primitives::U64>,
+    gas_used: Option<alloy_primitives::U64>,
+    #[serde(default)]
+    pub(super) calls: Vec<CallFrame>,
+}
+
+impl CallFrame {
+    // Follow only the last child of an empty revert. An earlier failed
+    // subcall could have been handled before execution continued.
+    pub(super) fn propagates_exhaustion(&self) -> bool {
+        if self.output.as_ref().is_some_and(|bytes| !bytes.is_empty()) {
+            return false;
+        }
+        match self.error.as_deref() {
+            Some("execution reverted") => {
+                self.calls.last().is_some_and(Self::propagates_exhaustion)
+            }
+            Some("out of gas") => {
+                self.gas.is_some_and(|gas| !gas.is_zero()) && self.gas == self.gas_used
+            }
+            _ => false,
+        }
+    }
+}
+
+#[test]
+fn decodes_nested_call_context() {
+    let target = alloy_primitives::Address::repeat_byte(1);
+    let frame: CallFrame = serde_json::from_value(serde_json::json!({
+        "input": "0x11", "calls": [{"to": target, "input": "0x002a"}]
+    }))
+    .unwrap();
+    assert_eq!(frame.calls[0].to, Some(target));
+    assert_eq!(frame.calls[0].input.as_ref().map(Bytes::as_ref), Some(&[0, 42][..]));
+}
+
 #[derive(Default)]
 struct Evidence {
+    estimates: AtomicUsize,
     covered: AtomicUsize,
     sends: AtomicUsize,
 }
@@ -34,6 +78,10 @@ pub(super) struct Ready {
 }
 
 impl Ready {
+    pub(super) fn estimates(&self) -> u64 {
+        self.evidence.estimates.load(Ordering::SeqCst) as u64
+    }
+
     pub(super) fn counts(&self) -> (u64, u64) {
         let covered = self.evidence.covered.load(Ordering::SeqCst);
         let sends = self.evidence.sends.load(Ordering::SeqCst);
@@ -65,6 +113,7 @@ pub(super) fn hold(p: &RootProvider, margin: bool) -> (RootProvider, Ready) {
         let mut estimates = Vec::new();
         for req in packet.requests() {
             if req.method() == "eth_estimateGas" {
+                observer.estimates.fetch_add(1, Ordering::SeqCst);
                 estimates.push(req.id().clone());
             } else if req.method().starts_with("eth_send") {
                 observer.sends.fetch_add(1, Ordering::SeqCst);
@@ -213,6 +262,7 @@ async fn requires_matching_covered_estimate_without_submission() -> anyhow::Resu
         let p = ProviderBuilder::default().connect_client(RpcClient::new(transport, true));
         let (p, ready) = hold(&p, false);
         p.client().transport().clone().oneshot(packet).await?;
+        assert_eq!(ready.estimates(), u64::from(method == "eth_estimateGas"));
         assert_eq!(ready.check_covered().is_ok(), valid, "{method} {id} {data} {submit}");
         if submit {
             assert_eq!(ready.evidence.covered.load(Ordering::SeqCst), 1);

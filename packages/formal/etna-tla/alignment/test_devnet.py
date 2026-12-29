@@ -428,7 +428,7 @@ class DevnetTests(unittest.TestCase):
         schedules = {"ETNA_RETIRED", "ETNA_CUTOVER", "ETNA_INTERRUPTED", "ETNA_DELIVERY",
                      "ETNA_SERVICE_INPUTS", "ETNA_NATIVE_INPUTS", "ETNA_HOST_INPUTS", "ETNA_TRUST_INPUTS",
                      "ETNA_BLOCK_INPUTS", "ETNA_PENDING_INPUTS", "ETNA_CHARGE_INPUTS",
-                     "ETNA_SWITCH_INPUTS", "ETNA_NEW_CASE"}
+                     "ETNA_REFERENCE_INPUTS", "ETNA_SWITCH_INPUTS", "ETNA_NEW_CASE"}
         with patch.dict(os.environ, dict.fromkeys(schedules, "stale")), \
                 patch.object(devnet, "execute", return_value="ok") as execute, \
                 patch.object(devnet, "check_cleanup"):
