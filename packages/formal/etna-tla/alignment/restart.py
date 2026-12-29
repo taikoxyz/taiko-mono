@@ -16,7 +16,7 @@ Row = namedtuple("Row", "mode step head phase target gate disk reply")
 RestoreRow = namedtuple("RestoreRow", "mode step head phase target gate disk owner handshake")
 CrashRow = namedtuple("CrashRow", (*RestoreRow._fields, "comet", "finalized", "commits"))
 OwnerRow = namedtuple("OwnerRow", "mode step head phase target disk owner event query info")
-WalRow = namedtuple("WalRow", "mode step lock vote precommit")
+WalRow = namedtuple("WalRow", "mode step lock vote precommit request reply queued")
 
 
 def endings(mode):
@@ -145,7 +145,7 @@ COMMIT_REPLAY = {
         (38, 39, 40, 41, 42),
     ])
 }
-WAL = {(mode, 1, 2, 3, 4, 5) for mode in (1, 2)}
+WAL = {(1, 1, 2, 3, 4, 5, 6, 7), (2, 1, 4, 5, 6, 7)}
 INDEPENDENT = {
     (11, 1, 3, 6, 5), (12, 1, 2, 3, 7, 5),
     (21, 1, 2, 3, 5), (22, 1, 3, 6, 5),
@@ -514,14 +514,28 @@ def commit_replay_controls(logs):
 
 
 def wal_controls(logs):
-    kept, missing = [logs[mode, 1, 2, 3, 4, 5] for mode in (1, 2)]
+    by_mode = {key[0]: trace for key, trace in logs.items()}
+    kept, missing = by_mode[1], by_mode[2]
     return [
         kept[:-1],
-        changed(kept, 1, lock=0),
+        kept[:1] + kept[2:],  # Omitted the earlier-step request.
+        kept[:2] + kept[3:],  # Returned a vote without retrying it.
+        kept[:1] + kept[2:3] + kept[1:2] + kept[3:],
+        missing[:1] + tuple(row._replace(mode=2) for row in kept[1:3]) + missing[1:],
+        changed(kept, 1, lock=1),
+        changed(kept, 1, request=2),
+        changed(kept, 1, reply=1),
+        changed(kept, 2, lock=0),
+        changed(kept, 2, request=1),
+        changed(kept, 2, reply=2),
+        changed(kept, 2, queued=1),  # Before the consensus caller returns.
+        changed(kept, 3, queued=0),
+        changed(missing, 1, queued=1),
+        changed(kept, 3, lock=0),
         changed(missing, 1, lock=1),
-        changed(kept, 2, vote=2),
+        changed(kept, 4, vote=2),
         changed(missing, 2, vote=1),
-        changed(kept, 3, lock=1),  # Ignored the new quorum.
+        changed(kept, 5, lock=1),  # Ignored the new quorum.
         changed(missing, 3, precommit=2),  # Already signed at the unlock event.
         changed(kept, precommit=1),
         changed(missing, lock=0),

@@ -133,6 +133,15 @@ include nine blocked disk restarts and two blocked starts after the key
 check in the independent direction. These selected inputs cannot
 estimate a failure rate. The counts exclude the two experimental builds.
 
+### Replaying an undecided height
+
+[WalTrace](TLA.md#restoring-a-lock-across-rounds) follows two marker
+conditions with 12 observations in total. The stock CometBFT test supplies
+both inputs. The same two histories are checked in each direction, with
+22 altered histories rejected. The [local signing service](alignment/key_retry.py)
+repeats both inputs at the two later launcher revisions below. A temporary
+refusal adds a pause inside FilePV. It leaves the 12 observations unchanged.
+
 ### Ten further comparisons
 
 | Question                                                                                                     | TLC to code | Code to TLC | Rejected |
@@ -282,6 +291,7 @@ A syntax error, a timeout or a different violation fails the check.
 | RejoinTrace          |       6 | Start the signer before a successful open    | `HistorySafe`      |
 | PersistenceTrace     |       7 | Commit twice on saved response replay        | `PersistenceOrder` |
 | PromotionTrace       |       7 | Treat the key signal as an immediate restart | `PromotionOrder`   |
+| WalTrace             |       7 | Drop the saved precommit before enqueueing   | `RequestOrder`     |
 | KeyRetryTrace        |       8 | Reuse an extension after restart             | `RetryOrder`       |
 | CutoverTrace         |       6 | Confirm the vote without a successor         | `HistorySafe`      |
 | RolloutTrace         |       5 | Apply the stop to the candidate's timestamp  | `Preserved`        |
@@ -302,7 +312,7 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 154 changes exercise 25 projections. The 27 baseline runs include
+These 161 changes exercise 26 projections. The 28 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change

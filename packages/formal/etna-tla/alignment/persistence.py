@@ -87,21 +87,27 @@ def reviewed_patch(path):
     return number, expected, raw.decode()
 
 
-def apply_replay(work, env, stock, patch):
-    number, expected, hunks = patch
+def engine_copy(work, env, stock):
     info = json.loads(run(["go", "mod", "download", "-json", stock["module"]], work, env=env))
     if info["Sum"] != stock["sum"]:
         raise SystemExit("Unexpected CometBFT archive checksum")
     root = work / "engine"
+    root.mkdir()
     with ZipFile(info["Zip"]) as source:
         source.extractall(root)
     tree = root / stock["module"]
+    # Only the copy of the launcher's module in the temporary directory changes.
+    run(["go", "mod", "edit", f"-replace={info['Path']}={tree}"], work, env=env)
+    return tree
+
+
+def apply_replay(work, env, stock, patch):
+    number, expected, hunks = patch
+    tree = engine_copy(work, env, stock)
     header = "--- a/consensus/replay.go\n+++ b/consensus/replay.go\n"
     run(["git", "apply", "--no-index", "-"], tree, input=header + hunks)
     if hashlib.sha256((tree / "consensus/replay.go").read_bytes()).hexdigest() != expected:
         raise SystemExit("Unexpected replay.go after applying the patch")
-    # Only the copy of the launcher's module in the temporary directory changes.
-    run(["go", "mod", "edit", f"-replace={info['Path']}={tree}"], work, env=env)
     print(f"Experimental v0.40.1 with CometBFT #{number} replay.go only", flush=True)
 
 

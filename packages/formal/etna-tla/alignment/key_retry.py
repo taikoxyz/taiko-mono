@@ -3,12 +3,14 @@
 import argparse
 import json
 import os
+import shutil
 from collections import namedtuple
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from check import ROOT, changed, run, tlc
-from persistence import launcher_tree, stage_fixtures
+import restart
+from check import HERE, ROOT, changed, run, tlc
+from persistence import engine_copy, launcher_tree, stage_fixtures
 from restart import compare, typed
 from wait import index as by_input
 
@@ -77,16 +79,75 @@ def verify(jar, revision, traces):
             peer="FilePV + local KMS", control_batch=120, control_key=lambda rows: rows[0][:3])
 
 
+def stage_wal(work, tree):
+    # Make the two harness entry points visible to the launcher's test package.
+    # The stock consensus implementation and the tests in the repo stay intact.
+    source = HERE.parent / "comet/testdata"
+    helpers = {tree / "consensus" / f"etna_{name}.go": source / f"{name}_test.go"
+               for name in ("wal", "prevote")}
+    restore = work / "etna_restore_test.go"
+    for target in (*helpers, restore):
+        if os.path.lexists(target):
+            raise SystemExit(f"WAL test fixture already exists: {target.name}")
+    header, body = (source / "restore_test.go").read_text().split("\n", 1)
+    if header != "package consensus_test":
+        raise SystemExit("Unexpected WAL fixture package")
+    stage_fixtures(work, ("wal_service_test.go",))
+    for target, path in helpers.items():
+        shutil.copyfile(path, target)
+    restore.write_text("package main\n" + body)
+
+
+def wal_output(output):
+    tests = {"TestEtnaWALService" + suffix for suffix in ("", "/retained", "/missing")}
+    passed = {line.split()[2] for line in output.splitlines() if line.lstrip().startswith("--- PASS: ")}
+    if passed != tests:
+        raise SystemExit(f"Unexpected WAL service tests: {sorted(passed)}")
+    histories = [typed(json.loads(line[5:]), restart.WalRow) for line in output.splitlines()
+                 if line.startswith("ETNA ")]
+    return restart.index(histories, restart.WAL)
+
+
+def verify_wal(jar, revision, traces):
+    env = {**os.environ, "GOWORK": "off", "GOPROXY": "off", "RUN_ETNA_COMET": ""}
+    with TemporaryDirectory() as temp:
+        work = Path(temp)
+        stock = launcher_tree(work, revision)
+        tree = engine_copy(work, env, stock)
+        stage_wal(work, tree)
+        run(["go", "test", "-c", "-mod=readonly", "-buildvcs=false", "-o", "wal.test", "."],
+            work, env=env, timeout=300)
+
+        def observe(refuse):
+            return wal_output(run(["./wal.test", "-test.v", "-test.run=^TestEtnaWALService$",
+                                   "-test.timeout=60s"], work, timeout=75,
+                                  env={**env, "ETNA_WAL_REFUSE": str(refuse)}))
+
+        available = observe(0)
+        retried = observe(1)
+    if available != retried:
+        raise SystemExit("A temporary refusal changed the WAL observations")
+    model = restart.index(tlc(jar, "WalReplay", module="WalTrace", row_type=restart.WalRow),
+                          restart.WAL)
+    compare(jar, "WalReplay", "WalTrace", restart.WalRow, model, available, retried,
+            restart.wal_controls, traces, peer="WAL + local KMS")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("jar", type=Path)
     parser.add_argument("--revision", default=SIGNER_REVISION, help="local launcher revision with KMS")
     parser.add_argument("--traces", action="store_true")
+    parser.add_argument("--wal", action="store_true",
+                        help="also check requests issued by consensus during WAL replay")
     args = parser.parse_args()
     revision = run(["git", "rev-parse", "--verify", "--end-of-options",
                     args.revision + "^{commit}"], ROOT).strip()
     print(f"Etna signing service at {revision}", flush=True)
-    verify(args.jar.resolve(strict=True), revision, args.traces)
+    jar = args.jar.resolve(strict=True)
+    verify(jar, revision, args.traces)
+    if args.wal:
+        verify_wal(jar, revision, args.traces)
 
 
 if __name__ == "__main__":

@@ -108,16 +108,16 @@ RecordVote ==
 
 \* For 44/0 the saved value in this fixture is the block. A matching
 \* retry may differ in timestamp. A refusal does not consume that option.
+FileReply(request) ==
+    LET step == IF request = "prevote" THEN 1 ELSE Saved
+    IN IF step = Saved /\ request # "nil" THEN "saved" ELSE "refused"
 RetryVote ==
     /\ cfg.exercise = "restart" /\ s.stores = "same" /\ s.reply # "saved"
     /\ s.restartStep > 0 /\ Saved = s.restartStep /\ CanSign(44) /\ Decided = 43
     /\ "A" \notin f.precommits[44]
     /\ \E request \in IF s.reply = "refused" THEN {"same"}
                       ELSE {"same","nil"} \cup (IF Saved = 2 THEN {"prevote"} ELSE {}) :
-         LET step == IF request = "prevote" THEN 1 ELSE Saved
-             block == request # "nil"
-         IN s' = [s EXCEPT !.request = request,
-                  !.reply = IF step = Saved /\ block THEN "saved" ELSE "refused"]
+         s' = [s EXCEPT !.request = request, !.reply = FileReply(request)]
 
 SignerSafety ==
     \* Rejection can precede the worker's independent comparison.

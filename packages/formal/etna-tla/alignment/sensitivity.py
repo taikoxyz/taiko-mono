@@ -25,6 +25,7 @@ import pruned_join
 import pruned_peer
 import rejoin
 import remote_archive
+import restart
 import resume_chain
 import retired
 import rollout
@@ -36,6 +37,7 @@ import withdrawal
 # Use the same completeness checks as the live comparisons. A mutation
 # cannot earn credit against a baseline missing one of its schedules.
 BASELINES = {
+    "WalTrace": (restart.WalRow, partial(restart.index, expected=restart.WAL)),
     "KeyRetryTrace": (key_retry.Row, key_retry.index),
     "PersistenceTrace": (persistence.Row, persistence.index),
     "PromotionTrace": (promotion.Row, promotion.index),
@@ -67,6 +69,18 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "WalTrace": ("WalReplay", "RequestOrder", (
+        ("repeat the precommit before the prevote", "retry' = \"prevote\"", "retry' = \"same\""),
+        ("accept an earlier step", 'FileReply(request) = "saved"',
+         r'request = "prevote" \/ FileReply(request) = "saved"'),
+        ("claim the lock before the polka", r'block \in {"none","pending"} -> 0',
+         'block = "pending" -> 1 [] block = "none" -> 0'),
+        ("suppress the saved reply", 'FileReply(request) = "saved"', 'FileReply(request) = "missing"'),
+        ("queue the vote inside FilePV", "Sample(3,retry,0)", "Sample(3,retry,1)"),
+        ("discard the replayed vote", 'FileReply(retry) = "saved"', 'FileReply(retry) = "missing"'),
+        ("queue a vote without a marker", "Append(history, Row(4)')",
+         "Append(history, Sample(4,\"none\",1)')"),
+    )),
     "KeyRetryTrace": ("SignerRestart", "RetryOrder", (
         ("skip the saved precommit extension", "IF Saved = 1 THEN 0 ELSE 3", "0"),
         ("request a saved prevote again", "IF ServiceSite = 0 THEN 0 ELSE 1", "1"),

@@ -200,6 +200,7 @@ and `ready_b` while `applied_b` stays at 133.
 | How does a signature reach the next block's miss bitmap?  | [LastCommit and staking](TLA.md#which-seat-does-the-client-charge-after-a-replacement)          |
 | What survives a failed commit?                            | [Storage and restart](TLA.md#commit-write-failure-and-retry)                                    |
 | Which keys sign the first blocks?                         | [Generation zero](TLA.md#how-does-a-new-network-reach-its-first-commit)                         |
+| Does WAL replay ask for an old vote?                      | [Consensus requests and the saved reply](TLA.md#restoring-a-lock-across-rounds)                 |
 | When may a joining node vote?                             | [State sync and admission](TLA.md#joining-at-a-landed-checkpoint)                               |
 | Can it reject a proposal without signing?                 | [Proposer selection after bootstrap](TLA.md#proposer-selection-after-offline-bootstrap)         |
 | How does a fresh EL handle overlapping publications?      | [Blob replay](TLA.md#can-a-fresh-el-replay-the-same-block-twice-by-mistake)                     |

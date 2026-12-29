@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -18,17 +19,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Only intercept synchronous replay votes. Other methods pass through
+// to the selected signer, and round one returns to the local FilePV.
+type walReplaySigner struct {
+	types.PrivValidator
+	sign func(string, *cmtproto.Vote) error
+}
+
+func (s walReplaySigner) SignVote(chain string, vote *cmtproto.Vote) error {
+	return s.sign(chain, vote)
+}
+
+// WALSigner supplies a replay-only signer for the synthetic voter. It can
+// inspect a synchronous retry and check service counts after round one.
+type WALSigner func(t *testing.T, dir, chain string, voter types.MockPV, paused func()) (types.PrivValidator, func(retained bool))
+
 // CheckWAL controls the presence of the previous marker and supplies the round change.
 // Stock consensus acquires the lock, replays the WAL and chooses the votes.
 func CheckWAL(t *testing.T, st sm.State, exec *sm.BlockExecutor, blocks sm.BlockStore,
-	keys map[string]types.PrivValidator, retained bool,
+	keys map[string]types.PrivValidator, retained bool, service WALSigner,
 ) {
 	t.Helper()
 	height := st.LastBlockHeight + 1
 	require.Greater(t, height, st.InitialHeight)
 	seen := blocks.LoadSeenCommit(st.LastBlockHeight)
 	dir := t.TempDir()
-	key, state := filepath.Join(dir, "key"), filepath.Join(dir, "state")
+	key, state := filepath.Join(dir, "key"), filepath.Join(dir, st.ChainID+".json")
 	// Choose a local voter that proposes in neither round.
 	next := st.Validators.CopyIncrementProposerPriority(1)
 	var local *types.Validator
@@ -42,7 +58,8 @@ func CheckWAL(t *testing.T, st sm.State, exec *sm.BlockExecutor, blocks sm.Block
 	total := st.Validators.TotalVotingPower()
 	require.Less(t, 3*local.VotingPower, total)
 	require.Greater(t, 3*(total-local.VotingPower), 2*total)
-	pv := privval.NewFilePV(keys[local.Address.String()].(types.MockPV).PrivKey, key, state)
+	voter := keys[local.Address.String()].(types.MockPV)
+	pv := privval.NewFilePV(voter.PrivKey, key, state)
 	pv.Save()
 
 	wal, err := NewWAL(filepath.Join(dir, "wal"))
@@ -61,11 +78,11 @@ func CheckWAL(t *testing.T, st sm.State, exec *sm.BlockExecutor, blocks sm.Block
 	start := func() *State {
 		cs := NewState(cfg.DefaultConsensusConfig(), st, exec, blocks, &mempool.NopMempool{}, sm.EmptyEvidencePool{})
 		cs.SetEventBus(bus)
-		cs.SetPrivValidator(privval.LoadFilePV(key, state))
 		cs.wal = wal
 		return cs
 	}
 	cs := start()
+	cs.SetPrivValidator(privval.LoadFilePV(key, state))
 	peer := func(msg Message) {
 		mi := msgInfo{Msg: msg, PeerID: "peer"}
 		require.NoError(t, wal.Write(mi))
@@ -113,7 +130,12 @@ func CheckWAL(t *testing.T, st sm.State, exec *sm.BlockExecutor, blocks sm.Block
 	require.True(t, cs.LockedBlock.HashesTo(x.Hash))
 	require.Zero(t, cs.LockedRound)
 	require.Len(t, cs.internalMsgQueue, 2)
-	<-cs.internalMsgQueue // local prevote
+	original := (<-cs.internalMsgQueue).Msg.(*VoteMessage).Vote
+	require.Equal(t, cmtproto.PrevoteType, original.Type)
+	require.Equal(t, height, original.Height)
+	require.Zero(t, original.Round)
+	require.True(t, original.BlockID.Equals(x))
+	require.NoError(t, original.Verify(st.ChainID, local.PubKey))
 	signed := (<-cs.internalMsgQueue).Msg.(*VoteMessage).Vote
 	require.Equal(t, cmtproto.PrecommitType, signed.Type)
 	require.Equal(t, height, signed.Height)
@@ -124,9 +146,12 @@ func CheckWAL(t *testing.T, st sm.State, exec *sm.BlockExecutor, blocks sm.Block
 	before := privval.LoadFilePV(key, state).LastSignState
 	require.Equal(t, height, before.Height)
 	require.Zero(t, before.Round)
+	require.EqualValues(t, 3, before.Step)
+	require.Equal(t, types.VoteSignBytes(st.ChainID, signed.ToProto()), []byte(before.SignBytes))
 	require.Equal(t, signed.Signature, []byte(before.Signature))
 
-	// Record the current lock and only the votes issued in round one.
+	// The vote and precommit columns describe round one. Replay uses
+	// separate request, reply and queue columns for round zero.
 	mode := 2
 	if retained {
 		mode = 1
@@ -143,9 +168,9 @@ func CheckWAL(t *testing.T, st sm.State, exec *sm.BlockExecutor, blocks sm.Block
 			return 2
 		}
 	}
-	var rows [][5]int
-	observe := func(step int, vote, precommit *types.Vote) {
-		row := [5]int{mode, step, code(cs.LockedBlock.Hash())}
+	var rows [][8]int
+	observe := func(step int, vote, precommit *types.Vote, queued int) {
+		row := [8]int{mode, step, code(cs.LockedBlock.Hash()), 7: queued}
 		if vote != nil {
 			row[3] = code(vote.BlockID.Hash)
 		}
@@ -154,25 +179,97 @@ func CheckWAL(t *testing.T, st sm.State, exec *sm.BlockExecutor, blocks sm.Block
 		}
 		rows = append(rows, row)
 	}
-	observe(1, nil, nil)
+	observe(1, nil, nil, 0)
 
 	cs = start()
+	saved, err := os.ReadFile(state)
+	require.NoError(t, err)
+	unchanged := func() {
+		raw, err := os.ReadFile(state)
+		require.NoError(t, err)
+		require.Equal(t, saved, raw)
+	}
+	var signer types.PrivValidator
+	var verify func(bool)
+	var pending *cmtproto.Vote
+	if service == nil {
+		signer = privval.LoadFilePV(key, state)
+	} else {
+		signer, verify = service(t, dir, st.ChainID, voter, func() {
+			require.NotNil(t, pending)
+			require.Equal(t, cmtproto.PrecommitType, pending.Type)
+			require.Equal(t, x.ToProto(), pending.BlockID)
+			require.Zero(t, cs.LockedRound)
+			require.True(t, cs.LockedBlock.HashesTo(x.Hash))
+			require.Empty(t, cs.internalMsgQueue)
+			unchanged()
+		})
+	}
+	requests := 0
+	cs.SetPrivValidator(walReplaySigner{signer, func(chain string, v *cmtproto.Vote) error {
+		lock := code(cs.LockedBlock.Hash())
+		require.Equal(t, st.ChainID, chain)
+		require.Empty(t, cs.internalMsgQueue)
+		requests++
+		require.Equal(t, requests, int(v.Type)) // prevote, then precommit
+		want := original.ToProto()
+		if v.Type == cmtproto.PrecommitType {
+			want = signed.ToProto()
+		}
+		// Consensus chooses the request time anew. FilePV must restore the
+		// original precommit time even if the request timestamp differs.
+		require.False(t, v.Timestamp.IsZero())
+		want.Timestamp, want.Signature = v.Timestamp, nil
+		require.Equal(t, want, v)
+		pending = v
+		err := signer.SignVote(chain, v)
+		pending = nil
+		reply := 1
+		if err != nil {
+			require.Equal(t, cmtproto.PrevoteType, v.Type)
+			require.EqualError(t, err, fmt.Sprintf("error signing vote: step regression at height %d round 0. Got 2, last step 3", height))
+			require.Empty(t, v.Signature)
+			require.Nil(t, cs.LockedBlock)
+			require.Equal(t, int32(-1), cs.LockedRound)
+			reply = 2
+		} else {
+			require.Equal(t, cmtproto.PrecommitType, v.Type)
+			require.Zero(t, cs.LockedRound)
+			require.True(t, cs.LockedBlock.HashesTo(x.Hash))
+			require.Equal(t, signed.Timestamp, v.Timestamp)
+			require.Equal(t, signed.Signature, v.Signature)
+			require.True(t, local.PubKey.VerifySignature(types.VoteExtensionSignBytes(chain, v), v.ExtensionSignature))
+		}
+		unchanged()
+		rows = append(rows, [8]int{mode, 1 + requests, lock, 0, 0, int(v.Type), reply})
+		return err
+	}})
 	err = cs.catchupReplay(height)
+	cs.SetPrivValidator(privval.LoadFilePV(key, state))
+	queued := len(cs.internalMsgQueue)
 	if retained {
 		require.NoError(t, err)
 		require.Zero(t, cs.LockedRound)
 		require.True(t, cs.LockedBlock.HashesTo(x.Hash))
+		require.Equal(t, 2, requests)
+		require.Equal(t, 1, queued)
+		msg := <-cs.internalMsgQueue
+		require.Empty(t, msg.PeerID)
+		replayed := msg.Msg.(*VoteMessage).Vote
+		require.Equal(t, signed, replayed)
+		require.NoError(t, replayed.Verify(st.ChainID, local.PubKey))
+		// SignAndCheckVote omits the extension when consensus disables it.
+		require.Empty(t, replayed.Extension)
+		require.Empty(t, replayed.ExtensionSignature)
 	} else {
 		require.ErrorContains(t, err, "WAL does not contain #ENDHEIGHT")
 		require.Nil(t, cs.LockedBlock)
 		require.Equal(t, int32(-1), cs.LockedRound)
+		require.Zero(t, requests)
+		require.Zero(t, queued)
 	}
 	require.Equal(t, before, privval.LoadFilePV(key, state).LastSignState)
-	observe(2, nil, nil)
-	// Discard any replayed round-zero response before the round-one probe.
-	for len(cs.internalMsgQueue) > 0 {
-		<-cs.internalMsgQueue
-	}
+	observe(4, nil, nil, queued)
 	cs.enterNewRound(height, 1)
 	y = propose(1)
 	require.False(t, x.Equals(y))
@@ -195,7 +292,7 @@ func CheckWAL(t *testing.T, st sm.State, exec *sm.BlockExecutor, blocks sm.Block
 	} else {
 		require.True(t, vote.BlockID.Equals(y))
 	}
-	observe(3, vote, nil)
+	observe(5, vote, nil, 0)
 
 	// This synchronous event follows the fresh polka and any unlock, before
 	// enterPrecommit locks Y in the very same message handler.
@@ -212,7 +309,7 @@ func CheckWAL(t *testing.T, st sm.State, exec *sm.BlockExecutor, blocks sm.Block
 		require.Empty(t, cs.internalMsgQueue)
 		require.Equal(t, vote.Signature, []byte(privval.LoadFilePV(key, state).LastSignState.Signature))
 		validEvents++
-		observe(4, vote, nil)
+		observe(6, vote, nil, 0)
 	}))
 	prevote(1, y)
 	require.Equal(t, 1, validEvents)
@@ -220,7 +317,10 @@ func CheckWAL(t *testing.T, st sm.State, exec *sm.BlockExecutor, blocks sm.Block
 	require.True(t, precommit.BlockID.Equals(y))
 	require.Equal(t, int32(1), cs.LockedRound)
 	require.True(t, cs.LockedBlock.HashesTo(y.Hash))
-	observe(5, vote, precommit)
+	observe(7, vote, precommit, 0)
+	if service != nil {
+		verify(retained)
+	}
 	out, err := json.Marshal(rows)
 	require.NoError(t, err)
 	fmt.Println("ETNA", string(out))

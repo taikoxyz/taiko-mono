@@ -2969,8 +2969,9 @@ advances the file to step 2. A separate transition sends the vote.
    signed precommit (`NoEarlierStep`) are refused. Neither changes the
    signing file. A matching request can still follow a refusal.
 
-The requests are symbolic inputs. The model leaves actual WAL replay
-and the decision to request a vote to CometBFT. See
+In this comparison the requests are symbolic inputs. The separate
+[WAL comparison](#restoring-a-lock-across-rounds) observes the requests
+CometBFT actually makes for one recorded suffix. See
 [RECOV-8.2](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L498-L501).
 
 ### Compare restart decisions with the app and launcher
@@ -3119,6 +3120,8 @@ that eventually answers successfully. This check covers up to two refusals
 and one restart. It measures neither cloud latency nor availability.
 Checkpoint matching and the quorum are preconditions for the Go test.
 It does not start consensus, send a vote or establish a block deadline.
+Add [`--wal`](#restoring-a-lock-across-rounds) to also let consensus
+issue the replay requests in a separate test.
 
 ### When the app starts below H−1
 
@@ -4151,13 +4154,53 @@ for Y. At the synchronous [ValidBlock event](https://github.com/cometbft/cometbf
 A holds no lock and its last signature is still the prevote. A then
 locks and precommits Y on both paths.
 
-`alignment/restart.py` compares both stock histories with
-[WalTrace](alignment/WalTrace.tla) and asks TLC to reproduce them and
-reject nine altered histories. Read `mode step lock vote precommit` with
-mode 1 for a retained end marker and 2 for a missing one. The last three
-columns use 0 for none, 1 for X and 2 for Y. Only round-1 votes appear.
-Steps 1 through 5 sample the original lock, replay, prevote, fresh quorum
-and precommit. Compare step 3 across modes before looking at step 5.
+**What did consensus request during replay?** The retained suffix
+contains the proposal and enough peer prevotes for X. The file already
+holds a precommit. The proposal first prompts an earlier-step request.
+FilePV rejects it. Once the quorum restores X, FilePV returns the saved
+precommit. A callback checks the lock and the unchanged signing file
+on each request. The test then inspects the queue before removing the vote.
+
+| Step | With the marker                                                                  | Without the marker          |
+| ---: | -------------------------------------------------------------------------------- | --------------------------- |
+|    1 | Lock X and save the round-0 precommit.                                           | Same.                       |
+|    2 | No lock yet. FilePV refuses the round-0 prevote.                                 | No request.                 |
+|    3 | Lock X. FilePV returns the original precommit.                                   | No request.                 |
+|    4 | Exactly one local vote is queued, matching the original timestamp and signature. | No lock and an empty queue. |
+|    5 | Prevote X at round 1.                                                            | Prevote Y at round 1.       |
+|    6 | Unlock on a new quorum for Y.                                                    | Still unlocked.             |
+|    7 | Lock Y and precommit it.                                                         | Same.                       |
+
+[`restart.py`](alignment/restart.py) compares both stock histories with
+[WalTrace](alignment/WalTrace.tla) and asks TLC to reproduce the same
+12 observations and reject 22 altered histories. Read
+`mode step lock vote precommit request reply queued`. Mode 1 retains
+the marker. Mode 2 lacks it and skips steps 2 and 3. The lock and
+round-1 votes use 0 for none, 1 for X and 2 for Y. Requests 1 and 2
+are the round-0 prevote and precommit. Replies 1 and 2 mean a saved vote
+and a refusal. Zero marks no request or reply. The final field counts
+votes waiting in the local queue at the observation. It cannot establish
+delivery to a peer.
+
+**Does a temporary signing service refusal change this result?** Use
+the [later launcher](COVERAGE.md#restart-comparison-after-the-signer-change)
+and its cached dependencies.
+
+```sh
+python3 alignment/key_retry.py "$TLA2TOOLS_JAR" --wal --traces
+```
+
+The extra test uses a fresh copy of the checksum-checked CometBFT module.
+It adds the consensus test helpers there and compiles the same committee
+fixture in the launcher's test package. Only WAL replay uses the
+[local KMS fixture](alignment/testdata/wal_service_test.go). With the
+marker, one signing request supplies the extension. Refusing that request
+once takes the count to two. During the wait the test checks X is locked,
+the file is unchanged and the queue is empty. The caller discards the
+extension signature before enqueueing the vote. Without the marker there
+are no signing calls. The pause is internal to step 3. The forward run
+uses the available service, the reverse run enables the refusal, and
+the public histories must agree.
 
 The stock fixture supplies the marker condition, round change and peer
 votes. It maps 142 to 44 by the local decision and quorum conditions.

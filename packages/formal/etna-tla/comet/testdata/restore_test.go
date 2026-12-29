@@ -144,12 +144,17 @@ func (h history) replay(t *testing.T, app committeeApp) (*types.GenesisDoc, map[
 }
 
 func TestEtnaWAL(t *testing.T) {
+	runWAL(t, nil)
+}
+
+func runWAL(t *testing.T, service consensus.WALSigner) {
+	t.Helper()
 	app := committeeApp{keys: make(map[string]types.PrivValidator)}
 	full := newHistory(t, app, newConfig(t))
 	_, states := full.replay(t, app)
 	for _, mode := range []string{"retained", "missing"} {
 		t.Run(mode, func(t *testing.T) {
-			consensus.CheckWAL(t, states[rootHeight], full.exec, full.blocks, app.keys, mode == "retained")
+			consensus.CheckWAL(t, states[rootHeight], full.exec, full.blocks, app.keys, mode == "retained", service)
 		})
 	}
 }
