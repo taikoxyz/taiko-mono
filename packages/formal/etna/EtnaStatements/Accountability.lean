@@ -19,16 +19,17 @@ def SameRoundDoubleSign : Prop :=
     ∀ member ∈ commonSigners verify chainId members first second, member ∈ members ∧
       ∃ a ∈ first.votes, ∃ b ∈ second.votes, DoubleSign verify chainId member.key a b
 
-/-- Conflicting landings implicate a third of one signing set (section 1, "Finality"). Take two
-runs of consecutive accepted landings from the generation origin, under the premises of
-`landed_run_covered`, that land different blocks, by Comet hash, at some height. At the lowest
-such height `fork`, both runs give the same signing set, `members`, up to the order of its list.
-Each run lands a block at or above its fork block whose commit for `members` covers it. Take any
-such commit of each run. The members with counted precommits in both hold more than a third of the
-set's power. When the two commits share a height and round, each such member signed a same-round
-pair, the vote pair STAKE-4.1-32 slashes. When they differ in height or round, this is the
-cross-height or cross-round case: the two commits attribute the common signers, but STAKE-4.1-32
-slashes only a same-round pair. -/
+/-- Conflicting landings implicate a third of one signing set (section 1, "Finality"). Take two runs
+of consecutive accepted landings from the generation origin, under the premises of
+`landed_run_covered`, that land different blocks, by Comet hash, at some height. Both runs open one
+key list, `originKeys`, for the origin's fallback key hash. At the lowest such height `fork`, both
+runs give the same signing set, `members`, up to the order of its list. Each run lands a block at or
+above its fork block whose commit for `members` covers it. Take any such commit of each run. The
+members with counted precommits in both hold more than a third of the set's power. When the two
+commits share a height and round, each such member signed a same-round pair, the vote pair
+STAKE-4.1-32 slashes. When they differ in height or round, this is the cross-height or cross-round
+case: the two commits attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.
+-/
 def ConflictingLandingsImplicateThird : Prop :=
   ∀ {rules : BoundaryRules} {verify : VerifyVote} {chainId : String} {origin : GenerationOrigin}
       {originKeys : List Hash} {firstStart secondStart : Segment}

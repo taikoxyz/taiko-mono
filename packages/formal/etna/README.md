@@ -14,14 +14,14 @@ committee and certified landings lead back from it to the start. The L1 Bridge t
 proofs against such checkpoints or those the SignalService held at the start. For an overlapping
 landing, the guest's cut at the current L1 checkpoint binds both the EL and Comet hashes. The Bridge
 can read the new checkpoint after settlement. The L2 staking ledger's invariants hold along every
-run of modeled calls and block starts, but they are not tied to the committee's supply check. When
-two conflicting landings have commits for the fork that share a height and round, the candidate
-members that signed both hold more than a third of the set's voting power. A report takes the
-principal that is still in each one's bond. That can be zero, so the proofs give no lower bound on
-the stake that is slashed. Refinement to the contracts, the client and the guests remains open. CI
-replays random runs of the staking ledger on `EtnaStaking.sol` and compares the bonds, the seats, the
-snapshot, the key records and the token balances after every call. That is a test, not a proof, and
-`EtnaInbox.sol` has no such test.
+run of modeled calls and block starts, but they are not tied to the committee's supply check. When a
+candidate signs the fork height of two conflicting landings and their commits that cover it share a
+height and round, the members that signed both hold more than a third of the set's voting power. A
+report within the evidence window takes the principal that is still in each one's bond. That can be
+zero, so the proofs give no lower bound on the stake that is slashed. Refinement to the contracts,
+the client and the guests remains open. CI replays random runs of the staking ledger on
+`EtnaStaking.sol` and compares the bonds, the seats, the snapshot, the key records and the token
+balances after every call. That is a test, not a proof, and `EtnaInbox.sol` has no such test.
 
 The launch checklist uses an operating `minTotalStake` so the first usable snapshot at H
 selects the candidate at H+2. The decoded committee regressions check the threshold boundary
@@ -163,17 +163,18 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   accepted landing every block is an ancestor, through last_block_id links, of a block whose commit
   passes `validCommit` for its own set, which signs every height between. Consecutive accepted
   landings join into one, and a run of them from the origin gets the sets `signingSet` gives from
-  the landed post-states. The joins rest on two stated premises. Two valid sets that the run's
-  checks read (`setsRead`) have one validator-set hash exactly when they list the same members in
-  some order, and the opening at a terminal block's height and EL hash returns its executed
-  post-state. 4.3 lists a set in seat order and a CometBFT header hashes it by power and address,
-  so the hash fixes the members and not the order. The first premise covers only the sets of that
-  run, because no 256-bit hash is injective on all valid sets, and the regressions use a hash that
-  collides elsewhere. `stock_hash_binds_sets` derives it for CometBFT's hash and one pair of sets,
-  when their leaves do not collide and the set's keys have distinct addresses. `landed_sets_read`
-  lists the sets a run reads: its first segment's openings and the 4.3 sets over the landed
-  post-states. Regressions cover a candidate-to-fallback switch, its missing commit, a trigger
-  shifted by one block and the generation's first header.
+  the landed post-states. The joins rest on three stated premises. The landings open one key list
+  for the origin's fallback key hash. Two valid sets that the run's checks read (`setsRead`) have
+  one validator-set hash exactly when they list the same members in some order. The opening at a
+  terminal block's height and EL hash returns its executed post-state. 4.3 lists a set in seat order
+  and a CometBFT header hashes it by power and address, so the hash fixes the members and not the
+  order. The premise on this hash covers only the sets of that run, because no 256-bit hash is
+  injective on all valid sets, and the regressions use a hash that collides elsewhere.
+  `stock_hash_binds_sets` derives it for CometBFT's hash and one pair of sets, when their leaves do
+  not collide and the set's keys have distinct addresses. `landed_sets_read` lists the sets a run
+  reads: its first segment's openings and the 4.3 sets over the landed post-states. Regressions
+  cover a candidate-to-fallback switch, its missing commit, a trigger shifted by one block and the
+  generation's first header.
 - [`L2StakingProtocol`](EtnaModel/L2StakingProtocol.lean) connects the parent staking state and
   block-start transition to validator updates. Reverted calls preserve staking state, and a no-code
   call can clear the storage of a touched empty genesis account. The committee decision reads the
@@ -423,8 +424,8 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
 
   The premises are named definitions or hypotheses:
 
-  - `SetHashBinds` over the sets that the two runs read, and the guest's post-state opening, as in
-    `landed_run_covered`.
+  - `SetHashBinds` over the sets that the two runs read, one key list that both runs open for the
+    origin's fallback key hash, and the guest's post-state opening, as in `landed_run_covered`.
   - `LedgerAt`: one unbroken history of calls leads from the empty ledger to the state after the
     block start of d, and the calls up to the report continue it. A governance recovery at c
     discards every L2 block above c, with the registrations and exits in it. A bond registered

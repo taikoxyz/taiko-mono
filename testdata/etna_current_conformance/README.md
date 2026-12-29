@@ -38,14 +38,14 @@ Not every case can run everywhere:
 - The mapping of `miss_bitmap.json` `unknown-flag-misses` runs in Rust, but the node never decodes
   such a commit. Stock CometBFT refuses a commit with flag 0, and so do the client's decoders.
 
-Conventions: an integer that fits uint48 is a JSON number; a wider integer is a `0x` string of
-its fixed-width big-endian bytes (power 8 bytes, uint128 16, key 33, address 20, word 32); a
-byte string is a `0x` hex string. Every case has an `id` and, except in `staking_traces.json`, the
-`rules` it pins. Where a case
-has `reasons`, they are the rule's conditions the input breaks, from `length`, `first-byte`,
-`width`, `empty`, `too-many`, `zero-power`, `invalid-key`, `not-ascending`,
-`duplicate-key` and `power-sum`; an accepted input has none. Key validity is ENC-A-48's curve
-check (`PerBlockCommittee.decompresses`) with prefix 0x02 or 0x03 and x below p.
+Conventions: an integer field of at most 48 bits is a JSON number; a wider field, whatever its
+value, is a `0x` string of its fixed-width big-endian bytes (power 8 bytes, uint128 16, key 33,
+address 20, word 32); a byte string is a `0x` hex string. Every case has an `id` and, except in
+`staking_traces.json`, the `rules` it pins. Where a case has `reasons`, they are the rule's
+conditions the input breaks, from `length`, `first-byte`, `width`, `empty`, `too-many`,
+`zero-power`, `invalid-key`, `not-ascending`, `duplicate-key` and `power-sum`; an accepted input has
+none. Key validity is ENC-A-48's curve check (`PerBlockCommittee.decompresses`) with prefix 0x02 or
+0x03 and x below p.
 
 ## `extra_data.json`
 

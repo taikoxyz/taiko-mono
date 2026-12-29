@@ -2,9 +2,8 @@ import EtnaModel.Encoding
 
 /-! A minimal deterministic JSON renderer for the conformance vectors.
 
-A value is rendered at an indentation depth. `jObj` and `jArr` spread over lines; `jLine`,
-`jRow` and `jNats` stay on one line. Keys keep the order they
-are written in, so two runs render the same bytes. -/
+A value is rendered at an indentation depth. `jObj` and `jArr` spread over lines; `jRow` and `jStrs`
+stay on one line. Keys keep the order they are written in, so two runs render the same bytes. -/
 namespace Etna.Vectors
 
 /-- A JSON value, rendered at an indentation depth. -/

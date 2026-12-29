@@ -3,7 +3,7 @@ import EtnaVectors.Json
 
 /-! `staking_traces.json`: random runs of the staking ledger, rejected calls included. After each
 call the file says whether the model accepts it and gives a digest of each part of the ledger, so a
-contract that replays the run must hold the same state at every step. Seeds are fixed, so two runs
+contract that replays the run must match each digest after every call. Seeds are fixed, so two runs
 of the generator write the same bytes. -/
 namespace Etna.Vectors.StakingTraces
 open Design Design.L2Staking
