@@ -354,7 +354,14 @@ function _currentHeight() private view returns (uint48 height_) {
 }
 ```
 
-With it, all four cases revert and every existing Etna test that does not concern pausing still passes. It is worth taking only before the implementation is frozen. If the team prefers no change, record the assumption of F-12 instead.
+`requestExit` and `_writeSnapshot` store `_currentHeight()` in place of the cast. `_forceExit` must call it before its comparison, or the check never runs at 2^48 − 1:
+
+```solidity
+uint48 height = _currentHeight();
+if (height < _bond.exitHeight) _bond.exitHeight = height;
+```
+
+With this, all four cases revert and every existing Etna test that does not concern pausing still passes. It is worth taking only before the implementation is frozen. If the team prefers no change, record the assumption of F-12 instead.
 
 **Done when** the casts are checked, or the assumption is written down.
 
