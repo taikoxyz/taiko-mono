@@ -74,6 +74,7 @@ bool public immutable usesBeaconRoots;
 /// @inheritdoc ICheckpointStore
 function saveCheckpoint(Checkpoint calldata _checkpoint) external override {
     if (msg.sender != _authorizedSyncer) revert SS_UNAUTHORIZED();
+    if (_checkpoint.stateRoot == 0) revert SS_INVALID_CHECKPOINT();
     // An Etna block has a nonzero EIP-4788 root for its own timestamp, so no checkpoint can be saved
     // from Etna on and the public golden touch key cannot forge one.
     // A failed read rejects as well, so a missing EIP-4788 contract fails closed.
@@ -81,7 +82,6 @@ function saveCheckpoint(Checkpoint calldata _checkpoint) external override {
         (bool ok, bytes32 root) = _beaconRoot(block.timestamp);
         if (!ok || root != 0) revert SS_CHECKPOINTS_CLOSED();
     }
-    if (_checkpoint.stateRoot == 0) revert SS_INVALID_CHECKPOINT();
     _checkpoints[VERSION][_checkpoint.blockNumber].stateRoot = _checkpoint.stateRoot;
     emit CheckpointSaved(_checkpoint.blockNumber, _checkpoint.blockHash, _checkpoint.stateRoot);
 }
