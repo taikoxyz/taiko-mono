@@ -1,7 +1,7 @@
 {
-  "commit": "82e6194249367e7923d3fa70ebc153eda687da0a",
+  "commit": "84b841de497fb4e30806625a735ac0e602e1fa64",
   "sources": {
-    "packages/protocol/docs/etna/SPEC.md": "51383484d7ffb09f582dda984062a411f64ce038a853b06ad037d757d371fe38",
+    "packages/protocol/docs/etna/SPEC.md": "3171a7ecfb339c453e172f7c5800b48d5e78a60da94199380a2619b676c8f007",
     "packages/protocol/docs/etna/ANCHORLESS.md": "399ecd91663d1fa45f40b23146ad04deb5f2be60524337766c4fd47a5c6b14c0",
     "packages/protocol/docs/etna/rules/INDEX.md": "b94830daa8f200e135c3d695ee18542e57b7dec63d547f0775d6e01a08396661"
   },
