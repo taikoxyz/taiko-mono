@@ -17,11 +17,11 @@ def commonSigners (verify : VerifyVote) (chainId : String) (members : List Membe
 
 /-- STAKE-4.1-32's vote pair as the guest decodes it: two votes of `key` that verify under one
 chain id, which carries the generation, of one type, height and round, with different block
-ids. -/
+ids. The height and the round lie in the rule's ranges. -/
 def DoubleSign (verify : VerifyVote) (chainId : String) (key : Hash) (a b : Vote) : Prop :=
   a.key = key ∧ b.key = key ∧ (a.voteType = 1 ∨ a.voteType = 2) ∧ a.voteType = b.voteType ∧
-    a.height = b.height ∧ a.round = b.round ∧ a.blockId ≠ b.blockId ∧
-    verify chainId a = true ∧ verify chainId b = true
+    a.height = b.height ∧ a.round = b.round ∧ 0 < a.height ∧ a.height < 2^63 ∧ a.round < 2^31 ∧
+    a.blockId ≠ b.blockId ∧ verify chainId a = true ∧ verify chainId b = true
 
 /-- Two lists of landed blocks hold different blocks, by Comet hash, at `height`. Equal Comet hashes
 give equal EL hashes only by the execution check of PROOF-6.2-20, which is outside this model. -/

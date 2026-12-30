@@ -141,20 +141,20 @@ local search.
 the operation and the caller in 1 byte each, the arguments, 1 byte that is 1 when the ledger accepts
 the call, and five digests of 4 bytes. The time of a block is 1000 + 2 × height.
 
-| Operation           | Arguments, in bytes                                                                                                |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 1 `register`        | key 1, amount 16, account in the proof of possession 1                                                             |
-| 2 `topUp`           | bond 1, amount 16                                                                                                  |
-| 3 `requestExit`     | bond 1                                                                                                             |
-| 4 `withdraw`        | bond 1, recipient 1                                                                                                |
-| 5 `slashDoubleSign` | generation 1, generation of the signed chain_id 1, then two votes: signer, type, height, round, hash, total, parts |
-| 6 `forfeit`         | bond 1, validUntil 4                                                                                               |
-| 7 `setMinStake`     | value 16                                                                                                           |
-| 8 `setKeyAllowed`   | key 1, flag 1                                                                                                      |
-| 9 `onBlockStart`    | generation 1, missBitmap 1                                                                                         |
+| Operation           | Arguments, in bytes                                                                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| 1 `register`        | key 1, amount 16, account in the proof of possession 1                                                                           |
+| 2 `topUp`           | bond 1, amount 16                                                                                                                |
+| 3 `requestExit`     | bond 1                                                                                                                           |
+| 4 `withdraw`        | bond 1, recipient 1                                                                                                              |
+| 5 `slashDoubleSign` | generation 1, generation of the signed chain_id 1, then two votes: signer 1, type 1, height 8, round 4, hash 1, total 1, parts 1 |
+| 6 `forfeit`         | bond 1, validUntil 4                                                                                                             |
+| 7 `setMinStake`     | value 16                                                                                                                         |
+| 8 `setKeyAllowed`   | key 1, flag 1                                                                                                                    |
+| 9 `onBlockStart`    | generation 1, missBitmap 1                                                                                                       |
 
-Each vote field takes 1 byte. A hash is one more than its value, and 0 is an empty hash. The first
-vote has the timestamp 5 s and 6 ns, the second 7 s and 8 ns.
+A hash is one more than its value, and 0 is an empty hash. The first vote has the timestamp 5 s and
+6 ns, the second 7 s and 8 ns.
 
 A digest folds words into `sum = (sum * 1000003 + word) mod (2^32 - 5)` from zero. A value that can
 be absent is one more than itself, and 0 when absent. The digests cover the state after the call:

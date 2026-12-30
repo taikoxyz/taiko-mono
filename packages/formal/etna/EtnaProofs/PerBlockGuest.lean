@@ -79,6 +79,15 @@ theorem validCommit_quorum {rules : Rules} {verify : VerifyVote} {chainId : Stri
     List.filter_sublist
   exact ⟨heightAt, hashAt, (subset.map Member.key).nodup distinct, quorum⟩
 
+/-- A valid commit has a positive uint48 height and an int32 round. -/
+theorem validCommit_ranges {rules : Rules} {verify : VerifyVote} {chainId : String}
+    {height : Nat} {headerHash : Hash} {members : List Member} {commit : Commit}
+    (accepted : validCommit rules verify chainId height headerHash members commit = true) :
+    0 < commit.height ∧ commit.height < limit48 ∧ commit.round < 2^31 := by
+  simp only [validCommit, Bool.and_eq_true, decide_eq_true_eq] at accepted
+  obtain ⟨⟨-, rfl, positive, heightFits, roundFits, -⟩, -⟩ := accepted
+  exact ⟨positive, heightFits, roundFits⟩
+
 private theorem filter_power_overlap (members : List Member) (first second : Member → Bool) :
     votingPower (members.filter first) + votingPower (members.filter second) ≤
       votingPower members + votingPower ((members.filter first).filter second) := by

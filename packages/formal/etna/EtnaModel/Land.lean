@@ -136,7 +136,9 @@ inductive Steps (rules : LandRules) (initial : Inbox) : Inbox → Prop
 
 /-- The Inbox states that the start write at S = `genesisHeight` with the start's hash
 `startHash`, then any sequence of modeled calls, reach. The start can inherit a rules
-schedule and an invalidated recovery nonce (START-10.1-5c, RECOV-8.3-9). -/
+schedule and an invalidated recovery nonce (START-10.1-5c, RECOV-8.3-9). The Inbox holds no
+generation, checkpoint or landing record before it, which depends on how its proxy was created
+(START-10-1, START-10-5d). -/
 inductive Reachable (rules : LandRules) (genesisHeight startHash : Nat) : Inbox → Prop
   | start {owner : Nat} {settings : FallbackSettings} {timing : GenerationTiming}
       {schedule : RulesSchedule} {nonce l1Block timestamp : Nat} {inbox : Inbox} :

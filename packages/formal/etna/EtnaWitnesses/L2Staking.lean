@@ -208,6 +208,16 @@ example : doubleSign firstMiss auth 1 nilVote { nilVote with blockId := ⟨some 
     101 101 = some 0 := by decide +kernel
 example : doubleSign firstMiss auth 1 nilVote nilVote 101 101 = none := by decide +kernel
 
+-- The first and the last height and round that evidence can have, and their neighbors.
+private def votesAt (height round : Nat) : Option Nat :=
+  doubleSign firstMiss auth 1 { voteA with height, round } { voteB with height, round } 101 101
+example : votesAt 1 0 = some 0 ∧ votesAt (2^63 - 1) (2^31 - 1) = some 0 ∧ votesAt 0 0 = none ∧
+    votesAt (2^63) 0 = none ∧ votesAt 1 (2^31) = none := by decide +kernel
+
+-- Before the first block start only evidence of generation 0 counts.
+example : doubleSign both auth 0 voteA voteB 101 101 = some 0 ∧
+    doubleSign both auth 1 voteA voteB 101 101 = none := by decide +kernel
+
 example : execute firstMiss auth (atBlock 20 1) (.slashDoubleSign 1 voteA voteB 101 102) =
     none := by decide +kernel
 example : execute firstMiss auth (atBlock 20 1) (.slashDoubleSign 1 voteA voteB 103 103) =

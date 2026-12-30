@@ -155,8 +155,8 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
     {
         uint256 pk = _PK + _read(_r, 1);
         v_.voteType = uint8(_read(_r, 1));
-        v_.height = uint64(_read(_r, 1));
-        v_.round = uint32(_read(_r, 1));
+        v_.height = uint64(_read(_r, 8));
+        v_.round = uint32(_read(_r, 4));
         v_.blockHash = _hash(_read(_r, 1));
         v_.partsTotal = uint32(_read(_r, 1));
         v_.partsHash = _hash(_read(_r, 1));

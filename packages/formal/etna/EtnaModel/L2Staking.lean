@@ -170,7 +170,7 @@ inductive Transfer where
 
 /-- External execution adapters fixed by the deployment. Registration checks canonical
 key decoding, ckAddr derivation and owner-bound PoP. Vote recovery uses this deployment's
-domain and checks the vote field widths, canonical sign bytes and signature encoding.
+domain and checks the vote's other field widths, canonical sign bytes and signature encoding.
 Token validation covers every requested transfer of the configured L2 TAIKO token and
 returns false if the transaction must revert. -/
 structure Adapters where
@@ -243,12 +243,13 @@ def applyMinimum (s : State) (value : Nat) : Result :=
     minStakeEvents := .minStakeUpdated value :: releases }
 
 /-- Match the complete vote identities and the recovered signer to the permanently issued
-bond. The votes may use a historical generation and need no committee membership proof. -/
+bond. The height and the round lie in the ranges of STAKE-4.1-32. The votes may use a historical
+generation and need no committee membership proof. -/
 def doubleSign (s : State) (adapters : Adapters) (generation : Nat) (a b : Vote)
     (sigA sigB : Hash) : Option Nat :=
   if (a.kind = 1 ∨ a.kind = 2) ∧ a.kind = b.kind ∧ a.height = b.height ∧
-      a.round = b.round ∧ generation < limit48 ∧ generation ≤ s.generation ∧
-      a.blockId ≠ b.blockId then
+      a.round = b.round ∧ 0 < a.height ∧ a.height < 2^63 ∧ a.round < 2^31 ∧
+      generation < limit48 ∧ generation ≤ s.generation ∧ a.blockId ≠ b.blockId then
     match adapters.recoverVote generation a sigA, adapters.recoverVote generation b sigB with
     | some x, some y => if x ≠ 0 ∧ x = y then bondForKey s x else none
     | _, _ => none

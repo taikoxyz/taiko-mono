@@ -355,6 +355,11 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   - Every landing that `History` calls certified has a segment that the guest accepts from p's
     record with the landing's statement, and that segment's execution is valid (`LandsCertified`).
     The soundness of both proof systems, their guests and the statement encoding discharges it.
+  - Before the start write the Inbox holds no generation, checkpoint or landing record. The model
+    starts there, and no check in `setEtnaGenesis` or `land` replaces the premise. It depends on how
+    the proxy was created (START-10-1, START-10-5d). A [regression](EtnaWitnesses/Land.lean) plants
+    all three under the right owner and settings: the start write then fails, and `land` builds on
+    the planted start.
   - The start write's S and hash are correct. On a new network the DAO's initialization writes the
     genesis hash (START-10-5). On a switching network `setEtnaGenesis` takes the Unzen Inbox's last
     finalized hash at the height that the multisig names (LAND-6.1-8a).
@@ -393,7 +398,8 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
 
   - `same_round_double_sign`: two commits that pass `validCommit` for one member list at one
     height and round, for different block ids, share signers with more than a third of the
-    power. Each common signer has two counted precommits that form STAKE-4.1-32's vote pair.
+    power. Each common signer has two counted precommits that form STAKE-4.1-32's vote pair, with
+    the height and the round in the rule's ranges.
   - `conflicting_landings_implicate_third`: two runs of accepted landings from the generation
     origin that land different blocks at one height agree on the signing set at the lowest such
     height. Any two commits that cover the two blocks there share signers with more than a third of

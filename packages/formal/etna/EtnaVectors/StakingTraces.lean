@@ -92,15 +92,15 @@ private def randomAmount (s : State) : Random Nat := do
   | _ => return s.minStake * (1 + (← below 4)) + (← below 12345)
 
 private def randomVote (kind height round : Nat) : Random (List (Nat × Nat) × (Nat → Vote)) := do
-  let kind ← mostly 10 kind (pick [1, 2])
-  let height ← mostly 10 height (pure (height + 1))
-  let round ← mostly 10 round (below 2)
+  let kind ← mostly 25 kind (pick [1, 2])
+  let height ← mostly 25 height (pure (height + 1))
+  let round ← mostly 25 round (below 2)
   -- Hashes are one more than their value, and 0 is an absent hash.
   let hash ← pick [0, 1, 12, 12, 12, 13]
   let total ← pick [0, 1, 1, 1, 2]
   let parts ← pick [0, 22, 22, 22, 23]
   let optional (n : Nat) : Option Nat := if n = 0 then none else some (n - 1)
-  return ([(1, kind), (1, height), (1, round), (1, hash), (1, total), (1, parts)],
+  return ([(1, kind), (8, height), (4, round), (1, hash), (1, total), (1, parts)],
     fun time ↦ ⟨kind, height, round, ⟨optional hash, total, optional parts⟩, time, time + 1⟩)
 
 /-- The first height at which a bond with its exit set can be withdrawn. -/
@@ -139,17 +139,21 @@ private def transaction (s : State) (height : Nat) : Random Step := do
     return make 2 owner [(1, id), (16, amount)] (.topUp id amount)
   | 10 | 11 | 12 => return make 3 owner [(1, id)] (.requestExit id)
   | 13 | 14 | 15 =>
+    let caller ← mostly 4 owner anyone
     let recipient ← mostly 12 owner (pure 0)
-    return make 4 owner [(1, id), (1, recipient)] (.withdraw id recipient)
+    return make 4 caller [(1, id), (1, recipient)] (.withdraw id recipient)
   | 16 | 17 | 18 =>
     let generation ← mostly 6 (← below (s.generation + 1)) (pure (s.generation + 1))
-    let signer ← mostly 12 ((bond.map (·.key.ckAddr)).getD 1) someKey
+    -- Most evidence is against a bond that still holds principal and breaks at most one condition.
+    let staked := s.bonds.toList.filter (0 < ·.effStake)
+    let signer ← mostly 6 (← pick (staked.map (·.key.ckAddr))) someKey
     let other ← mostly 12 signer someKey
     let covered ← mostly 12 generation (pure (generation + 1))
-    let kind ← pick [1, 2, 2, 2, 3]
-    let round ← below 2
-    let (first, a) ← randomVote kind 40 round
-    let (second, b) ← randomVote kind 40 round
+    let kind ← mostly 10 (← pick [1, 2]) (pure 3)
+    let height ← mostly 2 40 (pick [0, 1, 2^63 - 1, 2^63])
+    let round ← mostly 3 (← below 2) (pick [2^31 - 1, 2^31])
+    let (first, a) ← randomVote kind height round
+    let (second, b) ← randomVote kind height round
     return make 5 (← anyone)
       ([(1, generation), (1, covered), (1, signer)] ++ first ++ [(1, other)] ++ second)
       (.slashDoubleSign generation (a 5) (b 7) (signed signer covered) (signed other covered))

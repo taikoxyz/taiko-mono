@@ -309,8 +309,8 @@ example : L2Staking.doubleSign started.state adapters 0 (reportOf (guestVote 741
     (reportOf (guestVote 742)).vote (reportOf (guestVote 741)).signature
     (reportOf (guestVote 742)).signature = some 0 :=
   double_sign_reported reports
-    ⟨rfl, rfl, Or.inr rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩ (by decide)
-    (by decide +kernel) (by decide) (by decide +kernel)
+    ⟨rfl, rfl, Or.inr rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide, rfl, rfl⟩
+    (by decide) (by decide +kernel) (by decide) (by decide +kernel)
 
 /-! From the landings to the stake. A generation starts at 254. The ledger above decides the set for
 257 at 255, and that set signs two blocks at 257 in round 0. Block starts at 256 and 257 fail, so
@@ -370,7 +370,8 @@ private theorem fork_slashes {staking : L2Staking.State} (ledger : LedgerAt adap
     ⟨_, yIn, Nat.le_refl _, by decide +kernel, rfl, by decide +kernel, by decide +kernel⟩
   exact (slashes 255 decidedInput rfl (by decide) (by decide +kernel) (by decide +kernel) rfl rfl
     staking ledger words ⟨compressedKey 2 11, 2⟩ (by decide +kernel) (by decide)).2
-    (guestVote 741) (guestVote 742) ⟨rfl, rfl, Or.inr rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
+    (guestVote 741) (guestVote 742)
+    ⟨rfl, rfl, Or.inr rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide, rfl, rfl⟩
     [] (report 261) (by decide) (by decide) rfl (Nat.zero_le _)
 
 -- The two ledgers left the same words and hold 2 and 3 units for member 11.

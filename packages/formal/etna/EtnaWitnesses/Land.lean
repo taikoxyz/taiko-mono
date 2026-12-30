@@ -47,6 +47,15 @@ example : (started.bind fun inbox ↦
       land anyStatement { env with signalServiceWriteOK := false } inbox (landInput 100 102)
         [leaf 101] [1]) = none := by decide
 
+-- Records planted before the start write, under the right owner and settings: the start write fails,
+-- and `land` builds on the planted start.
+private def planted : Inbox := { inbox0 with
+  generation := some 0, checkpoint := 50, checkpointHash := 77,
+  origins := [(0, ⟨50, 1, 1, 13, ⟨1152⟩⟩)], landings := [⟨50, 77, 0, 0, 50⟩] }
+example : start planted 100 20 200 900 = none ∧
+    (land anyStatement env planted (landInput 50 51) [] [1]).map (·.signals) =
+      some [⟨51, 651, 451⟩] := by decide
+
 private def afterB : Option Inbox := do
   let inbox ← afterA
   land anyStatement env inbox (landInput 100 104) [leaf 101, leaf 102, leaf 103] [1]

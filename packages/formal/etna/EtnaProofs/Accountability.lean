@@ -17,8 +17,10 @@ theorem same_round_double_sign : Statements.SameRoundDoubleSign := by
     (signingMembers_exact verify chainId _ second member).mp common
   obtain ⟨inMembers, a, aIn, aKey, aType, aHeight, aRound, aId, aOk⟩ :=
     (signingMembers_exact verify chainId _ first member).mp inFirst
+  have ranges := validCommit_ranges firstAccepted
+  have fits : limit48 < 2^63 := by decide
   refine ⟨inMembers, a, aIn, b, bIn, aKey, bKey, Or.inr aType, aType.trans bType.symm,
-    by omega, by omega, ?_, aOk, bOk⟩
+    by omega, by omega, by omega, by omega, by omega, ?_, aOk, bOk⟩
   rw [aId, bId]
   exact fun same ↦ different (Option.some.inj same)
 
@@ -572,14 +574,16 @@ theorem double_sign_reported {verify : VerifyVote} {chainId : String} {generatio
     (fits : generation < limit48) (current : generation ≤ staking.generation) :
     L2Staking.doubleSign staking adapters generation (report a).vote (report b).vote
       (report a).signature (report b).signature = some id := by
-  obtain ⟨aKey, bKey, kind, sameKind, sameHeight, sameRound, differ, aOk, bOk⟩ := doubled
+  obtain ⟨aKey, bKey, kind, sameKind, sameHeight, sameRound, positive, heightFits, roundFits,
+    differ, aOk, bOk⟩ := doubled
   obtain ⟨aKind, aHeight, aRound, aRecovers⟩ := reports.1 a aOk
   obtain ⟨bKind, bHeight, bRound, bRecovers⟩ := reports.1 b bOk
   have distinct : (report a).vote.blockId ≠ (report b).vote.blockId :=
     fun same ↦ differ (reports.2 a b aOk bOk same)
   unfold L2Staking.doubleSign
   rw [aRecovers, bRecovers, aKey, bKey]
-  rw [ite_eq_left ⟨by omega, by omega, by omega, by omega, fits, current, distinct⟩]
+  rw [ite_eq_left ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, fits,
+    current, distinct⟩]
   exact (ite_eq_left ⟨addressed, rfl⟩).trans registered
 
 theorem conflicting_landings_slashable : Statements.ConflictingLandingsSlashable := by
