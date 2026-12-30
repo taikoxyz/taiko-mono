@@ -33,6 +33,7 @@
 | 5.e reject | 256 changes in a call other than Inbox initialization or `setMinTotalStake`                                | violates STOR-B-5 ("changed only by")                                        |
 | 5.f accept | the list `getFallbackKeys()` returns hashes under ENC-A-36a to the value of 255                            | matches                                                                      |
 | 5.g reject | a guest accepts a fallback key list whose hash under ENC-A-36a differs from the 255 that its anchor proves | violates STOR-B-5 and COMM-4.3-3a                                            |
+| 5.h accept | the Inbox keeps the `fallbackKeys` list in storage that the table does not list, such as slot 261          | matches ("other Inbox storage that no witness proves")                       |
 
 ## STOR-B-9
 
@@ -212,7 +213,6 @@ Everything below is a question, not a vector. Each has an entry in [review/B.md]
 
 | Rule                   | Gap                                                                                                         | Question                      |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| all sections           | slots that the table does not list (261 and above) have no stated disposition                               | [Q-B-2](../review/B.md#q-b-2) |
 | STOR-B-24, STOR-B-25   | read-side handling of an Inbox packed word whose fields exceed their width or whose unused bits are nonzero | [Q-B-3](../review/B.md#q-b-3) |
 | STOR-B-16 to STOR-B-22 | consequence of a layout violation that states no consequence                                                | [Q-B-4](../review/B.md#q-b-4) |
 | STOR-B-9               | whether "never pruned" is a requirement with an enforcement path or an operational promise                  | [Q-B-5](../review/B.md#q-b-5) |
