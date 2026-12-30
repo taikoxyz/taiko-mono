@@ -118,6 +118,15 @@ nonces before and after the import. In [a second run](TLA.md#can-a-stored-receip
 the peer can already read a successful receipt by block hash while
 its canonical checkpoint and pool still match the parent.
 
+**Can two branches at checkpoint 3 accept the same proof?** A proof for
+`(2, 4]` can settle over `0 → 2 → 3`. A sibling with `0 → 3` has the
+same block at 3 but lacks the landing at 2. [Switch branches](TLA.md#can-a-proof-survive-an-l1-reorg)
+before and after estimation to see when the sender pays for a revert.
+Then check [which blob returns to the pool](TLA.md#does-the-orphaned-blob-transaction-return)
+and [how a consistent read can already be old](TLA.md#can-a-successful-snapshot-be-behind-the-new-head).
+[Follow B from selection to finality](TLA.md#what-changes-when-b-becomes-final)
+to see when the node can confirm the new landing.
+
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),
 the local estimate fails once or twice while the entire batch is pending.

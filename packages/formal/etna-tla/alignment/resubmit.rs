@@ -467,6 +467,17 @@ async fn scenario(
             "peerHash": peer_hash, "receipt": receipt
         });
         std::fs::write(dir.join("meta.json"), serde_json::to_vec(&meta)?)?;
+        if route == 2 {
+            // Reuse this exact decided input when replaying the reads against geth.
+            let blocks = chain
+                .blocks
+                .iter()
+                .map(|b| (b.comet_hash, Bytes::from(alloy_rlp::encode(&b.execution))))
+                .collect::<Vec<_>>();
+            let start = Bytes::from(alloy_rlp::encode(&chain.headers[0]));
+            let decided = serde_json::to_vec(&(&chain.chain_id, start, blocks))?;
+            std::fs::write(dir.join("decided.json"), decided)?;
+        }
     }
     let idle = tokio::select! {
         result = runner.step() => result?,

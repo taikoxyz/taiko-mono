@@ -1146,6 +1146,13 @@ returns `AlreadySettled`. The manager keeps waiting on the original.
 This differs from [a refusal on the first estimate](#what-if-the-pending-rival-disappears),
 which returns control to the runner.
 
+[Taiko #22547](https://github.com/taikoxyz/taiko-mono/issues/22547)
+tracks this limitation of the pinned manager. If the client adopts
+the fallback proposed in [base/base #7157](https://github.com/base/base/pull/7157),
+a replacement that reverts on pending can be estimated on latest.
+Revisit the `rounds > 0` schedules in [ResubmitTrace](alignment/ResubmitTrace.tla)
+at that upgrade. An earlier fee bump can then be the expected behavior.
+
 Use the [same local prerequisites](#which-parent-survives-two-landings-in-one-block)
 and run the [driver](alignment/resubmit.py). Use `--revision` to select
 a [tested commit](COVERAGE.md#resubmission-with-one-runner-call).
@@ -1310,7 +1317,8 @@ from this new history, so the verifier statement can change even
 when the signed transaction stays the same. The mock verifier accepts
 that statement without comparing its hash. Depth three describes a batch of
 blocks, with no finality claim. This checks local import and pool
-behavior. It leaves network propagation, reorgs and proof verification
+behavior. The [reorg comparison](#does-the-orphaned-blob-transaction-return)
+adds a head change. Network propagation and proof verification remain
 open.
 
 #### Can a stored receipt precede head selection?
@@ -1360,6 +1368,274 @@ The fixture calls the local chain methods used by geth for payload
 execution and head selection. It supplies the selection itself. This
 test leaves Engine API transport, consensus and finality outside the
 comparison.
+
+#### Can a proof survive an L1 reorg?
+
+It depends on **which landings survive**. Consider a proof covering
+`(p, h] = (2, 4]`. On A the Inbox has settled through 2. Both choices
+below for B contain the same execution block and Comet block at 3.
+They also share the proof's L1 reference. Only one has a landing at 2.
+
+| B before submission | What the contract finds           | What the sender can do                                 |
+| ------------------- | --------------------------------- | ------------------------------------------------------ |
+| 0 → 2 → 3           | Parent 2 and a matching leaf at 3 | Reuse the full proof. The new record at 4 points to 3. |
+| 0 → 3               | No record at 2                    | Build a new batch extending 3.                         |
+
+The [Inbox checks the parent](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L445-L465)
+before checking the interior leaf. The [runner's range and cut check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L297-L354)
+can pass on both branches. On the second branch, an estimate against B
+returns `MissingParentLanding`. The [sender maps it to a stale job](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/tx.rs#L147-L161).
+No transaction has been sent at this point.
+
+Run both commands with the [peer import prerequisites](#what-does-the-other-pool-keep-after-import).
+Use the same revision for the contracts, Go dependency graph and Rust client.
+
+```sh
+pin=7de6b358ee250178aa9e867efa6304ca6768b9a6
+python3 alignment/lander_reorg.py "$TLA2TOOLS_JAR" --revision "$pin" --traces
+python3 alignment/reorg.py "$TLA2TOOLS_JAR" --revision "$pin" --traces
+```
+
+In the [first comparison](alignment/lander_reorg.py), watch inputs
+`[1,2]` and `[1,3]`. An estimate has already succeeded on A. The
+[fixture](alignment/lander_reorg.rs) holds the reply, changes the branch
+and lets the same runner continue. The first submission on B can now cost
+a fee even if no new checkpoint is written.
+
+| B                             | First receipt on B          | Next step with the saved proof          | Total proof requests | Sender nonce increase on B |
+| ----------------------------- | --------------------------- | --------------------------------------- | -------------------: | -------------------------: |
+| 0 → 3                         | Missing parent              | Estimate fails, rebuild from 3 and land |                    2 |                          2 |
+| 0 → 2 → 3                     | Out of gas in a nested call | Estimate again and land                 |                    1 |                          2 |
+| 0 → 3, larger first limit     | Missing parent              | Estimate fails, rebuild from 3 and land |                    2 |                          2 |
+| 0 → 2 → 3, larger first limit | Success                     | Wait                                    |                    1 |                          1 |
+
+In one run at the default revision, the original limit on both paths
+was 168,571. The control adds one eighth to the first successful quote
+in a fresh run. The retained-parent transaction used 171,132 out of
+189,642 gas. The missing-parent call reverted after 44,025 out of
+189,628 gas. Quotes and gas use can vary between runs. The fixture checks
+the signed limit, call trace, receipt and actual balance change, including
+the blob fee. The [model](alignment/LanderReorgTrace.tla) allows either
+gas outcome for the retained-parent overlap. These numbers depend on
+the test verifier and chain state. They cannot size a production margin.
+
+The first input is the switching point. Use 0 while the proof is
+outstanding, 1 after the quote, or 2 after `Settled`. The second input
+selects B's landing endpoints after 0, in order `[]`, `[2]`, `[3]`,
+`[2,3]`, `[4]` and `[2,4]`. For timing 2 the old receipt disappears
+and the process still counts its earlier work. If B has reached 4,
+the next poll reads B and waits. Otherwise it requests a new proof
+from B's checkpoint. Only transactions on B count towards the final
+nonce and balance deltas.
+
+This is the cost of moving the switch while holding those six choices
+of B fixed. Count the runner's transactions on B only, using the
+original quotes. Each row covers six schedules.
+
+| Switch point          | Schedules with a second proof request | Successful sends on B | Paid reverts on B |
+| --------------------- | ------------------------------------: | --------------------: | ----------------: |
+| Proof outstanding     |                                     2 |                     4 |                 0 |
+| Quote returned on A   |                                     2 |                     4 |                 5 |
+| Receipt returned on A |                                     4 |                     4 |                 0 |
+
+The five reverts came from a frontier below 2, a missing parent,
+an exhausted gas limit and two already covered batches. The larger
+quote control above changes only the gas outcome. After a receipt
+on A, the runner starts a new job whenever B is still below 4, even
+if the old proof could have worked. These are counts on selected
+histories. They give no estimate of their frequency on Ethereum.
+
+The [pause rule](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L17)
+leaves `land` available. [The later clarification](https://github.com/taikoxyz/taiko-mono/pull/22624)
+explicitly includes saving checkpoints on a paused SignalService.
+In the `lander_reorg::paused` control, the owner pauses both proxies on
+the shared prefix before the fork. The owner also sends landings, so the test measures
+its starting nonce and balance after both pause transactions. It repeats
+the two histories ending at 3 at each switch point.
+
+Read `ETNA-PAUSE` as `timing path event poll inboxPaused signalPaused signals`.
+Both flags must stay at 1. At each observation the
+[reader](alignment/three_evidence.rs) pins both contracts to the same
+canonical block hash. It checks the stored root for every landing and
+requires the checkpoint to be absent at every skipped height. The
+positive heights in `signals` must match `records` below. This control
+compares the same model histories. It covers neither an L2 staking
+pause nor a change of pause status during a landing.
+
+Rows contain `timing path event poll p h proofs attempts estimates missing
+sends receipt outcome tip records parent nonce paid`. Events 1–4 mark
+a proof request, a held quote, B selection and the end of a poll.
+Receipt codes 0–5 mean none, success, invalid range, missing parent,
+already settled and gas exhaustion. Outcomes 0–4 mean in progress,
+waiting, rebuild, settled and retryable transaction failure. The
+`records` mask uses bit `h-1` for each positive landing height.
+`paid` records whether the sender spent anything on the selected branch.
+
+Anvil restores a saved parent and constructs a different suffix. Its
+synthetic finalized tag moves with the test clock. The fixture checks
+the shared reference again before any B reader starts. It uses a mock
+verifier bound to the expected statement. The model applies the
+original ordering rules to each branch separately and keeps the app's
+finalized cut fixed. No finalized checkpoint rolls back in the model.
+This exercise covers a change of the lander's latest view. It does
+not simulate Ethereum finality or a proving backend.
+
+#### Does the orphaned blob transaction return?
+
+In the [second comparison](alignment/reorg.py), geth selects A, executes
+a sibling B and then selects B. A includes a signed landing in its
+first block. B can omit it, include the same transaction or include
+the other fee bid. The [model](alignment/ReorgTrace.tla) distinguishes
+a stored transaction from a canonical receipt. Even the same hash at
+the same block number can move to a different block hash.
+
+When B is empty, compare `ETNA_REORG` rows for `[2,2,1,0]` and
+`[2,4,1,0]`. The peer first held the higher bid in both tests.
+
+| Winner on A  | Immediately after selecting empty B          | Explicit offer of A's signed transaction with its sidecar |
+| ------------ | -------------------------------------------- | --------------------------------------------------------- |
+| Original bid | Empty pool, pending nonce back at the parent | Accepted                                                  |
+| Higher bid   | Higher bid pending again                     | Already known                                             |
+
+The [pinned blob pool](https://github.com/taikoxyz/taiko-geth/blob/8a71a2ecb3b7/core/txpool/blobpool/blobpool.go#L850-L880)
+needs the sidecar for the **specific transaction hash**. Matching
+sender, nonce and publication data did not suffice. In the 12 empty-B
+cases the pool restored four transactions on its own. It accepted the
+other eight on explicit resubmission. These counts describe the chosen
+inputs. They say nothing about how often a live peer has the sidecar.
+
+The [Go fixture](alignment/testdata/peer_reorg_test.go) waits for the
+pool to process the actual head change. It checks ancestry, receipts,
+nonce, balance, pending sidecar and Inbox state. The first four inputs
+are `prefix route depth branch`. [Routes 2–4](#what-does-the-other-pool-keep-after-import)
+select the winner and peer bid. Depth is 1 or 3 on both branches.
+Branch codes 0–2 select empty B, the same winner or the other bid.
+Events 1–4 mark the parent, A, execution of B and selection of B.
+Only an empty B has event 5, the explicit offer. After the event read
+`head held receipt receiptBranch nonce pendingNonce paid tip storedA
+storedB submit`. Head and receipt locations use 1 for A and 2 for B.
+Receipt location 0 means absent. Submission codes 1 and 2 mean accepted
+and already known. The [peer import limitations](#what-does-the-other-pool-keep-after-import)
+still apply. No other peer or automatic rebroadcast by the sender is
+required by this test.
+
+#### Can a successful snapshot be behind the new head?
+
+Yes. Read the height on A, switch to a longer B, then resolve that
+height to a hash. The hash belongs to B and may already be two blocks
+behind its head. All five Inbox reads can succeed there.
+
+The same command runs [the Rust reader](alignment/snapshot_reorg.rs)
+against [geth's in-process RPC handler](alignment/testdata/fork_rpc_test.go).
+The [client](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/l1.rs#L64-L106)
+first asks for the head number, then a hash at that number. The
+fixture moves the head after 0 through 7 replies. Each contract
+call specifies the same hash and requires it to remain canonical.
+The fixture compares the requested method, ABI input and block selector
+with the block read directly from geth. A second snapshot uses the
+same source with B stable.
+
+| Switch after | First read                                                                         |
+| ------------ | ---------------------------------------------------------------------------------- |
+| 0 replies    | Current B head                                                                     |
+| 1 reply      | B at A's height, or a retryable missing block if B is shorter                      |
+| 2–6 replies  | The next view fails on A's old hash. Even an already read checkpoint is discarded. |
+| 7 replies    | Complete A snapshot. B can be current before the caller sees the result.           |
+
+For `[2,2,1,1,3,1,1]`, A contains the landing at depth 1. B contains
+it at depth 3. The first snapshot returns 2 at depth 1 on B, then the
+second returns 4 at its tip. In a separate `ETNA-SCAN` replay of the
+same schedule, the actual runner requests a proof for `(2, 4]`,
+rechecks the tip, returns `Rebuild` and waits on the next poll.
+Switch before the first call and the runner waits immediately, with
+zero proof requests. The same contrast holds with prefix 0. Neither
+case calls the sender. These four controls count calls to a test proof
+provider. They make no claim about proving time, cache hits or costs.
+
+The [projection](alignment/SnapshotReorgTrace.tla) starts each row
+with the first four reorg inputs, B depth, delayed landing flag and
+number of replies before selection. Then read
+`attempt calls number pin seen result tip`. The number is relative to
+the common parent. Pin codes 0–3 mean missing, A, B head and a lower
+block on B. Compare `seen` (the checkpoint response so far) with
+`tip` (the returned snapshot). Both use 5 for absent, since 0 is a
+real checkpoint. Results 1–3 mean success, missing number and lost
+canonical hash. The fixture supplies a common finalized reference for
+the additional runner replays. The app's finalized cut is outside this
+RPC comparison.
+
+#### What changes when B becomes final?
+
+Keep the same geth process and compare two readers. The lander takes
+a snapshot at the latest head. The node fetches the finalized header
+and verifies the Inbox account and storage proofs against its state
+root. The [proposal builder](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/prepare.rs#L94)
+and the [startup trust check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L189-L207)
+both use that L1 tag.
+
+Find `[2,2,3,1,3,1]` in the `final_reorg` rows from
+[the second command](#can-a-proof-survive-an-l1-reorg). Both branches
+extend the same finalized parent P. The transaction lands in A1 and
+again in B3. The latest L2 height is 4 throughout.
+
+| Observation      | Latest L1 | Final L1 | Final L2 | Landing parent | A1        | A3        | B3        |
+| ---------------- | --------- | -------- | -------: | -------------: | --------- | --------- | --------- |
+| Before selection | A3        | P        |        2 |              0 | Pending   | Pending   | Pending   |
+| Select B         | B3        | P        |        2 |              0 | Pending   | Pending   | Pending   |
+| Finalize B1      | B3        | B1       |        2 |              0 | Off-chain | Pending   | Pending   |
+| Finalize B3      | B3        | B3       |        4 |              2 | Off-chain | Off-chain | Canonical |
+
+[The node's height and hash check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/l1/source.rs#L505-L538)
+returns `NotFinal` above the finalized number. Even when A1 is known to
+be off-chain, this function still defers A3. Only `Canonical` confirms a
+block. The [full finalize path](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L494-L521)
+also checks the timestamp and can exclude an impossible header earlier.
+
+The [Rust comparison](alignment/final_reorg.rs) calls both RPC sources,
+verifies the raw header and anchor, and decodes the landing record from
+a second proof under the same state root. That proof also covers the
+five generation words. The [storage rules](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L945-L946)
+key slot 257 by landing height and slot 258 by generation.
+[The client](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/l1/layout.rs#L25-L44)
+uses the mapping keys made explicit in [#22624](https://github.com/taikoxyz/taiko-mono/pull/22624). The test
+checks both block hashes, the landing parent and the anchor age limit.
+The start block number must be positive and at most the finalized L1
+height. The initial fallback key hash must match slot 255. The five
+words of generation zero must stay identical as
+the landing changes. No recovery or key update occurs here. The fixture
+controls finality explicitly. The intermediate read on three-block
+branches is a test schedule. Ethereum can advance the tag by more than
+one block at a time.
+
+A [second pass](alignment/final_anchor.rs) runs the same inputs on a
+fresh geth instance. The driver adds a test module to a temporary copy
+of the ABCI crate. It calls `own_anchor` and `read_anchor`, then observes
+`confirm_anchor` across the switch. It drops the A wait when choosing B
+and keeps one B wait alive as finality advances. These are separate
+calls. The test does not change the anchor of a decided block. For an
+existing wait that keeps seeing a conflict, see the [confirmation
+window](#why-can-an-anchor-above-the-finalized-head-still-cause-a-halt).
+No L2 block is proposed or executed.
+
+Look at the last column in `final_anchor::follow`. It counts reads of
+the finalized header during confirmation. The first window on B gets
+six reads in six seconds of simulated time. For a three-block B, the
+next window at B1 gets two. Restarting the wait would reset the backoff
+and yield six again. One read suffices at the final tip. The
+[retry schedule](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/mod.rs#L58-L62)
+is specific to this implementation. TLA+ supplies the expected verdicts.
+[Python](alignment/final_reorg.py) checks the retry counts separately.
+Simulated time supplies no estimate of live latency.
+
+[Each row](alignment/FinalReorgTrace.tla) starts with the first six
+snapshot inputs, then `event head latest finalDepth checkpoint parent
+oldFirst oldTip newTip`. The last three fields use 1 for pending, 2 for
+canonical and 3 for off-chain. A one-block B ends at event 3. A
+three-block B adds event 4. Depth counts L1 blocks from P. The landing
+height and its parent count L2 blocks. The ABCI rows have the same
+six inputs, followed by `event finalDepth checkpoint oldFirst oldTip
+own confirmation reads`. The two current-head checks use 1 for pending
+and 2 for confirmed.
 
 #### When the new key list is missing
 

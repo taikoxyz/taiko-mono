@@ -73,14 +73,19 @@ impl StandaloneAnvil {
 """)
 
 
-def build(client, pin):
+def build(client, pin, *, snapshots=False):
     stage_peer(client)
-    return reference.build(client, pin, extra=("three_evidence", "pools", "resubmit"),
+    modules = ("snapshot_reorg",) if snapshots else ()
+    checks = ("snapshot_reorg::checks_view",
+              "snapshot_reorg::final_reorg::checks_generation_zero") if snapshots else ()
+    return reference.build(client, pin, extra=("three_evidence", "pools", "resubmit", *modules),
+                           support=("fork_rpc.rs", "final_reorg.rs") if snapshots else (),
                            checks=("three_evidence::checks_record_identity",
                                    "three_evidence::checks_verifier_trace",
                                    "three_evidence::checks_checkpoint_pins",
                                    "three_evidence::checks_signal_record", "resubmit::checks_replacement",
-                                   "pools::checks_receipt_window", "pools::captures_second_send"))
+                                   "pools::checks_receipt_window", "pools::captures_second_send",
+                                   *checks))
 
 
 def observe(client, executable, pins, model=None, *, traces=False):

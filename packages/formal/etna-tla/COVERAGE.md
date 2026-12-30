@@ -395,6 +395,77 @@ before the head update. Each direction contributes 6 histories with
 one premature head change for each of the 12 execution steps in the
 Go-selected half.
 
+### Replacing the latest L1 branch
+
+These checks use one fork with a common reference. Each branch
+preserves its own settlement history. The lander can move to a new
+latest checkpoint while the app's finalized cut stays fixed. Start with
+[the two commands](TLA.md#can-a-proof-survive-an-l1-reorg) at
+[`7de6b358ee`](https://github.com/taikoxyz/taiko-mono/commit/7de6b358ee250178aa9e867efa6304ca6768b9a6).
+
+| Comparison                                                     | TLC inputs / observations | Implementation inputs / observations | Altered histories rejected by TLC |
+| -------------------------------------------------------------- | ------------------------: | -----------------------------------: | --------------------------------: |
+| [Blob pool after selection](alignment/reorg.py)                |                   18 / 78 |                              18 / 78 |                               966 |
+| [Proof and receipt across a switch](alignment/lander_reorg.py) |                    9 / 48 |                               9 / 48 |                               774 |
+| [Snapshot across a switch](alignment/snapshot_reorg.py)        |                  72 / 144 |                             72 / 144 |                             1,038 |
+| [Latest and finalized headers](alignment/final_reorg.py)       |                   10 / 36 |                              10 / 36 |                               324 |
+
+The two directions use disjoint inputs. The driver supplies only
+schedules to the implementation. For reverse replay the fixtures
+choose their own schedules. Control runs below are separate from
+both columns.
+
+- [The local geth fixture](TLA.md#does-the-orphaned-blob-transaction-return)
+  checks both stored branches and the pool after its head notification.
+  It offers the original sidecar explicitly on an empty B. It cannot
+  establish live transaction propagation or sender rebroadcast.
+- [The runner](TLA.md#can-a-proof-survive-an-l1-reorg) preserves call
+  counts across a branch change while the selected chain determines
+  nonce and fees. Two larger first quotes add 13 observations. One
+  history repeats the missing-parent result. The other covers the
+  alternate gas outcome, for 19 distinct histories with 101 observations
+  in total. The verifier checks a test statement. Anvil replaces a
+  suffix by snapshot and restore. Six more [controls](TLA.md#can-a-proof-survive-an-l1-reorg)
+  repeat both histories ending at 3 with the Inbox and SignalService
+  paused. All 36 observations check both flags and the checkpoint
+  roots. The six inputs already occur in the table.
+- [The RPC comparison](TLA.md#can-a-successful-snapshot-be-behind-the-new-head)
+  moves the head after each possible number of replies. Of the 144
+  first reads, 90 lose canonicality, four lose the requested height and
+  50 succeed. All second reads return the B head. Four additional
+  runner controls exercise the two delayed landings, once before and
+  once after reading the number. Only the latter incur a proof request.
+- [The two readers](TLA.md#what-changes-when-b-becomes-final) share one
+  geth chain. They compare the latest snapshot, finalized Inbox proofs
+  and the node's three height and hash verdicts. The proofs also check
+  the fixed record for generation zero. A delayed landing can
+  change the finalized L2 checkpoint one observation after the first
+  orphaned header is ruled out. A [separate ABCI pass](alignment/final_anchor.rs)
+  revisits the same 20 histories and 72 observations. It checks the
+  application's anchor decisions and whether a pending confirmation
+  resumes with its existing retry delay. These repeats add no schedules.
+
+To repeat the four comparisons at the other tested revisions, use
+`--revision` with one of the following commits.
+
+- `0abed333c65957a1d5a1595976ad5a79e58ee2b0`
+- `6dc3ea26801b689002cb530e8e3db5a662a18810`
+- `84b841de497fb4e30806625a735ac0e602e1fa64`
+
+The last revision clarifies the pause rules and storage keys without
+changing the contracts or client.
+[The drift check](alignment/drift.py) reports changes since the default
+revision, including a SPEC note about validator signing and changes to
+the proving adapter. All four use taiko-geth `8a71a2ecb3b7`. The Etna
+Inbox, lander L1 reader and transaction sender, and ABCI finality
+checks match. In `runner.rs` the change logs the reason for a resource
+limit. All four runs produced the same discrete observations. Gas
+measurements can differ.
+
+No Ethereum consensus client or production prover runs here. The geth
+fixtures never displace a finalized block. Anvil restores a snapshot
+and advances its synthetic tag before the next reader starts.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -521,6 +592,10 @@ A syntax error, a timeout or a different violation fails the check.
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
 | ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
+| ReorgTrace           |      11 | Restore a different fee bid                  | `ReorgOrder`       |
+| LanderReorgTrace     |      15 | Charge B for a transaction lost with A       | `LanderOrder`      |
+| SnapshotReorgTrace   |      10 | Keep a checkpoint from an interrupted read   | `ScanOrder`        |
+| FinalReorgTrace      |      10 | Confirm a delayed landing at B1              | `ViewOrder`        |
 | PeerHeadTrace        |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace        |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -543,14 +618,14 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 311 changes exercise 37 projections. The 39 baseline runs include
+These 357 changes exercise 41 projections. The 43 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-Fifty additional checks target progress. Sixteen remove weak fairness
-across fourteen trace modules, including both replay policies. Thirty-four keep
+There are 67 additional progress checks. Twenty remove weak fairness
+across 18 trace modules, including both replay policies. The other 47 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -572,6 +647,9 @@ Three import probes stop the construction of descendants, the import of
 a three-block batch or the second stale submission.
 Two head selection probes stop execution after the first block or
 prevent the peer from selecting the executed candidate.
+Thirteen reorg probes disable execution or selection of B, the explicit
+offer, runner rechecks, proof requests, the idle poll, a fresh
+snapshot, finalization of the prefix or B, or the last comparison.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

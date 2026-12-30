@@ -120,13 +120,13 @@ pub(super) struct View {
     pub(super) parent4: u64,
 }
 
-struct Snapshot {
-    block: u64,
-    hash: B256,
-    height: u64,
-    records: u64,
-    signals: u64,
-    parents: [u64; 5],
+pub(super) struct Snapshot {
+    pub(super) block: u64,
+    pub(super) hash: B256,
+    pub(super) height: u64,
+    pub(super) records: u64,
+    pub(super) signals: u64,
+    pub(super) parents: [u64; 5],
 }
 
 // Scan upwards. A record must extend the most recent written endpoint,
@@ -167,7 +167,7 @@ fn check_signal(record: &SignalService::Checkpoint, height: usize, root: B256) -
     Ok(())
 }
 
-async fn snapshot(
+pub(super) async fn snapshot(
     f: &ContractFixture,
     chain: &FixtureChain,
     tag: BlockNumberOrTag,

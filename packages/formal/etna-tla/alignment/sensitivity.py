@@ -15,6 +15,7 @@ import host_restart
 import interrupted
 import key_retry
 import live_switch
+import lander_reorg
 import overlap_trust
 import peer_gap
 import pending
@@ -27,7 +28,9 @@ import proposer
 import pruned_join
 import pruned_peer
 import reference
+import final_reorg
 import peer_pool
+import reorg
 import resubmit
 import rejoin
 import remote_archive
@@ -38,6 +41,7 @@ import rollout
 import runner_loop
 import same_block
 import snapshot_archive
+import snapshot_reorg
 import three_landers
 import unzen_start
 import withdrawal
@@ -46,6 +50,10 @@ import withdrawal
 # Use the same completeness checks as the live comparisons. A mutation
 # cannot earn credit against a baseline missing one of its schedules.
 BASELINES = {
+    "FinalReorgTrace": (final_reorg.Row, final_reorg.index),
+    "SnapshotReorgTrace": (snapshot_reorg.Row, snapshot_reorg.index),
+    "LanderReorgTrace": (lander_reorg.Row, lander_reorg.group),
+    "ReorgTrace": (reorg.Row, reorg.index),
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "CollectionTrace": (runner_loop.CollectionRow, runner_loop.collection_index),
     "ReferenceTrace": (reference.Row, reference.group),
@@ -89,6 +97,64 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "FinalReorgTrace": ("Backpressure", "ViewOrder", (
+        ("use the latest landing for the anchor", "finalDepth,c.final.height-40", "finalDepth,Frontier-40"),
+        ("report the finalized landing as latest", "head,Frontier-40", "head,c.final.height-40"),
+        ("read the parent at latest", "records[c.final.height]", "records[Frontier]"),
+        ("discard the intermediate block", "0 THEN 1 ELSE depthB", "0 THEN depthB ELSE depthB"),
+        ("finalize a delayed landing early", "late = 0 \\/ finalDepth'", "TRUE \\/ finalDepth'"),
+        ("wait past the matching height", "r > finalDepth", "r >= finalDepth"),
+        ("classify above finality", "r > finalDepth", "FALSE"),
+        ("keep the old branch at finality", "id = head -> 2", "id = 1 -> 2"),
+        ("give both old headers one status", "Classify(1,depth)", "Classify(1,1)"),
+        ("treat a pending tip as confirmed", "Classify(2,depthB)", "Classify(2,1)"),
+    )),
+    "SnapshotReorgTrace": ("Backpressure", "ScanOrder", (
+        ("replace the observed number", "THEN HeightNow ELSE read.number", "THEN HeightNow ELSE HeightNow"),
+        ("resolve a missing number", "n > HeightNow -> 0", "n > HeightNow -> head"),
+        ("substitute the tip on a longer branch", "n < HeightNow -> 3", "n < HeightNow -> head"),
+        ("carry A into the hash lookup", "i = 2 THEN Resolve(n)", "i = 2 THEN IF split = 1 THEN 1 ELSE Resolve(n)"),
+        ("read a later landing at the lower pin", "-> common", "-> sibling"),
+        ("continue reading the orphan", "id = 1 /\\ head = 2 -> 3", "FALSE -> 3"),
+        ("lose the partial checkpoint", "ScanTip(id) ELSE read.seen", "ScanTip(id) ELSE 5"),
+        ("return data from an interrupted read", "THEN seen ELSE 5", "THEN seen ELSE seen"),
+        ("keep the previous number on retry", "i = 1 THEN HeightNow", "i = 1 THEN IF Len(scans) = 1 THEN depth ELSE HeightNow"),
+        ("report a missing block as a view error", "id = 0 -> 2", "id = 0 -> 3"),
+    )),
+    "LanderReorgTrace": ("Backpressure", "LanderOrder", (
+        ("keep the orphan nonce", "!.nonce = 0", "!.nonce = @"),
+        ("erase old calls on the new branch", "!.nonce = 0", "!.nonce = 0, !.sent = 0"),
+        ("drop the intermediate parent", "path \\in {1,3,5}", "path \\in {1,5}"),
+        ("invent the missing record", "path \\in {1,3,5}", "path \\in {1,2,3,5}"),
+        ("read the proof origin as the tip parent", "inbox'.records[Frontier'].parent-40", "lo"),
+        ("ignore a missing parent at estimation", '!.missing = @+Flag(verdict = "missing")',
+         '!.missing = @'),
+        ("charge a refused estimate", "!.quotes = @+1", '!.quotes = @+1, !.nonce = @+Flag(verdict = "missing")'),
+        ("skip the retained starting cut", "ticket.parent.height <= Frontier", "ticket.parent.height <= Frontier /\\ Frontier # 42"),
+        ("reject overlap even on a retained branch", "ticket.parent.height <= Frontier",
+         "ticket.parent.height = Frontier"),
+        ("drop the failed job before re-estimating", 'retry == receipt # 1 /\\ Current', "retry == FALSE"),
+        ("mark a mined missing parent as settled", 'verdict = "missing" -> 3', 'verdict = "missing" -> 4'),
+        ("charge only successful sends", "!.sent = @+1, !.nonce = @+1",
+         '!.sent = @+1, !.nonce = @+Flag(VerdictAtL1(ticket,ticket,TRUE) = "ok")'),
+        ("drop the successful old receipt", "Sample(4,ticket,receipt,", "Sample(4,ticket,IF leave THEN 0 ELSE receipt,"),
+        ("rebuild every replacement from zero", "ticket' = Packet(Frontier,Applied)",
+         "ticket' = Packet(IF onB THEN 40 ELSE Frontier,Applied)"),
+        ("leave the quote off the log", "Sample(2,ticket,0,0)", "UNCHANGED observed"),
+    )),
+    "ReorgTrace": ("Backpressure", "ReorgOrder", (
+        ("keep the losing sidecar", "IF held = receipt' THEN held", "IF held # 0 THEN held"),
+        ("lose a retained sidecar", "IF held = receipt' THEN held", "IF FALSE THEN held"),
+        ("label the receipt by its first inclusion", "THEN 0 ELSE head'", "THEN 0 ELSE 1"),
+        ("silently republish after removal", "THEN limbo ELSE 0", "THEN receipt ELSE 0"),
+        ("resurrect a consumed nonce", "nonce' = common.used THEN", "TRUE THEN"),
+        ("carry the old fee across the switch", "paid' = sibling.spent", "paid' = paid"),
+        ("count both branches' nonces", "nonce' = sibling.used", "nonce' = nonce+sibling.used"),
+        ("ignore a different transaction in B", "THEN receipt ELSE 3-receipt", "THEN receipt ELSE receipt"),
+        ("serve the canonical transaction for A", "archived'.tx,sibling'.tx", "receipt',sibling'.tx"),
+        ("publish B while it is only stored", "e,head',held'", "e,IF e=3 THEN 2 ELSE head',held'"),
+        ("report the repeat as new", "IF held = archived.tx THEN 2", "IF FALSE THEN 2"),
+    )),
     "PeerHeadTrace": ("Backpressure", "HeadOrder", (
         ("publish the candidate checkpoint at execution", "ELSE headTip", "ELSE Frontier'-40"),
         ("keep the parent checkpoint after selection", r"prepared' = 0 \/ blocks' > 0", "prepared' = 0"),
@@ -559,6 +625,10 @@ SUITES = {
 
 
 FAIRNESS = {
+    "FinalReorgTrace": "WF_viewVars(ViewNext)",
+    "SnapshotReorgTrace": "WF_scanVars(ScanNext)",
+    "LanderReorgTrace": "WF_landerVars(LanderNext)",
+    "ReorgTrace": "WF_forkVars(ReorgNext)",
     "PeerHeadTrace": "WF_headVars(HeadNext)",
     "PeerPoolTrace": "WF_peerVars(PeerNext)",
     "ResubmitTrace": "WF_retryVars(RetryNext)",
@@ -578,6 +648,25 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "FinalReorgTrace":
+        yield "leave the prefix unconfirmed", r"\/ SealPrefix", r"\/ FALSE"
+        yield "never confirm B", r"\/ SealB", r"\/ FALSE"
+        yield "omit the last observation", "Len(views) < ViewCount", "Len(views)+1 < ViewCount"
+    if module == "SnapshotReorgTrace":
+        yield "never release the switch", r"/\ SelectB", r"/\ FALSE /\ SelectB"
+        yield "stop before the final view", "Len(scans) < 2", r"Len(scans) < 2 /\ read.count < 6"
+        yield "skip the fresh lookup", "Len(scans) < 2", "Len(scans) = 0"
+    if module == "LanderReorgTrace":
+        yield "never select the replacement", r'/\ stage = "switch" /\ ~onB', r'/\ FALSE'
+        yield "never recheck a preserved proof", r'/\ stage = "check" /\ UNCHANGED', (
+            r'/\ stage = "check" /\ calls.sent = 0 /\ UNCHANGED')
+        yield "never request a replacement proof", r'/\ stage = "build" /\ Frontier < Applied', (
+            r'/\ stage = "build" /\ Frontier < Applied /\ turn = 1')
+        yield "skip the idle poll on B", r'/\ stage = "build" /\ Frontier = Applied', r'/\ FALSE'
+    if module == "ReorgTrace":
+        yield "never execute the sibling", r"/\ head = 1 /\ Len(forkRows) = 2", r"/\ FALSE"
+        yield "never select the sibling", r"/\ head = 1 /\ Len(forkRows) = 3", r"/\ FALSE"
+        yield "never repeat an absent offer", "Len(forkRows) = 4", r"Len(forkRows) = 4 /\ held # 0"
     if module == "PeerHeadTrace":
         yield "stop after one candidate", r"/\ PeerStep", r"/\ PeerStep /\ prepared' <= 1"
         yield "never select the candidate", r"/\ PeerStep", r"/\ PeerStep /\ blocks' = 0"

@@ -110,7 +110,7 @@ def match_artifacts(out, bytecode):
             raise SystemExit(f"{name} creation bytecode differs from the staged lander")
 
 
-def build(client, pin, *, extra=(), checks=()):
+def build(client, pin, *, extra=(), checks=(), support=()):
     tests = client / "crates/lander/tests"
     with protocol(pin) as work:
         run(["forge", "build", "--offline", "contracts/layer1/etna/impl/EtnaInbox.sol",
@@ -121,7 +121,7 @@ def build(client, pin, *, extra=(), checks=()):
     build_comet(client)
     estimate_dependencies(client)
     (tests / "formal").mkdir()
-    for name in ("included.rs", "estimate.rs", "reference_rpc.rs"):
+    for name in ("included.rs", "estimate.rs", "reference_rpc.rs", *support):
         shutil.copyfile(HERE / name, tests / "formal" / name)
     target = tests / "formal_reference.rs"
     shutil.copyfile(HERE / "reference.rs", target)

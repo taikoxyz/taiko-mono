@@ -21,7 +21,7 @@ TRACE_SUPPORT = (
     HERE / "CutoverTrace.tla", HERE / "ShutdownSample.tla", HERE / "RejoinTrace.tla",
     HERE / "WaitInputs.tla", HERE / "LateInputs.tla", HERE / "SuccessorSteps.tla",
     HERE / "RosterSteps.tla", HERE / "AheadSteps.tla", HERE / "CatchUpSteps.tla",
-    HERE / "PeerPoolTrace.tla", HERE / "ResubmitTrace.tla", HERE / "PressureSteps.tla",
+    HERE / "ReorgTrace.tla", HERE / "PeerPoolTrace.tla", HERE / "ResubmitTrace.tla", HERE / "PressureSteps.tla",
     HERE / "LanderStep.tla", HERE / "PenaltyTrace.tla",
 )
 ROOT = HERE.parents[3]
@@ -38,6 +38,10 @@ PROGRESS = {
     "ResubmitTrace": "ResubmitProgress",
     "PeerPoolTrace": "PeerImportProgress",
     "PeerHeadTrace": "HeadProgress",
+    "ReorgTrace": "ReorgProgress",
+    "SnapshotReorgTrace": "ScanProgress",
+    "FinalReorgTrace": "ViewProgress",
+    "LanderReorgTrace": "LanderProgress",
     "ProofSuccessTrace": "SuccessProgress",
     "HostRestartTrace": "HostProgress",
     "SameBlockTrace": "BlockProgress",

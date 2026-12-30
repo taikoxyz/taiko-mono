@@ -90,13 +90,14 @@ def match_capture(captures, logs):
             raise SystemExit(f"Import disagrees with landing capture for {(p, r, d)}")
 
 
-def build(directory, pin):
+def build(directory, pin, *, extra=()):
     directory.mkdir()
     env = {**os.environ, "GOWORK": "off", "GOTOOLCHAIN": "local", "GOFLAGS": "", "GOPROXY": "off"}
     manifests = {name: run(["git", "show", f"{pin}:{name}"], ROOT) for name in ("go.mod", "go.sum")}
     for name, text in manifests.items():
         (directory / name).write_text(text)
-    shutil.copyfile(HERE / "testdata/peer_pool_test.go", directory / "peer_pool_test.go")
+    for name in ("peer_pool_test.go", *extra):
+        shutil.copyfile(HERE / "testdata" / name, directory / name)
     identity = run(["go", "list", "-mod=readonly", "-m", "-f",
                    "{{with .Replace}}{{.Path}} {{.Version}} {{.Sum}}{{end}}",
                    "github.com/ethereum/go-ethereum"], directory, env=env).strip()
@@ -110,30 +111,36 @@ def build(directory, pin):
         raise SystemExit("Go manifests changed while building the importing pool")
 
 
-def observe(directory, fixtures, model=None, *, traces=False):
-    native = model is None
+def run_peer(directory, fixtures, test, variable, inputs):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ETNA_")}
     env["ETNA_POOL_FIXTURES"] = str(fixtures.resolve())
-    if not native:
-        if model.keys() != GRID:
-            raise SystemExit("Missing peer pool inputs")
-        env["ETNA_IMPORT_INPUTS"] = json.dumps(sorted(DRIVEN.intersection(model)))
-    output = run(["./peer.test", "-test.run", "^TestPeerPool$", "-test.v", "-test.timeout", "2m"],
-                 directory, env=env)
+    if inputs is not None:
+        env[variable] = json.dumps(sorted(inputs))
+    return run(["./peer.test", "-test.run", test, "-test.v", "-test.timeout", "2m"],
+               directory, env=env)
 
-    def read(marker, row_type, validate):
-        records = [line for line in output.splitlines() if line.startswith(marker)]
-        if traces:
-            for line in records:
-                print("peer::native" if native else "peer::driven", line, flush=True)
-        try:
-            histories = [typed(json.loads(line[len(marker):]), row_type) for line in records]
-        except (TypeError, ValueError) as error:
-            raise SystemExit(f"Malformed peer observation: {error}") from error
-        return validate(histories, NATIVE if native else DRIVEN)
 
-    direct = read("ETNA ", Row, index)
-    split = read("ETNA_HEAD ", HeadRow, head_index)
+def read(output, marker, row_type, validate, expected, *, traces, native):
+    records = [line for line in output.splitlines() if line.startswith(marker)]
+    if traces:
+        for line in records:
+            print("peer::native" if native else "peer::driven", line, flush=True)
+    try:
+        histories = [typed(json.loads(line[len(marker):]), row_type) for line in records]
+    except (TypeError, ValueError) as error:
+        raise SystemExit(f"Malformed peer observation: {error}") from error
+    return validate(histories, expected)
+
+
+def observe(directory, fixtures, model=None, *, traces=False):
+    native = model is None
+    if not native and model.keys() != GRID:
+        raise SystemExit("Missing peer pool inputs")
+    output = run_peer(directory, fixtures, "^TestPeerPool$", "ETNA_IMPORT_INPUTS",
+                      None if native else DRIVEN.intersection(model))
+    expected = NATIVE if native else DRIVEN
+    direct = read(output, "ETNA ", Row, index, expected, traces=traces, native=native)
+    split = read(output, "ETNA_HEAD ", HeadRow, head_index, expected, traces=traces, native=native)
     match_direct(direct, split)
     return direct, split
 

@@ -68,6 +68,7 @@ fn decodes_nested_call_context() {
 struct Evidence {
     estimates: AtomicUsize,
     covered: AtomicUsize,
+    missing: AtomicUsize,
     sends: AtomicUsize,
 }
 
@@ -80,6 +81,10 @@ pub(super) struct Ready {
 impl Ready {
     pub(super) fn estimates(&self) -> u64 {
         self.evidence.estimates.load(Ordering::SeqCst) as u64
+    }
+
+    pub(super) fn missing(&self) -> u64 {
+        self.evidence.missing.load(Ordering::SeqCst) as u64
     }
 
     pub(super) fn counts(&self) -> (u64, u64) {
@@ -124,10 +129,13 @@ pub(super) fn hold(p: &RootProvider, margin: bool) -> (RootProvider, Ready) {
             let mut reply = inner.oneshot(packet).await?;
             for r in reply.responses() {
                 if estimates.contains(&r.id) &&
-                    let Some(Ok(data)) = r.try_error_as::<Bytes>() &&
-                    data.as_ref() == AlreadySettled::SELECTOR
+                    let Some(Ok(data)) = r.try_error_as::<Bytes>()
                 {
-                    observer.covered.fetch_add(1, Ordering::SeqCst);
+                    if data.as_ref() == AlreadySettled::SELECTOR {
+                        observer.covered.fetch_add(1, Ordering::SeqCst);
+                    } else if data.as_ref() == lander::contracts::MissingParentLanding::SELECTOR {
+                        observer.missing.fetch_add(1, Ordering::SeqCst);
+                    }
                 }
             }
             if single &&
@@ -238,7 +246,14 @@ async fn requires_matching_covered_estimate_without_submission() -> anyhow::Resu
     use serde_json::json;
 
     let request = |method: &'static str, id| Request::new(method, Id::Number(id), ()).serialize();
+    let missing =
+        Bytes::copy_from_slice(&lander::contracts::MissingParentLanding::SELECTOR).to_string();
+    let longer = format!("{missing}00");
     for (method, id, data, submit, valid) in [
+        ("eth_estimateGas", 1, missing.as_str(), false, false),
+        ("eth_estimateGas", 2, missing.as_str(), false, false),
+        ("eth_call", 1, missing.as_str(), false, false),
+        ("eth_estimateGas", 1, longer.as_str(), false, false),
         ("eth_estimateGas", 1, "0x560ff900", false, true),
         ("eth_estimateGas", 2, "0x560ff900", false, false),
         ("eth_call", 1, "0x560ff900", false, false),
@@ -263,6 +278,10 @@ async fn requires_matching_covered_estimate_without_submission() -> anyhow::Resu
         let (p, ready) = hold(&p, false);
         p.client().transport().clone().oneshot(packet).await?;
         assert_eq!(ready.estimates(), u64::from(method == "eth_estimateGas"));
+        assert_eq!(
+            ready.missing(),
+            u64::from(method == "eth_estimateGas" && id == 1 && data == missing)
+        );
         assert_eq!(ready.check_covered().is_ok(), valid, "{method} {id} {data} {submit}");
         if submit {
             assert_eq!(ready.evidence.covered.load(Ordering::SeqCst), 1);
