@@ -5,6 +5,7 @@ from collections import namedtuple
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import recovery_reorg
 from check import REVISION, ROOT, changed, run, tlc
 from client import replay, stage
 from restart import compare, stock_consensus, typed
@@ -31,6 +32,16 @@ GRID.update((profile, a, b, c, order)
             for profile in (1, 2) for a in (2, 3) for b in (2, 3) for c in (2, 3)
             for order in range(5, 10))
 
+# Reuse eight deliveries with each possible generation on the orphan.
+# A poll cut of four selects a sibling without a recovery.
+REPLACEMENTS = {
+    (profile, *delivery, old)
+    for profile in (1, 2) for old in (0, 1)
+    for delivery in ((4, 4, 4, 0), (3, 3, 3, 0), (3, 3, 3, 9), (3, 2, 2, 2),
+                     (3, 2, 2, 4), (1, 0, 0, 0), (2, 1, 0, 1), (1, 2, 2, 0))
+}
+View = namedtuple("View", "latest depth generation pending")
+
 
 def index(histories):
     logs = index_inputs(histories, GRID, inputs=lambda row: row[:5])
@@ -47,6 +58,46 @@ def observe(client, model=None):
     cases = None if model is None else model.keys()
     logs = replay(client, "restart::recovery_quorum::replay", cases, ignored=True)
     return index(typed(rows, Row) for rows in logs)
+
+
+def match_replacements(histories, forks, model):
+    """Check the finality boundary and the entire vote history on each side of it."""
+    result = {}
+    for old, samples, rows in histories:
+        try:
+            votes = typed(rows, Row)
+            views = typed(samples, View)
+        except TypeError as error:
+            raise SystemExit(f"Malformed replacement observation: {error}") from error
+        plan = votes[0][:5]
+        key = (*plan, old)
+        if type(old) is not int or key not in REPLACEMENTS or key in result:
+            raise SystemExit(f"Unexpected or duplicate replacement {key}")
+        # Plans 0 and 2 keep the common checkpoint. In plan 2 the
+        # recovery is in child one. Neither plan changes again.
+        fork = forks[2, 2 * old, 0 if plan[1] == 4 else 2]
+        expected = tuple(View(r.era, r.depth, r.generation, int(r.depth == 0)) for r in fork[:3])
+        if len(views) != 3 or views != expected or votes != model[plan]:
+            raise SystemExit(f"Replacement disagrees with the fork or quorum trace for {key}")
+        result[key] = views
+    if result.keys() != REPLACEMENTS:
+        raise SystemExit(f"Missing replacements {REPLACEMENTS - result.keys()}")
+    return result
+
+
+def replacements(jar, client, model, traces):
+    r = recovery_reorg
+    forks = r.index(tlc(jar, r.SCENARIO, module=r.MODULE, row_type=r.Row))
+    for source, cases in (("native", None), ("driven", REPLACEMENTS)):
+        runs = replay(client, "restart::recovery_quorum::replace_children", cases, ignored=True)
+        views = match_replacements(runs, forks, model)
+        count = sum(len(model[k[:-1]]) for k in views)
+        print(f"RecoveryQuorum {source}: {len(views)} replacements, "
+              f"{sum(map(len, views.values()))} L1 views, {count} repeated quorum observations")
+        if traces:
+            for key, samples in sorted(views.items()):
+                for i, view in enumerate(samples, 1):
+                    print("Replacement", source, *key, i, *view)
 
 
 def controls(logs):
@@ -104,6 +155,7 @@ def main():
         print(f"Etna ABCI at {revision} with {stock['module']}", flush=True)
         native = observe(client)
         driven = observe(client, model)
+        replacements(jar, client, model, args.traces)
     compare(jar, SCENARIO, MODULE, Row, model, driven, native, controls, args.traces,
             peer="three ABCI apps + CometBFT", control_batch=120, control_key=lambda rows: rows[0][:5])
 

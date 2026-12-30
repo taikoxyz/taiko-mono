@@ -507,12 +507,21 @@ app commits. All receivers have stopped or the only remaining receiver
 lacks a vote. In 105 schedules at least one app commits. All 888 old
 homes refuse to reopen after their own poll.
 
+The [L1 replacement controls](TLA.md#which-l1-child-controls-the-vote)
+repeat eight schedules under both power profiles with G0 or G1 on
+the discarded child. Each revision runs the 32 controls once from
+Rust and once from supplied inputs. Each pass compares 96 L1 views
+and 368 repeated quorum observations against two TLC exports. Four
+controls select G0 and 28 select G1. These repeats add no schedules
+to the table or to the reverse TLC check.
+
 Compare [each of five alternate precommit orders](TLA.md#which-signatures-does-each-node-save-at-45)
 with A, B, C for two power profiles and eight sets of live receivers.
 All 80 comparisons preserve the set of nodes applying 45. With unequal
 power, 24 individual stores across 20 pairs record B and C instead of
 all three signers. In 12 runs different nodes save different signer
-sets for the same block.
+sets for the same block. The fixture reads the saved records again
+after reopening both CometBFT databases on each node.
 
 [Startup on G1](TLA.md#when-does-the-el-replace-the-old-suffix) adds
 four observations to each of the 296 recovery histories. The 888 fresh

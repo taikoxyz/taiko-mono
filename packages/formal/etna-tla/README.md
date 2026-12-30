@@ -153,6 +153,11 @@ A commits locally before its own poll discovers G1. The recovery
 checkpoint on L1 stays at 42. [Reuse all three EL databases](TLA.md#when-does-the-el-replace-the-old-suffix)
 to see when the first G1 child replaces the old blocks.
 
+**What if recovery disappears before L1 finality?** [Replace the
+child of block 68](TLA.md#which-l1-child-controls-the-vote). All three
+validators still trust the parent. When the new child becomes final,
+its generation determines what each validator sees on its next poll.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

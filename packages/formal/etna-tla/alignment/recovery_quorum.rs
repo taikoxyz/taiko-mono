@@ -58,7 +58,67 @@ struct Peer {
     app: Node,
     fx: Fixture,
     proposal_pin: u64,
+    branches: Option<[u64; 2]>,
     accepted: Option<(B256, B256)>,
+}
+
+fn child(app: &Node, fx: &Fixture, generation: u64, branch: Option<u8>) -> RawL1Header {
+    let facts = InboxStorage { min_total_stake: U256::from(1), ..landed(app, fx, 3) };
+    let mut words = facts.slots();
+    words.push((inbox::landing_record_slots(3)[0], U256::from(1)));
+    if generation == 1 {
+        generation::mark_recovery(&mut words, 3, 69, fx.fallback_keys.hash());
+    }
+    let mut header = l1_header(69, Fixture::l1_timestamp(69));
+    if let Some(tag) = branch {
+        header.parent_hash = app.l1().state().headers[&68].hash();
+        header.beneficiary = alloy_primitives::Address::repeat_byte(tag);
+    }
+    app.l1().insert_block(header, inbox_words_state(app.params.inbox, words))
+}
+
+// The fixture can prove the tip without finalizing it. Ask the app
+// separately whether it can use that same header as an own-L1 anchor.
+async fn view(app: &Node, fx: &Fixture, child: &RawL1Header) -> [u64; 4] {
+    let pin = app.l1().state().finalized;
+    let latest = fx.anchor_state(app.l1(), 69);
+    // Siblings carrying the same generation can also have identical state roots.
+    assert_eq!(latest.hash, child.hash());
+    let confirmed = fx.anchor_state(app.l1(), pin);
+    let cut = app.store.load_at(3).unwrap().unwrap();
+    for anchor in [&latest, &confirmed] {
+        assert_eq!(anchor.inbox.last_checkpoint_height, 3);
+        assert_eq!(anchor.inbox.last_checkpoint_hash, cut.parent.hash);
+    }
+    let pending = match app.own_anchor(69).await {
+        Ok(adopted) => {
+            assert_eq!(adopted, latest);
+            0
+        }
+        Err(AbciError::L1Pending(_)) => 1,
+        Err(error) => panic!("reading the selected child: {error}"),
+    };
+    [latest.inbox.recovery_generation, pin - 68, confirmed.inbox.recovery_generation, pending]
+}
+
+async fn replace(app: &mut Node, fx: &Fixture, [old, new]: [u64; 2]) -> String {
+    let a = child(app, fx, old, Some(1));
+    let first = view(app, fx, &a).await;
+    poll(app, false, 3).await;
+    let prior = app.trust.target.clone().unwrap();
+    assert!(app.trust.is_ready());
+    let b = child(app, fx, new, Some(2));
+    assert_ne!(a.hash(), b.hash());
+    assert_eq!(a.state_root() == b.state_root(), old == new);
+    let second = view(app, fx, &b).await;
+    app.l1().state().calls.clear();
+    app.refresh_trust().await.unwrap();
+    assert_eq!(app.l1().calls(), [L1Call::Finalized]);
+    assert_eq!(app.trust.target.as_ref(), Some(&prior));
+    assert!(app.trust.is_ready());
+    app.l1().set_finalized(69);
+    let third = view(app, fx, &b).await;
+    json!([first, second, third]).to_string()
 }
 
 impl AbciHandler for Peer {
@@ -67,19 +127,14 @@ impl AbciHandler for Peer {
         match &req {
             Request::Echo(e) => {
                 let message = match e.message.as_str() {
+                    "replace" => {
+                        let message = replace(app, &self.fx, self.branches.unwrap()).await;
+                        return Ok(Response::Echo(response::Echo { message }));
+                    }
                     "recover" => {
+                        assert!(self.branches.is_none());
                         assert_eq!(app.l1().state().finalized, 68);
-                        let facts = InboxStorage {
-                            min_total_stake: U256::from(1),
-                            ..landed(app, &self.fx, 3)
-                        };
-                        let mut words = facts.slots();
-                        words.push((inbox::landing_record_slots(3)[0], U256::from(1)));
-                        generation::mark_recovery(&mut words, 3, 69, self.fx.fallback_keys.hash());
-                        app.l1().insert_block(
-                            l1_header(69, Fixture::l1_timestamp(69)),
-                            inbox_words_state(app.params.inbox, words),
-                        );
+                        child(app, &self.fx, 1, None);
                         app.l1().set_finalized(69);
                         "1"
                     }
@@ -88,9 +143,22 @@ impl AbciHandler for Peer {
                         assert_eq!(app.state(), Some(&old));
                         check_old_head(app, &old);
                         let prior = app.trust.target.clone().unwrap();
-                        assert_eq!((prior.l1_number, prior.height, prior.generation), (66, 1, 0));
+                        let previous =
+                            if self.branches.is_some() { (68, 3, 0) } else { (66, 1, 0) };
+                        assert_eq!((prior.l1_number, prior.height, prior.generation), previous);
                         let pin = app.l1().state().finalized;
-                        if pin == 69 {
+                        if matches!(self.branches, Some([_, 0])) {
+                            // The selected sibling keeps G0 and the same landing.
+                            assert_eq!(pin, 69);
+                            app.refresh_trust().await.unwrap();
+                            let current = app.trust.target.as_ref().unwrap();
+                            assert_eq!(current.l1_number, 69);
+                            assert_eq!(current.l1_hash, app.l1().state().headers[&69].hash());
+                            assert_eq!(
+                                (current.height, current.hash, current.comet_hash),
+                                (prior.height, prior.hash, prior.comet_hash)
+                            );
+                        } else if pin == 69 {
                             // Inspect the read that actually halts the worker, separately
                             // from the proposal's G0 anchor and the command publishing G1.
                             app.l1().state().calls.clear();
@@ -105,9 +173,10 @@ impl AbciHandler for Peer {
                             assert!(matches!(&result, Err(AbciError::SafetyHalt(reason))
                                 if reason.contains(SUPERSEDED)));
                             result?;
+                        } else {
+                            assert_eq!(pin, 68);
+                            poll(app, false, 3).await;
                         }
-                        assert_eq!(pin, 68);
-                        poll(app, false, 3).await;
                         assert!(app.trust.is_ready());
                         assert_eq!(app.trust.target.as_ref().unwrap().generation, 0);
                         "ready"
@@ -277,8 +346,10 @@ async fn follow_fresh(nodes: &mut [Node], stores: &[Store]) -> [[u64; 5]; 4] {
     [installed, matched, finalized, sample_fresh(nodes, stores)]
 }
 
-async fn compare(fx: &Fixture, root: &Path, plan: &[u64]) {
+async fn compare(fx: &Fixture, root: &Path, plan: &[u64], orphan: Option<u64>) {
+    assert_eq!(plan.len(), 5);
     let stable = plan[1..4] == [4, 4, 4];
+    let branches = orphan.map(|old| [old, u64::from(!stable)]);
     let mut nodes = Vec::new();
     for i in 0..3 {
         nodes.push(prefix(fx, &root.join(i.to_string()), plan[0]).await);
@@ -293,7 +364,7 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64]) {
     let ports = [AbciPort::reserve(), AbciPort::reserve(), AbciPort::reserve()];
     let sockets = ports.each_ref().map(AbciPort::address);
     let case = json!({
-        "plan": plan, "sockets": sockets, "chain": fx.request.chain_id.to_string(),
+        "plan": plan, "replace": branches.is_some(), "sockets": sockets, "chain": fx.request.chain_id.to_string(),
         "parentHash": parent.parent.hash.as_slice(), "parentID": parent.last_comet_hash.as_slice(),
         "time": bft_time(a), "current": Validators::from_members(&current.next_validators).unwrap().hash().as_bytes(),
         "next": Validators::from_members(&parent.next_validators).unwrap().hash().as_bytes(),
@@ -310,8 +381,8 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64]) {
         stores.push(app.store.clone());
         backends.push((app.l1.clone(), app.engine.clone()));
         let marker = root.join(format!("halt-{i}"));
-        let proposal_pin = if stable || i == 0 { 68 } else { 69 };
-        let peer = Peer { app, fx: fx.clone(), proposal_pin, accepted: None };
+        let proposal_pin = if i == 0 || (stable && branches.is_none()) { 68 } else { 69 };
+        let peer = Peer { app, fx: fx.clone(), proposal_pin, branches, accepted: None };
         let addr = port.address();
         drop(port);
         workers.spawn(async move {
@@ -385,7 +456,14 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64]) {
             trace.push([row.as_slice(), &extra].concat());
         }
     }
-    println!("ETNA {}", json!(trace));
+    let mut views = stdout.lines().filter_map(|s| s.strip_prefix("ETNA-VIEWS "));
+    if let Some(old) = orphan {
+        let samples: [[u64; 4]; 3] = serde_json::from_str(views.next().unwrap()).unwrap();
+        println!("ETNA {}", json!([old, samples, trace]));
+    } else {
+        println!("ETNA {}", json!(trace));
+    }
+    assert!(views.next().is_none());
 }
 
 #[tokio::test]
@@ -418,8 +496,39 @@ async fn replay() {
     }
     for plan in schedules(native) {
         let dir = tempfile::tempdir().unwrap();
-        timeout(Duration::from_secs(30), compare(&fx, dir.path(), &plan))
+        timeout(Duration::from_secs(30), compare(&fx, dir.path(), &plan, None))
             .await
             .expect("three-node timeout");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the stock CometBFT test built by recovery_quorum.py"]
+async fn replace_children() {
+    let fx = handshake::fixture();
+    let mut native = vec![];
+    for power in [1, 2] {
+        for old in [0, 1] {
+            for [a, b, c, route] in [
+                [1, 0, 0, 0],
+                [1, 2, 2, 0],
+                [2, 1, 0, 1],
+                [3, 2, 2, 2],
+                [3, 2, 2, 4],
+                [3, 3, 3, 0],
+                [3, 3, 3, 9],
+                [4, 4, 4, 0],
+            ] {
+                native.push(vec![power, a, b, c, route, old]);
+            }
+        }
+    }
+    for mut plan in schedules(native) {
+        let dir = tempfile::tempdir().unwrap();
+        let old = plan.pop().unwrap();
+        assert!(old <= 1);
+        timeout(Duration::from_secs(30), compare(&fx, dir.path(), &plan, Some(old)))
+            .await
+            .expect("sibling replacement timeout");
     }
 }

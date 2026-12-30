@@ -45,6 +45,7 @@ func recoveryRoster(t *testing.T, profile int64) (*types.ValidatorSet, *types.Va
 
 type recoveryInput struct {
 	Plan                                []int64
+	Replace                             bool
 	Sockets                             []string
 	Chain                               string
 	Time                                int64
@@ -341,6 +342,32 @@ func (n *recoveryPeer) check(id types.BlockID, peers []*recoveryPeer) (bool, int
 	return true, mask
 }
 
+// Read both stores with fresh handles, without restarting consensus.
+func (n *recoveryPeer) checkReopened() {
+	t := n.t
+	t.Helper()
+	prior := n.stored()
+	seen := n.stores.blocks.LoadSeenCommit(6).ToProto()
+	n.State = nil
+	require.NoError(t, n.stores.close())
+	n.stores.open(t)
+
+	loaded, err := n.stores.states.Load()
+	require.NoError(t, err)
+	require.True(t, loaded.Equals(prior))
+	saved := n.stores.blocks.LoadSeenCommit(6)
+	require.Equal(t, seen, saved.ToProto())
+	block := n.stores.blocks.LoadBlock(6)
+	if loaded.LastBlockHeight == 5 {
+		require.Nil(t, saved)
+		require.Nil(t, block)
+		return
+	}
+	require.NotNil(t, block)
+	require.True(t, block.HashesTo(loaded.LastBlockID.Hash))
+	require.NoError(t, loaded.LastValidators.VerifyCommit(loaded.ChainID, loaded.LastBlockID, 6, saved))
+}
+
 // Keep the height-six VoteSets across updateToState. Verify each received
 // entry against that sender's queued block vote, including A's own vote.
 func receivedRecovery(t *testing.T, set *types.VoteSet, peers []*recoveryPeer, id types.BlockID) int64 {
@@ -450,7 +477,21 @@ func TestEtnaRecoveryQuorum(t *testing.T) {
 	}
 
 	sample(1)
-	if !stable {
+	if in.Replace {
+		var first string
+		for i, n := range peers {
+			reply, err := n.wire.Echo(t.Context(), "replace")
+			require.NoError(t, err)
+			if i == 0 {
+				first = reply.Message
+				require.NotEmpty(t, first)
+				require.False(t, strings.ContainsAny(first, "\r\n"))
+			} else {
+				require.Equal(t, first, reply.Message)
+			}
+		}
+		fmt.Println("ETNA-VIEWS " + first)
+	} else if !stable {
 		for _, n := range peers {
 			reply, err := n.wire.Echo(t.Context(), "recover")
 			require.NoError(t, err)
@@ -489,6 +530,9 @@ func TestEtnaRecoveryQuorum(t *testing.T) {
 		}
 	}
 	sample(8)
+	for _, n := range peers {
+		n.checkReopened()
+	}
 	out, err := json.Marshal(rows)
 	require.NoError(t, err)
 	fmt.Println("ETNA " + string(out))

@@ -1995,6 +1995,36 @@ L1 and EL data. The driver schedules each poll explicitly and stops
 driving a peer after its worker exits. This excludes live gossip,
 later rounds and [signing during launcher shutdown](#votes-between-abci-disconnect-and-launcher-exit).
 
+#### Which L1 child controls the vote?
+
+Look for `Replacement` in the same command's output. The sixth input
+is the generation of the first child of L1 block 68. After A prevotes,
+all three apps see that child at 69, then a sibling at the same height.
+Only the sibling becomes final. Both point to the same L2 checkpoint, 42.
+
+| Inputs        | First child | Selected child | What the validators do                            |
+| ------------- | ----------- | -------------- | ------------------------------------------------- |
+| `2 4 4 4 0 1` | G1          | G0             | All three commit 45 and stay on G0.               |
+| `2 3 2 2 2 0` | G0          | G1             | B and C stop first. A commits 45 before it stops. |
+
+At both unfinalized tips the app returns `L1Pending` for anchor 69.
+The first trust poll moves the target from L1 block 66 to 68. The
+next reads only the finalized block number and keeps that target.
+Once 69 is final, the anchor read succeeds. Each worker polls on its
+own schedule. The fixture checks both child hashes even when their
+state roots match.
+
+The four output fields after the sample number give the latest
+generation, finalized depth past 68, finalized generation and a
+pending bit for anchor 69. Compare the first three fields with the first
+three observations of [the fork trace](alignment/RecoveryReorgTrace.tla)
+at prefix 2. Its paths `---` and `R--` keep the generation constant
+after the first child. The fixture uses just that child per branch
+and expects the anchor to remain pending at depth zero. The comparison
+uses the full voting trace for the matching five inputs. These are
+two projections of the same run. They do not model a reversal of L1
+finality or require the two fixtures to share heights or header bytes.
+
 #### Which signatures does each node save at 45?
 
 Compare **`2 3 3 3 0`** and **`2 3 3 3 9`** at step 7. All three
@@ -2025,6 +2055,12 @@ by height, verifies it against the same block ID and maps each signature
 back to the sender by validator address. The reverse check also swaps
 two sufficient signer sets throughout the observed suffix. Both sets
 can certify the block. Only one matches the delivery order at that node.
+
+After step 8 the fixture closes and reopens each node's CometBFT
+state and block databases. It compares the full state and saved
+commit, then verifies the signatures against the stored block.
+For a node still at 44 it checks that both the block and commit at
+45 are absent. This readback does not restart consensus.
 
 This run ends G0 before a successor can confirm a commit at 45.
 For late votes and the difference between a locally saved commit
