@@ -1747,6 +1747,50 @@ responses and proof completion. It never reverts a finalized block,
 launches a supervisor, signs a vote or executes the first new L2 block.
 Weak fairness covers completion of this finite schedule only.
 
+#### Does every lander stop on the same fork?
+
+It depends on when the lander polls L1. Run the
+[process comparison](alignment/recovery_cli.py) on the same client revision.
+
+```sh
+python3 alignment/recovery_cli.py "$TLA2TOOLS_JAR" --revision "$pin" --traces
+```
+
+The [fixture](alignment/recovery_cli.rs) launches the actual
+`taiko-client lander` binary with a controlled Comet endpoint. At
+checkpoint 0 or 2 the first status request fails temporarily. Two idle
+polls succeed. The fourth request waits while the owner recovers on
+A. [The runner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L144-L147)
+has already read the shared L1 parent P for that poll. Changing only
+when the reply returns gives two outcomes.
+
+- **Reply on A.** The next poll sees generation 1 while Comet still
+  serves generation 0. The [command](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/bin/client/src/commands/lander.rs#L101-L107)
+  propagates the mismatch. The [process exits with code 1](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/bin/client/src/main.rs#L17-L22).
+  An immediate restart on A exits for the same reason. The fixture
+  starts a new process once B has replaced A.
+- **Reply on B.** A disappears before the next poll. The original
+  process keeps running and observes generation 0 on B.
+
+Each process on B polls at least twice before the fixture exposes
+blocks through height 4. Each lands once, with the expected statement,
+checkpoint hash and sender nonce. Both stop cleanly on request.
+
+The two `ETNA` rows give the starting checkpoint, whether the reply
+waited for B, the branch (1 for A or 2 for B), and the checkpoint,
+generation and recovery nonce at latest and at finalized. The final
+field is 2 for a mismatch, 1 for continued polling or 0 when the
+process never polled A. The test still reads the contracts on A.
+
+These controls reuse the first two observations of `[0,2,0]` and
+`[2,2,0]` above. Anvil puts P two blocks behind latest, so the fixture
+omits the third empty block of each plan. The missing poll, exit codes,
+restarts and the later landing on B are additional process checks.
+The CLI starts with a clean environment. The test parent sets invalid
+prover and signer URLs so that accidental inheritance fails at startup.
+The harness uses a dummy proof and a statement-checking mock verifier.
+It does not simulate a supervisor or measure how often a poll catches A.
+
 #### When the new key list is missing
 
 Run `python3 check.py "$TLA2TOOLS_JAR" --scenario FallbackKeys --traces`

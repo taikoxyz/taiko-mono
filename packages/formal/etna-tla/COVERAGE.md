@@ -470,11 +470,20 @@ checks match. In `runner.rs` the change logs the reason for a resource
 limit. All four runs produced the same discrete observations. Gas
 measurements can differ.
 
-The recovery comparison ran at the default revision and at
-`5de603ed9f3bbb186563f844145732210f05932a`.
-The latter clarifies which pending governance actions can outlive
-recovery. Both revisions use the same recovery contract and genesis
-reader. The tests issue owner calls directly and do not run a DAO queue.
+The recovery comparison ran at the default revision,
+`5de603ed9f3bbb186563f844145732210f05932a` and
+`c1f07d3a0c1c638aad52ca936ce857081436be29`.
+All three use the same recovery contract and genesis reader. The
+second revision clarifies which pending governance actions can outlive
+recovery. The third also asks the DAO to check the Inbox immutables
+and the expected config hash in slot 252. The tests call the owner
+functions directly. They cover neither the DAO queue nor those checks.
+
+[Four CLI controls](TLA.md#does-every-lander-stop-on-the-same-fork) at
+each revision replay two of the same histories. At each starting
+checkpoint a process that reads A exits, while a process that misses
+A stays up. Both paths reach checkpoint 4 on B. These controls add no
+schedules to the table.
 
 No Ethereum consensus client or production prover runs here. The geth
 fixtures never displace a finalized block. Anvil restores a snapshot

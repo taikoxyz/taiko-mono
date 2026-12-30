@@ -130,7 +130,8 @@ to see when the node can confirm the new landing.
 **Can a recovery disappear after stopping the lander?** Yes. The lander
 can see generation 1 on the latest branch while genesis still uses
 generation 0 from finalized L1. If a sibling replaces that branch, an
-exited lander needs a restart. [Follow the same five observations](TLA.md#can-a-recovery-disappear-before-finality)
+exited lander needs a restart. [Compare the two polling times](TLA.md#does-every-lander-stop-on-the-same-fork)
+to see why another process can continue on B. [Follow the same five observations](TLA.md#can-a-recovery-disappear-before-finality)
 to see which fallback keys a recovery keeps when the owner changes
 them again in the same L1 block.
 
