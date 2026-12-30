@@ -2,9 +2,10 @@
 
 import json
 import os
+import shutil
 from collections import namedtuple
 
-from check import changed, run, tlc
+from check import HERE, changed, run, tlc
 from publication import parse
 from restart import compare
 from wait import index as by_input
@@ -48,6 +49,37 @@ def check_runner(lines, inputs):
                 for p, _, _, _, _, late, split in inputs if late and split <= 1]
     if sorted(line for line in lines if line.startswith("ETNA-SCAN")) != sorted(expected):
         raise SystemExit("Missing, repeated or unexpected delayed landing observation")
+
+
+def stage_nodes(client, lander):
+    # Test private helpers in an isolated ABCI archive. The lander hands
+    # over signed transactions and captured chain inputs, never verdicts.
+    workspace = client / "crates/abci"
+    app = workspace / "src/app"
+    for name in ("fork_rpc.rs", "final_anchor.rs", "recovery_node.rs", "recovery_lag.rs"):
+        shutil.copyfile(HERE / name, app / name)
+    with (app / "finalize.rs").open("a") as source:
+        source.write('\n#[cfg(test)]\n#[path = "final_anchor.rs"]\nmod final_anchor;\n')
+    with (app / "mod.rs").open("a") as source:
+        source.write('\n#[cfg(test)]\nmod recovery_node;\n')
+    shutil.copy2(lander / "fork.test", workspace / "fork.test")
+    shutil.copytree(lander / "pool-fixtures", workspace / "pool-fixtures")
+
+
+def run_node(client, case, row_type, traces, **inputs):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ETNA_") and k != "RUST_TEST_NOCAPTURE"}
+    env.update({k: json.dumps(v) for k, v in inputs.items()})
+    env.setdefault("CARGO_PROFILE_TEST_DEBUG", "0")
+    env.setdefault("CARGO_INCREMENTAL", "0")
+    output = run(["cargo", "test", "--offline", "--locked", "-p", "abci", "--lib",
+                  f"app::{case}", "--", "--exact", "--ignored", "--show-output"],
+                 client, env=env, timeout=1200)
+    histories = parse(output, (client / "crates/abci").resolve(), row_type)
+    if traces:
+        for line in output.splitlines():
+            if line.startswith("ETNA "):
+                print(case.removeprefix("finalize::"), line)
+    return histories
 
 
 def run_fork(client, executable, case, row_type, traces, *, runner=None, clock=None, **inputs):

@@ -135,6 +135,13 @@ to see why another process can continue on B. [Follow the same five observations
 to see which fallback keys a recovery keeps when the owner changes
 them again in the same L1 block.
 
+**When will the old node stop?** A node follows finalized L1. If
+one read fails after a checkpoint match, it can still report `Ready`
+while a second recovery becomes final. [Compare two running workers](TLA.md#when-does-the-old-node-notice-a-recovery)
+to see why they can record different generations at halt. Then
+[reopen a recovered home](TLA.md#what-if-the-l1-reader-is-behind-the-recovery-block)
+with an L1 reader still behind the recovery block.
+
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),
 the local estimate fails once or twice while the entire batch is pending.

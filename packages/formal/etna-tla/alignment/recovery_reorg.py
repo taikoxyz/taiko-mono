@@ -84,3 +84,4 @@ def replay(jar, client, executable, *, traces=False):
     compare(jar, SCENARIO, MODULE, Row, {k: model[k] for k in DRIVEN}, driven,
             native, controls, False, peer="geth recovery", control_batch=80,
             control_key=lambda t: t[0][:3])
+    return {**native, **driven}

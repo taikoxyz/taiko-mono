@@ -29,6 +29,8 @@ import pruned_join
 import pruned_peer
 import reference
 import final_reorg
+import recovery_lag
+import recovery_node
 import recovery_reorg
 import peer_pool
 import reorg
@@ -48,17 +50,96 @@ import unzen_start
 import withdrawal
 
 
-# Use the same completeness checks as the live comparisons. A mutation
-# cannot earn credit against a baseline missing one of its schedules.
+# Some live comparisons index inputs and leave event order to the independent
+# peer. Check event coverage on TLC exports even when no peer is running.
+def event_baseline(index, events):
+    def validate(histories):
+        logs = index(histories)
+        for key, rows in logs.items():
+            actual = tuple(row.event for row in rows)
+            if actual != events(key):
+                raise SystemExit(f"Unexpected {index.__module__} events for {key}: {actual}")
+        return logs
+    return validate
+
+
+def gap_events(key):
+    gap, cut, _ = key
+    # Optional original reply, loss, retry, then two replies at the overlap.
+    retry = (1,) + (2,) * cut + (3, 4, 1, 2)
+    overlap = (1, 2, 2, 5, 6, 7)
+    # Each remaining successor through Tip = 6 permits one verify/save/apply.
+    return retry + overlap + (1, 2, 5, 6, 7) * (6 - gap - 1) + (8,)
+
+
+def pruned_events(key):
+    base, offer = key
+    # A short prefix requires another advertisement before the two replies
+    # at base. Otherwise both replies belong to the initial delivery.
+    if offer < base:
+        prefix = (4,) * offer + (5,) * (offer - 1) + (3, 4, 4, 5)
+    else:
+        prefix = (4,) * (base + 1) + (5,) * (base - 1)
+    suffix = 6 - base  # Heights above the overlap through Tip.
+    return (1, 2, 3) + prefix + (4,) * suffix + (5,) * suffix + (6,)
+
+
+def resume_events(key):
+    _, _, late = key
+    # Release finality before launch or after replay and the intermediate match.
+    return (1, 2, 3, 4, 5, 5, 6, 7, 8) if late else (1, 2, 3, 7, 4, 5, 5, 8)
+
+
+def rpc_baseline(histories):
+    logs = anchor_rpc.histories(histories)
+    for mode, rows in logs.items():
+        samples = anchor_rpc.DRIVEN[mode]
+        expected = [(1, 0), (4, 0)]  # Cold proposal miss.
+        for sample in samples:
+            expected.append((1, sample))
+            if sample != 3:  # No numbered read after an RPC error.
+                expected.append((2, sample))
+            if sample in (1, 2, 7, 8, 9):  # Lagging tip needs a raw header.
+                expected.append((3, sample))
+        # Payload and commit, integrity error or persistent conflict, then reopen.
+        if samples[-1] == 4:
+            finish = (5, 6, 8)
+        elif samples[-1] in (6, 7):
+            finish = (10, 9)
+        else:
+            finish = (7, 9)
+        expected.extend((event, 0) for event in finish)
+        if [(row.event, row.sample) for row in rows] != expected:
+            raise SystemExit(f"Incomplete or reordered RPC events for mode {mode}")
+    return logs
+
+
+def reference_baseline(histories):
+    paths = reference.group(histories)
+    for key, branches in paths.items():
+        age, _, rival = key
+        for rows in branches.values():
+            # A failed submission or stale proof may require another poll.
+            # Only a rival already at the target can skip settlement before idle.
+            last = rows[-2]
+            expected = (0, 2) if rival == 4 else (1, 3)
+            if (rows[0].check_age != age or (last.receipt, last.outcome) != expected
+                    or last.checkpoint != 4 or rows[-1].checkpoint != 4):
+                raise SystemExit(f"Incomplete reference checks before idle for {key}")
+    return paths
+
+
 BASELINES = {
     "FinalReorgTrace": (final_reorg.Row, final_reorg.index),
+    "RecoveryLagTrace": (recovery_lag.Row, recovery_lag.index),
+    "RecoveryNodeTrace": (recovery_node.Row, recovery_node.index),
     "RecoveryReorgTrace": (recovery_reorg.Row, recovery_reorg.index),
     "SnapshotReorgTrace": (snapshot_reorg.Row, snapshot_reorg.index),
     "LanderReorgTrace": (lander_reorg.Row, lander_reorg.group),
     "ReorgTrace": (reorg.Row, reorg.index),
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "CollectionTrace": (runner_loop.CollectionRow, runner_loop.collection_index),
-    "ReferenceTrace": (reference.Row, reference.group),
+    "ReferenceTrace": (reference.Row, reference_baseline),
     "PeerHeadTrace": (peer_pool.HeadRow, peer_pool.head_index),
     "PeerPoolTrace": (peer_pool.Row, peer_pool.index),
     "ResubmitTrace": (resubmit.Row, resubmit.index),
@@ -76,19 +157,20 @@ BASELINES = {
     "OverlapTrustTrace": (overlap_trust.Row, overlap_trust.group),
     "WithdrawalTrace": (withdrawal.Row, partial(withdrawal.index, expected=withdrawal.DRIVEN)),
     "DeliveryTrace": (delivery.Row, delivery.group),
-    "PeerGapTrace": (peer_gap.Row, peer_gap.index),
-    "ProposerTrace": (proposer.Row, proposer.index),
+    "PeerGapTrace": (peer_gap.Row, event_baseline(peer_gap.index, gap_events)),
+    "ProposerTrace": (proposer.Row, event_baseline(
+        proposer.index, lambda source: (1, 2, 3) if source == 1 else (1, 3))),
     "RetiredTrace": (retired.Row, retired.shutdown_paths),
     "RejoinTrace": (rejoin.Row, rejoin.shutdown_paths),
     "ProofSuccessTrace": (proof_success.Row, partial(proof_success.index, expected=proof_success.DRIVEN)),
     "UnzenStartTrace": (unzen_start.Row, partial(unzen_start.index, expected=unzen_start.DRIVEN)),
-    "AnchorRpcTrace": (anchor_rpc.Row, anchor_rpc.histories),
-    "ResumeChainTrace": (resume_chain.Row, resume_chain.index),
+    "AnchorRpcTrace": (anchor_rpc.Row, rpc_baseline),
+    "ResumeChainTrace": (resume_chain.Row, event_baseline(resume_chain.index, resume_events)),
     "SnapshotArchiveTrace": (snapshot_archive.Row, partial(snapshot_archive.index, expected=snapshot_archive.EXPORT)),
     "CutoverTrace": (cutover.Row, cutover.shutdown_paths),
     "RolloutTrace": (rollout.Row, partial(rollout.index, expected=rollout.DRIVEN)),
     "InterruptedTrace": (interrupted.Row, interrupted.shutdown_paths),
-    "PrunedPeerTrace": (pruned_peer.Row, pruned_peer.index),
+    "PrunedPeerTrace": (pruned_peer.Row, event_baseline(pruned_peer.index, pruned_events)),
     "HandoverDelayTrace": (handover_delay.Row, handover_delay.group),
     "RemoteArchiveTrace": (remote_archive.Row, partial(remote_archive.index, expected=remote_archive.EXPORT)),
     "ProofServiceTrace": (proof_service.Row, partial(proof_service.index, expected=proof_service.DRIVEN)),
@@ -99,6 +181,34 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryLagTrace": ("RecoveryRace", "LagOrder", (
+        ("use the first reader for resume", "seen == b[cursor+1]", "seen == b[depth+1]"),
+        ("keep the lagging pin", "seen == b[cursor+1]", "seen == b[behind+1]"),
+        ("install a previous generation", "fixed' = b[depth+1]", "fixed' = b[depth]"),
+        ("wait on the stored generation", "live == IF waiting", "live == IF ~newer"),
+        ("halt on a lagging view", "IF waiting THEN 0", "IF waiting THEN 3"),
+        ("refuse instead of waiting", "fixed.generation THEN 1 ELSE 0", "fixed.generation THEN 1 ELSE 3"),
+        ("resume after supersession", "cold == IF newer THEN 3", "cold == IF newer THEN 1"),
+        ("retain the installation block as target", "IF live = 1 THEN cursor", "IF live = 1 THEN writer"),
+        ("lose durable evidence on supersession", "IF live = 3 THEN seen.generation", "IF live = 3 THEN 0"),
+        ("publish while waiting", "IF cold = 1 THEN 1", "IF cold # 3 THEN 1"),
+    )),
+    "RecoveryNodeTrace": ("RecoveryRace", "NodeOrder", (
+        ("follow the unfinalized tip", "fin == b[depth+1]", "fin == b[4]"),
+        ("stay on the orphan", "fin == b[depth+1]", "fin == a[depth+1]"),
+        ("halt one observation late", "ELSE IF fin.generation > 0", "ELSE IF installed > 0"),
+        ("replace the first halt", r"worker.phase = 3 \/ sec", "sec"),
+        ("force adjacent recovery", "!.evidence = fin.generation", "!.evidence = 1"),
+        ("move the target on halt", "!.phase = 3,", "!.phase = 3, !.pin = depth,"),
+        ("lose the target on a missing header", "!.read = 2,", "!.read = 2, !.tip = 0,"),
+        ("pause while catching up", "IF worker.phase = 1 THEN", "IF TRUE THEN"),
+        ("retry a second early", "sec + 30", "sec + 29"),
+        ("skip the due retry", "sec < worker.retry", "sec <= worker.retry"),
+        ("never leave Ready", "IF fin.tip = 0 THEN 1 ELSE 2,", "1,"),
+        ("resume an obsolete home", "fin.generation > 0 THEN 3", "fin.generation > 0 THEN 1"),
+        ("reuse an existing installation", "generation > installed", "generation >= installed"),
+        ("forget the retained cut", "Record(fin).start", "0"),
+    )),
     "RecoveryReorgTrace": ("RecoveryRace", "ForkOrder", (
         ("forget a proof on the shared prefix", "a[4].generation = 0", "FALSE"),
         ("discard a proof after invalidation only", "h.tip = 4 -> 5", "h.tip = 4 \\/ h.nonce = 1 -> 5"),
@@ -651,6 +761,8 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryLagTrace": "WF_lagVars(LagNext)",
+    "RecoveryNodeTrace": "WF_nodeVars(NodeNext)",
     "RecoveryReorgTrace": "WF_vars(Next)",
     "FinalReorgTrace": "WF_viewVars(ViewNext)",
     "SnapshotReorgTrace": "WF_scanVars(ScanNext)",
@@ -675,6 +787,14 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryLagTrace":
+        yield "never install at R", r"\/ Install", r"\/ FALSE"
+        yield "keep both readers apart", r"\/ CatchUp", r"\/ FALSE"
+        yield "skip the final retry", "Len(attempts) < 3", "Len(attempts) < 2"
+    if module == "RecoveryNodeTrace":
+        yield "never select B", r"\/ Select \/ Finalize", r"\/ FALSE \/ Finalize"
+        yield "stop polling at B2", "sec < 32", "sec < 4"
+        yield "skip the retry boundary", "sec < 32", "sec < 31"
     if module == "RecoveryReorgTrace":
         yield "never select the sibling", r"\/ Select \/ Finalize", r"\/ FALSE \/ Finalize"
         yield "stop at the first finalized block", "depth < 3", "depth < 1"
@@ -776,6 +896,35 @@ def counterexample(code, output):
             and any(line.startswith("State 1: ") for line in lines))
 
 
+def check_exports(module, scenario, output):
+    """Verify the clean baseline and that its validator detects every omission."""
+    row, validate = BASELINES[module]
+    traces = check.parse_traces(output, row)
+    validate(traces)
+
+    def require_rejection(incomplete, omission):
+        try:
+            validate(incomplete)
+        except SystemExit as error:
+            if error.code not in (None, 0):
+                return
+        raise SystemExit(f"{module} {scenario} baseline accepted missing {omission}")
+
+    # Number the distinct histories deterministically, independent of TLC print order.
+    for i, rows in enumerate(sorted(traces), 1):
+        others = traces - {rows}
+        require_rejection(others, f"history {i}")
+        numbered = all(getattr(r, "step", None) == n for n, r in enumerate(rows, 1))
+        for j in range(len(rows)):
+            shortened = rows[:j] + rows[j + 1:]
+            omission = f"history {i}, observation {j + 1}"
+            require_rejection(others | {shortened}, omission)
+            # A missing sample before numbering leaves no gap in the step column.
+            if numbered and j + 1 < len(rows):
+                renumbered = rows[:j] + tuple(r._replace(step=r.step - 1) for r in rows[j + 1:])
+                require_rejection(others | {renumbered}, omission + " with renumbered steps")
+
+
 def probe(jar, module, scenario, invariant=None, change=None):
     with check.trace_run(jar, scenario, module, None) as (root, command):
         label = "baseline"
@@ -798,8 +947,7 @@ def probe(jar, module, scenario, invariant=None, change=None):
                          f"got exit {result.returncode}\n{detail}")
     if change is None:
         check.require_temporal(module, result.stdout)
-        row, validate = BASELINES[module]
-        validate(check.parse_traces(result.stdout, row))
+        check_exports(module, scenario, result.stdout)
     if invariant is None:
         label += f" {scenario}"
     print(module, label, "->", goal, flush=True)
@@ -810,7 +958,7 @@ def main():
     parser.add_argument("jar", type=Path)
     parser.add_argument("--module", choices=SUITES)
     parser.add_argument("--exports-only", action="store_true",
-                        help="check the complete input grids without changing any rules")
+                        help="check the input grids and rejection of missing histories and observations")
     args = parser.parse_args()
     jar = args.jar.resolve(strict=True)
 

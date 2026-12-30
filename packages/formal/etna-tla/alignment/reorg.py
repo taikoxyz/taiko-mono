@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 
 import final_reorg
 import peer_pool
+import recovery_lag
+import recovery_node
 import recovery_reorg
 import resubmit
 import snapshot_reorg
@@ -77,6 +79,8 @@ def sources():
     files = ("reorg.py", "testdata/" + GO_TEST, MODULE + ".cfg", MODULE + ".tla",
              "final_reorg.py", "final_reorg.rs", "fork_rpc.rs", "final_anchor.rs",
              final_reorg.MODULE + ".cfg", final_reorg.MODULE + ".tla",
+             "recovery_lag.py", "recovery_lag.rs", recovery_lag.MODULE + ".cfg", recovery_lag.MODULE + ".tla",
+             "recovery_node.py", "recovery_node.rs", recovery_node.MODULE + ".cfg", recovery_node.MODULE + ".tla",
              "recovery_reorg.py", "recovery_reorg.rs", "recovery_work.rs", "testdata/" + recovery_reorg.GO_TEST,
              recovery_reorg.MODULE + ".cfg", recovery_reorg.MODULE + ".tla",
              "snapshot_reorg.py", "snapshot_reorg.rs", "testdata/" + snapshot_reorg.GO_TEST,
@@ -118,8 +122,13 @@ def main():
         replay(jar, directory, captures, fixtures, traces=args.traces)
         shutil.copy2(directory / "peer.test", fixtures.parent / "fork.test")
         snapshot_reorg.replay(jar, client, executable, traces=args.traces)
-        final_reorg.replay(jar, client, executable, pin, traces=args.traces)
-        recovery_reorg.replay(jar, client, executable, traces=args.traces)
+        views = final_reorg.replay(jar, client, executable, traces=args.traces)
+        forks = recovery_reorg.replay(jar, client, executable, traces=args.traces)
+        nodes = stage(Path(temp) / "nodes", pin)
+        snapshot_reorg.stage_nodes(nodes, client / "crates/lander")
+        final_reorg.anchors(nodes, views, traces=args.traces)
+        recovery_node.replay(jar, nodes, forks, traces=args.traces)
+        recovery_lag.replay(jar, nodes, forks, traces=args.traces)
     if sources() != start:
         raise SystemExit("L1 branch comparison inputs changed during the run")
 

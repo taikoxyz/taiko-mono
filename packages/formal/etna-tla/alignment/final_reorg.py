@@ -1,17 +1,10 @@
 """Compare the latest landing with the node's view at each finalized header."""
 
-import json
-import os
-import shutil
 from collections import namedtuple
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from check import HERE, changed, run, tlc
-from client import stage
-from publication import parse
+from check import changed, tlc
 from restart import compare
-from snapshot_reorg import SCENARIO, run_fork
+from snapshot_reorg import SCENARIO, run_fork, run_node
 from wait import index as by_input
 
 MODULE = "FinalReorgTrace"
@@ -69,36 +62,14 @@ def check_anchors(model, histories):
                 raise SystemExit(f"Anchor confirmation mismatch. Expected {want}, got {got}")
 
 
-def anchors(pin, lander, model, *, traces):
-    # Use a separate archive. The unit module needs the private read_anchor
-    # helper in app::finalize, and receives only schedules and the geth inputs.
-    with TemporaryDirectory() as root:
-        client = stage(Path(root), pin)
-        workspace = client / "crates/abci"
-        app = workspace / "src/app"
-        for name in ("fork_rpc.rs", "final_anchor.rs"):
-            shutil.copyfile(HERE / name, app / name)
-        with (app / "finalize.rs").open("a") as source:
-            source.write('\n#[cfg(test)]\n#[path = "final_anchor.rs"]\nmod final_anchor;\n')
-        shutil.copy2(lander / "fork.test", workspace / "fork.test")
-        shutil.copytree(lander / "pool-fixtures", workspace / "pool-fixtures")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("ETNA_")}
-        env.update(ETNA_FINAL_ANCHOR=json.dumps(sorted(model)))
-        env.setdefault("CARGO_PROFILE_TEST_DEBUG", "0")
-        env.setdefault("CARGO_INCREMENTAL", "0")
-        output = run(["cargo", "test", "--offline", "--locked", "-p", "abci", "--lib",
-                      "app::finalize::final_anchor::follow", "--", "--exact", "--ignored",
-                      "--show-output"], client, env=env, timeout=1200)
-        histories = parse(output, workspace.resolve(), AnchorRow)
-        check_anchors(model, histories)
-        if traces:
-            for line in output.splitlines():
-                if line.startswith("ETNA "):
-                    print("final_anchor::follow", line)
-        print(f"ABCI confirmations: {len(histories)} histories, {sum(map(len, histories))} confirmation observations")
+def anchors(client, model, *, traces):
+    histories = run_node(client, "finalize::final_anchor::follow", AnchorRow, traces,
+                         ETNA_FINAL_ANCHOR=sorted(model))
+    check_anchors(model, histories)
+    print(f"ABCI confirmations: {len(histories)} histories, {sum(map(len, histories))} confirmation observations")
 
 
-def replay(jar, client, executable, pin, *, traces=False):
+def replay(jar, client, executable, *, traces=False):
     model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
     case = "snapshot_reorg::final_reorg::"
     native = index(run_fork(client, executable, case + "native", Row, traces), NATIVE)
@@ -108,4 +79,4 @@ def replay(jar, client, executable, pin, *, traces=False):
     compare(jar, SCENARIO, MODULE, Row, {k: model[k] for k in DRIVEN}, driven,
             native, controls, False, peer="geth finality", control_batch=108,
             control_key=lambda t: t[0][:6])
-    anchors(pin, client / "crates/lander", model, traces=traces)
+    return model

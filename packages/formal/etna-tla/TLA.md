@@ -1747,6 +1747,117 @@ responses and proof completion. It never reverts a finalized block,
 launches a supervisor, signs a vote or executes the first new L2 block.
 Weak fairness covers completion of this finite schedule only.
 
+#### When does the old node notice a recovery?
+
+A lander can exit on A. A generation-zero node watching its own
+[finalized L1 view](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L476)
+keeps running until it actually reads a superseding generation. A
+temporary read failure [preserves the last result](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522).
+The [30-second interval](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L27-L29)
+is a client choice. It applies [after a match](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L149).
+A node still catching up tries again on its next tick.
+
+Run [the second command](#can-a-proof-survive-an-l1-reorg) and find
+`recovery_node::` rows. [The projection](alignment/RecoveryNodeTrace.tla)
+adds one input to each [fork plan](#can-a-recovery-disappear-before-finality).
+Set it to 1 to withhold the running worker's finalized header once
+at second 1, or 0 to return it. The local app has committed only height 0.
+Compare `[0,2,6,1]` with `[2,2,6,1]`. Both switch to B, where two recoveries
+succeed at the same retained L2 height. A call with the old nonce fails
+in between.
+
+| Second | Finalized view | Matched at 0                        | Catching up to 2             | Offline generation-zero home |
+| -----: | -------------- | ----------------------------------- | ---------------------------- | ---------------------------- |
+|      0 | P on A, G0     | Ready                               | Catching up                  | Resumes                      |
+|      1 | P on B, G0     | Missing header, keeps match         | Missing header, keeps target | Resumes                      |
+|      2 | B1, G1         | No read                             | Halts and records G1         | Refuses to start             |
+|      3 | B2, G1         | No read                             | Stopped                      | Refuses to start             |
+|      4 | B3, G2         | No read                             | Stopped, evidence still G1   | Refuses to start             |
+|     30 | B3, G2         | Ready with the previous match       | Stopped                      | Refuses to start             |
+|     31 | B3, G2         | First successful retry, halts on G2 | Stopped                      | Refuses to start             |
+
+[The Rust test](alignment/recovery_node.rs) keeps the running and offline
+homes separate. Each new generation gets its own empty directory.
+
+- The [worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/server.rs#L254-L280)
+  runs on a paused Tokio clock. The test checks every tick until halt or
+  second 31, including the RPC log between samples. It compares the
+  internal status with the serialized `/status` reply on success.
+  A failing worker cannot answer another query. The test reads its actual
+  target before returning the error, checks the halt callback and durable
+  evidence, then attempts to reopen the same home.
+- The offline home calls [`App::open`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L176-L217)
+  at each sample with an available L1 reader. A superseded home
+  [refuses to start](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L247-L269),
+  withdraws the published start and records no fatal evidence.
+- At each new finalized generation an empty home installs its start.
+  The test checks the saved state, fallback keys, validators, genesis
+  document and first match at the retained height. The old Comet hash
+  remains in the landing record. The new app has no previous Comet block.
+
+For a control, keep the missing read and change B to plan 3. In
+`[0,2,3,1]` the landing advances the checkpoint to 4 but the recovery
+fails. The retry at second 31 moves the worker from `Ready` to
+`CatchingUp` without a halt.
+
+The workers in all 84 pairs end in the same phase. Their last targets
+can differ. In `[0,2,4,0]` the worker learns of the landing at height 4
+and halts on G1 at second 4. In `[0,2,4,1]` it misses the landing and
+halts on G1 at second 31 with its last target still at 0. In both runs
+the [fresh installation](alignment/recovery_node.rs) retains block 4
+and publishes a genesis with initial height 5. The old worker's target
+does not determine where the new generation starts.
+
+After the four inputs, each [row](alignment/recovery_node.py) gives
+`event checkpoint generation phase depth target read evidence offline installed cut`.
+The event indexes the seven rows above. The first two outputs after it
+describe the chain. Depth and target describe the worker's last L1 pin
+above P and its L2 height. Phase and offline use 1 for ready, 2 for
+catching up and 3 for halt or refusal respectively. Read is 0 for
+none, 1 for success and 2 for the missing header. Evidence records the
+first superseding generation observed by the worker. Installed and cut
+describe a new installation at this sample. An installed generation of
+0 means no installation, even when 0 is a valid cut.
+
+#### What if the L1 reader is behind the recovery block?
+
+A recovered home can be ahead of its new L1 reader. The node waits
+[below the block that wrote its generation](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L215-L234).
+The [fixture](alignment/recovery_lag.rs) executes the same signed inputs
+on two private geth instances and checks the hashes for P and every block
+of A and B. Each instance selects B and advances finality in order.
+Changing readers never moves a finalized header on either chain.
+
+Look for `recovery_lag::` in the same output. The inputs are
+`prefix old new writer behind release`. The last three values are L1
+depths above P. In `[2,9,12,2,1,3]` the first reader installs G1 at B2.
+The second reader has finalized only B1. The [same startup attempt](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L207-L225)
+reads B1 at 0 and 100 ms and has no published start. Before the next
+[retry](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L631-L653)
+at 300 ms, advance the second reader.
+
+| Release | Reopening the saved G1 home   | Already open G1 app before its first match |
+| ------- | ----------------------------- | ------------------------------------------ |
+| B2      | Republishes original genesis  | Matches G1 at the retained height          |
+| B3      | Refuses without marking fatal | Records the superseding G2 and halts       |
+
+[The model](alignment/RecoveryLagTrace.tla) orders two waits and one
+retry. Rust checks the startup times and the anchor proof request on
+each attempt. It calls the running app's refresh directly at those
+three points. The one-second worker timer belongs to the previous test.
+Each [row](alignment/recovery_lag.py) appends
+`event stored cut depth generation phase target evidence cold published`.
+The two pairs describe the installed home and the second reader.
+Phase and cold use 0 for acquiring or waiting, 1 for ready and 3 for
+halt or refusal. Target gives the matched L1 depth, evidence the
+superseding generation and published the cold home's start flag.
+
+Both tests use captured L2 headers with `MockEngine`, local stores and
+a controlled L1 schedule. They exercise no live EL sync, validator
+signing or supervisor. A retained `Ready` result describes the last
+match. These checks establish no bound on detection with competing
+requests, continued outages or a different polling schedule.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

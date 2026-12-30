@@ -3,7 +3,7 @@
 import json
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import check
 import sensitivity
@@ -31,7 +31,8 @@ class SensitivityTest(unittest.TestCase):
                           "PendingTrace": 5, "CollectionTrace": 3, "ReferenceTrace": 5,
                           "ThreeLanderTrace": 5, "ResubmitTrace": 8, "PeerPoolTrace": 4,
                           "PeerHeadTrace": 3, "ReorgTrace": 4, "LanderReorgTrace": 5,
-                          "SnapshotReorgTrace": 4, "FinalReorgTrace": 4, "RecoveryReorgTrace": 4}
+                          "SnapshotReorgTrace": 4, "FinalReorgTrace": 4, "RecoveryReorgTrace": 4,
+                          "RecoveryNodeTrace": 4, "RecoveryLagTrace": 4}
                 self.assertEqual(len(changes), counts.get(module, 1))
                 for i, (_, old, new) in enumerate(changes):
                     mutated = edit(source, old, new)
@@ -113,6 +114,36 @@ class SensitivityTest(unittest.TestCase):
             with self.subTest(module=module), self.assertRaises(SystemExit):
                 validate([])
 
+    def test_baseline_needs_observations_beyond_the_input_grid(self):
+        from test_proposer import REPLAY, STOCK
+        from test_resume_chain import histories
+
+        # Keep every input and both overlap replies. A client observation
+        # can be indexed for comparison even if the TLC export must fail.
+        gap = sensitivity.peer_gap
+        peer = sensitivity.pruned_peer
+        rpc = sensitivity.anchor_rpc
+        resume = sensitivity.resume_chain
+        cases = {
+            "ProposerTrace": (sensitivity.proposer.index, [STOCK[::2], REPLAY]),
+            "ResumeChainTrace": (resume.index, [rows[:5] + rows[6:]
+                                                for rows in histories(resume.EXPORTED)]),
+            "PeerGapTrace": (gap.index, [(gap.Row(*key, 1, key[0], 1, *([0] * 9)),)
+                                         for key in gap.EXPORT]),
+            "PrunedPeerTrace": (peer.index, [
+                tuple(peer.Row(*key, 4, key[0], source, *([0] * 12)) for source in (1, 2))
+                for key in peer.INPUTS]),
+            "AnchorRpcTrace": (rpc.histories, [
+                tuple(rpc.Row(mode, i, 1, reply, 0, 0, 0, 0, 0)
+                      for i, reply in enumerate(replies, 1))
+                for mode, replies in rpc.DRIVEN.items()]),
+        }
+        for module, (index, logs) in cases.items():
+            with self.subTest(module=module):
+                index(logs)
+                with self.assertRaises(SystemExit):
+                    sensitivity.BASELINES[module][1](logs)
+
     def test_archive_baseline_rejects_one_missing_schedule(self):
         from sensitivity import BASELINES
         row, validate = BASELINES["RemoteArchiveTrace"]
@@ -126,6 +157,80 @@ class SensitivityTest(unittest.TestCase):
             run.return_value.stdout = output
             with self.assertRaisesRegex(SystemExit, "Missing archive inputs"):
                 sensitivity.probe(Path("tools.jar"), "RemoteArchiveTrace", "Settlement")
+
+    def test_clean_export_exercises_the_validator_without_rerunning_tlc(self):
+        from test_proposer import REPLAY, STOCK
+
+        module = "ProposerTrace"
+        row, validate = sensitivity.BASELINES[module]
+        output = "".join(json.dumps("ETNA " + json.dumps(log)) + "\n" for log in (REPLAY, STOCK))
+        output += "Model checking completed. No error has been found."
+
+        def probe(callback):
+            with patch.dict(sensitivity.BASELINES, {module: (row, callback)}), \
+                    patch("sensitivity.subprocess.run") as run:
+                run.return_value.returncode = 0
+                run.return_value.stdout = output
+                sensitivity.probe(Path("tools.jar"), module, "ProposerRestore")
+            run.assert_called_once()
+
+        checked = Mock(wraps=validate)
+        probe(checked)
+        self.assertEqual(checked.call_args_list[0].args, ({STOCK, REPLAY},))
+        self.assertEqual(checked.call_count, 1 + 2 + len(STOCK) + len(REPLAY))
+        with self.assertRaisesRegex(SystemExit, "ProposerTrace ProposerRestore.*history 1"):
+            probe(lambda logs: None)
+        with self.assertRaisesRegex(SystemExit, "history 1.*observation 2"):
+            probe(sensitivity.proposer.index)
+
+        with self.assertRaisesRegex(ValueError, "unexpected failure"):
+            probe(Mock(side_effect=[None, ValueError("unexpected failure")]))
+        with self.assertRaisesRegex(SystemExit, "accepted missing history 1"):
+            probe(Mock(side_effect=[None, SystemExit(0)]))
+
+    def test_renumbered_rpc_omissions_cannot_hide_behind_consecutive_steps(self):
+        from test_anchor_rpc import fixture
+
+        rows = fixture()
+        module = "AnchorRpcTrace"
+        rpc = sensitivity.anchor_rpc
+        row, validate = sensitivity.BASELINES[module]
+        output = json.dumps("ETNA " + json.dumps(rows))
+        with patch.dict(rpc.DRIVEN, {1: (4,)}, clear=True):
+            checked = Mock(wraps=validate)
+            with patch.dict(sensitivity.BASELINES, {module: (row, checked)}):
+                sensitivity.check_exports(module, "Anchor", output)
+            self.assertEqual(checked.call_count, 2 + len(rows) + len(rows) - 1)
+            # Keep the reopen check, but require only consecutive RPC numbers.
+            def loose(logs):
+                for trace in rpc.histories(logs).values():
+                    if trace[-1].event != 8:
+                        raise SystemExit("missing reopen")
+
+            with patch.dict(sensitivity.BASELINES, {module: (row, loose)}), \
+                    self.assertRaisesRegex(SystemExit, "observation 1.*renumbered"):
+                sensitivity.check_exports(module, "Anchor", output)
+
+    def test_reference_baseline_requires_initial_check_and_settlement_before_idle(self):
+        from test_reference import history
+
+        ref = sensitivity.reference
+        key = (8190, 1, 2)
+        first, settled, idle = history(key)
+        others = []
+        for case in ref.GRID - {key}:
+            start, _, end = history(case)
+            receipt, outcome = (0, 2) if case[2] == 4 else (1, 3)
+            others.append((start._replace(receipt=receipt, outcome=outcome, checkpoint=4),
+                           end._replace(step=2)))
+        others.extend(ref.changed(history(case), 0, receipt=3) for case in ref.CROSSINGS)
+        validate = sensitivity.BASELINES["ReferenceTrace"][1]
+        validate([*others, (first, settled, idle)])
+        for active in (first, settled):
+            logs = [*others, (active._replace(step=1), idle._replace(step=2))]
+            ref.group(logs)
+            with self.subTest(active=active), self.assertRaises(SystemExit):
+                validate(logs)
 
     def test_exports_only_invokes_each_baseline_once(self):
         with patch("sys.argv", ["sensitivity.py", __file__, "--exports-only"]), \

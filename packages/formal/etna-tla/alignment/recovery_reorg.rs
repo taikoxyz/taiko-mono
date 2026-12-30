@@ -154,6 +154,10 @@ impl History {
         };
         let keys = [key(1)?, key(2)?];
         let request = json!([p, calls(&meta, p, a, keys)?, calls(&meta, p, b, keys)?]);
+        // Rebuild these branches in a separate ABCI process from the same
+        // signed inputs. The new process must read its own finalized state.
+        let path = format!("pool-fixtures/{p}-2/recovery-{a}-{b}.json");
+        serde_json::to_writer(std::fs::File::create_new(path)?, &request)?;
         let fork: Branches = serde_json::from_value(bridge.lock().unwrap().exchange(&request)?)?;
         let parent = &fork.parent;
         ensure!(

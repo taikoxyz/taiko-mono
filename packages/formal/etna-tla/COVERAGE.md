@@ -410,6 +410,8 @@ latest checkpoint while the app's finalized cut stays fixed. Start with
 | [Snapshot across a switch](alignment/snapshot_reorg.py)        |                  72 / 144 |                             72 / 144 |                             1,038 |
 | [Latest and finalized headers](alignment/final_reorg.py)       |                   10 / 36 |                              10 / 36 |                               324 |
 | [Recovery and genesis](alignment/recovery_reorg.py)            |                  42 / 210 |                             42 / 210 |                             3,780 |
+| [Worker and restart](alignment/recovery_node.py)               |                  84 / 588 |                             84 / 588 |                             6,468 |
+| [Second L1 reader](alignment/recovery_lag.py)                  |                   24 / 72 |                              24 / 72 |                               720 |
 
 The two directions use disjoint inputs. The driver supplies only
 schedules to the implementation. For reverse replay the fixtures
@@ -452,6 +454,25 @@ both columns.
   list suffices. Another 54 need the state at the record's block.
   The other 24 need an earlier event. Each of those 24 also runs once
   with the event missing and again after it returns.
+- [The running node](TLA.md#when-does-the-old-node-notice-a-recovery)
+  uses the same 84 forks, with and without one missing header.
+  Of 168 histories, 132 end with a durable halt, 24 with the app
+  catching up and 12 with a match. Of the 48 workers still reporting
+  `Ready` at second 30, 33 halt on the next read, three begin catching
+  up and 12 stay ready. Six of the 33 first observe generation 2.
+  Separate homes exercise 516
+  refusals without fatal evidence and 156 new installations.
+- [Two L1 readers](TLA.md#what-if-the-l1-reader-is-behind-the-recovery-block)
+  select the same fork. One reader is still behind the recovery block
+  when the app reopens. All 48 histories wait twice. In 42 the original
+  genesis returns to the start directory. In six the next read sees a
+  newer generation. Startup refuses and a separate running app halts.
+
+The last two rows count node schedules on existing forks. Their
+1,320 observations cover the default revision and
+`c1f07d3a0c1c638aad52ca936ce857081436be29`. They use the real ABCI
+application with a mock execution engine and a paused clock. They
+do not measure signing behavior or time to recover on a live network.
 
 To repeat the first four comparisons at the other tested revisions, use
 `--revision` with one of the following commits.
@@ -590,12 +611,25 @@ baseline schedules as in CI, add `--exports-only`.
 python3 alignment/sensitivity.py "$TLA2TOOLS_JAR"
 ```
 
-Each baseline must complete and export the full set of schedules required
-by its comparison runner. This catches a transition that becomes impossible
-even when every remaining history satisfies the invariant. The runner then changes
-one rule in a fresh copy, without constraining the search to observed
-client histories. It requires TLC to report the named invariant violation.
-A syntax error, a timeout or a different violation fails the check.
+Each baseline must export the full set of schedules. The input grid
+alone can miss a dropped observation. For example, removing the last
+RPC record leaves every scheduled reply in place but hides whether the
+app reopens. Removing a paid failure can make a retry look like the
+first submission.
+
+CI checks the clean export first. It then removes each history and
+each observation in turn and requires the validator to reject the
+result. For a consecutive, one-based `step` column, CI also repeats
+each nonterminal deletion with the remaining steps renumbered.
+The 46 exports exercise 893 history deletions, 5,013 row deletions and
+189 renumbered deletions. These checks reuse the same TLC output.
+They cover single omissions. Client runs separately compare the full
+observations in both directions.
+
+For the local rule checks the runner changes one rule in a fresh copy
+without constraining the search to observed client histories. It requires
+TLC to report the named invariant violation. A syntax error, a timeout
+or a different violation fails the check.
 
 | Module               | Changes | Example                                      | Expected invariant |
 | -------------------- | ------: | -------------------------------------------- | ------------------ |
@@ -620,6 +654,8 @@ A syntax error, a timeout or a different violation fails the check.
 | SnapshotReorgTrace   |      10 | Keep a checkpoint from an interrupted read   | `ScanOrder`        |
 | FinalReorgTrace      |      10 | Confirm a delayed landing at B1              | `ViewOrder`        |
 | RecoveryReorgTrace   |      18 | Reverse recovery and a same-block key update | `ForkOrder`        |
+| RecoveryNodeTrace    |      14 | Delay a retry while catching up              | `NodeOrder`        |
+| RecoveryLagTrace     |      10 | Refuse a home before reaching its recovery   | `LagOrder`         |
 | PeerHeadTrace        |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace        |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -642,14 +678,14 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 375 changes exercise 42 projections. The 44 baseline runs include
+These 399 changes exercise 44 projections. The 46 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 71 additional progress checks. Twenty-one remove weak fairness
-across 19 trace modules, including both replay policies. The other 50 keep
+There are 79 additional progress checks. Twenty-three remove weak fairness
+across 21 trace modules, including both replay policies. The other 56 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -675,7 +711,9 @@ Thirteen reorg probes disable execution or selection of B, the explicit
 offer, runner rechecks, proof requests, the idle poll, a fresh
 snapshot, finalization of the prefix or B, or the last comparison.
 Three recovery probes prevent branch selection, stop after finalizing
-B1 or skip the final observation.
+B1 or skip the final observation. Three node probes prevent selection,
+stop the worker at B2 or omit the retry at second 31. Three probes
+for the lagging reader prevent installation, catch-up or the final retry.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

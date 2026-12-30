@@ -44,6 +44,7 @@ pub(super) struct Geth {
     output: BufReader<ChildStdout>,
     pub(super) calls: Vec<(Value, Value)>,
     pub(super) switch: Option<usize>,
+    pub(super) fail_finalized: bool,
 }
 
 impl Drop for Geth {
@@ -77,6 +78,7 @@ impl Geth {
             child,
             calls: Vec::new(),
             switch: None,
+            fail_finalized: false,
         })
     }
 
@@ -144,6 +146,13 @@ impl Geth {
         ensure!(req.is_object(), "expected a single RPC");
         let mut reply = self.exchange(&req)?;
         ensure!(req["id"] == reply["id"], "unexpected reply");
+        if self.fail_finalized &&
+            req["method"] == "eth_getBlockByNumber" &&
+            req["params"][0] == "finalized"
+        {
+            ensure!(reply["result"]["hash"].is_string(), "no finalized header to withhold");
+            reply["result"] = Value::Null;
+        }
         if omit_logs && req["method"] == "eth_getLogs" {
             // Only the control transport omits history. The Go side already
             // checked the real response against canonical receipts.
