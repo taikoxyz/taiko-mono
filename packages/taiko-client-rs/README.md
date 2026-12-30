@@ -449,11 +449,11 @@ node's built-in parameters. `InitChain` refuses a genesis that differs from eith
 Stock CometBFT signs with one key. A fallback key holder therefore runs one validator instance per
 fallback key: CometBFT, the app and alethia-reth, each set up as below. Keep every instance online
 and following the chain, also while the candidate set signs. One exit can drop the candidate's total
-stake below `minTotalStake` at the next candidate snapshot, at most 128 blocks later, and the
-fallback key set signs from two blocks after that. A failed block-start call hands it the chain two
-blocks later. A key can sign then only if its own instance has caught up. If a third or more of the
-fallback keys cannot sign, consensus halts until enough of them return or governance recovery
-replaces them.
+stake below `minTotalStake` at the next candidate snapshot, normally at most 128 blocks later, and
+the fallback key set signs from two blocks after that. A failed block-start call also hands it the
+chain two blocks later, and leaves a due snapshot to the next call that succeeds. A key can sign
+then only if its own instance has caught up. If a third or more of the fallback keys cannot sign,
+consensus halts until enough of them return or governance recovery replaces them.
 
 1. **Build the tool.** The image holds `/app/etna-comet`, which contains stock CometBFT v0.40.1. On a
    host with Go 1.27.2, `just comet` writes it to `target/etna-comet/`.

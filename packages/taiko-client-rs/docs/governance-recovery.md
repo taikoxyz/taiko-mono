@@ -138,8 +138,9 @@ them.
 The DAO also lists every outstanding `setFallbackKeys` and `setMinTotalStake` authorization, because
 `recover` does not invalidate them (RECOV-8.1-7). If one would undo the keys or the threshold that
 this recovery relies on, execute it before the recovery sets its own values, or make it
-unexecutable. If neither is possible in time, prepare a proposal that restores those values, and
-execute it right after the old authorization has executed.
+unexecutable. If neither is possible in time, prepare a proposal that restores those values and that
+can execute only after the old authorization has, and execute it right after that. A block whose
+anchor falls between the two can still select a set without quorum and halt consensus again.
 
 The genesis document the app publishes ([step 3](#3-start-the-app)) fixes the generation keys
 that sign c+1 and c+2: its `validators`, each at power 1. The holder of a generation key runs its
