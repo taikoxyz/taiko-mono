@@ -161,7 +161,7 @@
   .bytes { display: flex; font-family: var(--font-mono); font-size: .82em; text-align: center; }
   .bytes div { padding: .55em .3em; border: 1px solid var(--fg); min-width: 0; }
   .bytes div + div { border-left: 0; }
-  .bytes .b1 { flex: 1.4; } .bytes .b6 { flex: 6; }
+  .bytes .b1 { flex: 1.4; } .bytes .b6 { flex: 6; } .bytes .b16 { flex: 8; }
   .bytes .hl { background: var(--etna-soft); }
   .cap { font-size: .8em; color: var(--muted); margin-top: .45em; }
   .cap code { overflow-wrap: anywhere; }
@@ -211,7 +211,7 @@
   /* Slide numbers */
   .deck { counter-reset: s; }
   .slide { counter-increment: s; }
-  .src .n::after { content: counter(s) " / " var(--total, "43"); }
+  .src .n::after { content: counter(s) " / " var(--total, "42"); }
 
   /* Added components for the long version */
   .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.1em 1.8em; }
@@ -237,14 +237,15 @@
   .arrow { align-self: center; color: var(--muted); font-size: 1.1em; }
   .meter { display: flex; height: 2.1em; border: 1px solid var(--fg); border-radius: 3px; overflow: hidden; font-size: .82em; }
   .meter div { display: flex; align-items: center; padding-inline: .7em; white-space: nowrap; min-width: 0; }
-  .meter .m1 { flex: 900; background: var(--etna-soft); }
-  .meter .m2 { flex: 2700; background: var(--code-bg); }
+  .meter .m1 { flex: 975; padding: 0; background: var(--etna); }
+  .meter .m2 { flex: 150225; background: var(--code-bg); }
   .parts { display: grid; grid-auto-flow: column; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(4, auto); gap: 0 2.6em; }
   .parts a { display: block; padding: .6em 0; border-top: 1px solid var(--line); color: inherit; text-decoration: none; }
   .parts a:hover b { color: var(--etna); }
   .parts b { display: block; font-family: var(--font-display); font-weight: 600; }
   .parts span { font-size: .9em; color: var(--muted); }
   .cells { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .cells.two { grid-template-columns: 1fr 1fr; }
   .cells > div { border: 1px solid var(--fg); padding: .7em .8em; min-width: 0; }
   .cells > div + div { border-left: 0; }
   .cells b { display: block; font-family: var(--font-mono); font-size: .95em; margin-bottom: .3em; }
@@ -300,12 +301,12 @@
         <p class="kicker">Taiko protocol · design briefing</p>
         <h1>Etna for based-rollup engineers</h1>
       </div>
-      <p class="lede">What changes when transaction ordering moves from Ethereum to a staked committee, and Ethereum keeps data availability, proof verification and settlement.</p>
+      <p class="lede">What changes when transaction ordering moves from Ethereum to a committee staked on L2, and Ethereum keeps data availability, proof verification and settlement.</p>
       <div class="legend">
         <span class="b"><i></i>Today: the based design (Shasta and Unzen)</span>
         <span class="e"><i></i>Etna: PoS + ZK, with anchorless blocks</span>
       </div>
-      <p class="note">Source: <code>packages/protocol/docs/etna</code> on taiko-mono main at <code>5c281b2</code>. This deck covers the design in the spec, not implementation status. The Etna fork is not scheduled.</p>
+      <p class="note">Source: <code>packages/protocol/docs/etna</code> on taiko-mono main at <code>5de603ed9</code>. This deck covers the design in the spec, not implementation status. The Etna fork is not scheduled.</p>
     </div>
   </section>
 
@@ -316,14 +317,14 @@
         <h2>Ethereum stops sequencing and keeps settling</h2>
       </header>
       <div class="body">
-        <blockquote>A committee of TAIKO stakers produces blocks with stock CometBFT and finalizes them instantly; anyone can land a proven batch on L1, and funds on L1 recognize only landed checkpoints.</blockquote>
+        <blockquote>A committee that stakes TAIKO on L2 produces and finalizes blocks with stock CometBFT. While its stake is below a threshold the DAO sets, the DAO's fallback keys do so instead. Anyone can land a proven batch on L1, and funds on L1 recognize only landed checkpoints.</blockquote>
         <div class="shifts">
           <div class="hd"></div><div class="hd b">Today</div><div class="hd e">Etna</div>
-          <div class="k">Ordering</div><div class="from">L1 inclusion of proposals</div><div class="to">A staked committee running stock CometBFT</div>
+          <div class="k">Ordering</div><div class="from">L1 inclusion of proposals</div><div class="to">Stock CometBFT, run by the committee or the fallback keys</div>
           <div class="k">Finality</div><div class="from">One notion, tied to L1</div><div class="to">Two: committed in seconds, landed on L1 later</div>
-          <div class="k">Settlement</div><div class="from"><code>prove</code> finalizes proposals, with bonds and a proving window</div><div class="to"><code>land</code>: permissionless, two proofs, no bonds, no reward</div>
+          <div class="k">Settlement</div><div class="from"><code>prove</code>, with bonds and a proving window</div><div class="to"><code>land</code>: permissionless, two proofs, no bonds, no reward</div>
           <div class="k">Anchoring</div><div class="from"><code>anchorV4</code> runs as transaction 0</div><div class="to">The block header commits to the L1 anchor</div>
-          <div class="k">Trust</div><div class="from">L1 ordering and liveness</div><div class="to">An online, honest supermajority, and the DAO for recovery</div>
+          <div class="k">Trust</div><div class="from">L1 ordering and liveness</div><div class="to">An honest, online supermajority, and the DAO</div>
         </div>
       </div>
       <footer class="src"><span>SPEC.md, opening summary and section 1</span><span class="n"></span></footer>
@@ -340,12 +341,11 @@
         <div class="parts">
           <a href="#ordering"><b>1 · Sequencing and blocks</b><span>Who orders, the engine, the header, the envelope, the validity rules</span></a>
           <a href="#anchorless"><b>2 · Anchoring and the bridge</b><span>No anchor transaction, EIP-4788, upgrade order on L2</span></a>
-          <a href="#registry"><b>3 · Staking and committees</b><span>The registry, bond lifecycle, selection, slashing</span></a>
-          <a href="#finality"><b>4 · Settlement</b><span>Finality, <code>land</code>, the grid, proofs, data, back-pressure</span></a>
-          <a href="#fi-submit"><b>5 · Forced inclusion</b><span>The queue, and how the proof enforces it</span></a>
-          <a href="#stops"><b>6 · Halts, recovery and upgrades</b><span>Pauses, governance recovery, generations, rule upgrades</span></a>
-          <a href="#trust"><b>7 · Nodes</b><span>Trust from L1, guarded signing, three ways to start</span></a>
-          <a href="#params"><b>8 · Reference</b><span>Parameters, trade-offs, known limits, the switch</span></a>
+          <a href="#staking"><b>3 · Staking and committees</b><span>The L2 staking contract, missed signatures, who signs, slashing</span></a>
+          <a href="#finality"><b>4 · Settlement</b><span>Finality, <code>land</code>, leaves, proofs, data, back-pressure</span></a>
+          <a href="#stops"><b>5 · Halts, recovery and upgrades</b><span>Pauses, governance recovery, generations, rule upgrades</span></a>
+          <a href="#trust"><b>6 · Nodes</b><span>Trust from L1, when a validator gets its key, three ways to start</span></a>
+          <a href="#params"><b>7 · Reference</b><span>Parameters, trade-offs, known limits, the switch</span></a>
         </div>
       </div>
       <footer class="src"><span>Each slide names its spec section in the footer</span><span class="n"></span></footer>
@@ -360,15 +360,15 @@
       </header>
       <div class="body">
         <div class="grid3">
-          <div class="mini"><h3>Execution</h3><p>The same EVM on alethia-reth, with EIP-4396 base fees and zk gas recorded in <code>difficulty</code>, as in Unzen.</p></div>
-          <div class="mini"><h3>Proof rule</h3><p>Two proofs per settlement, at least one ZK, through the same <code>ZkRequiredVerifier</code> contract as today.</p></div>
+          <div class="mini"><h3>Execution</h3><p>alethia-reth runs the EVM, and EIP-4396 sets base fees. The EVM rules themselves move to Amsterdam.</p></div>
+          <div class="mini"><h3>Proof rule</h3><p>Two proofs per settlement, at least one ZK, through the same <code>ZkRequiredVerifier</code> contract as Unzen, in an instance of its own.</p></div>
           <div class="mini"><h3>Data availability</h3><p>Block data goes to L1 in blobs, using Unzen's blob encoding.</p></div>
           <div class="mini"><h3>Bridge model</h3><p>L1 holds L2 checkpoints in the SignalService. L2 verifies L1 storage proofs against an L1 state root.</p></div>
-          <div class="mini"><h3>Forced inclusion</h3><p>Still a paid queue on the Inbox, with a fee that grows with the backlog.</p></div>
-          <div class="mini"><h3>Governance</h3><p>The DAO owns the upgradeable proxies. Block numbers continue: Etna's first block is S + 1.</p></div>
+          <div class="mini"><h3>Block numbers</h3><p>Numbering continues. Etna's first block is S + 1, and a CometBFT height is the L2 block number.</p></div>
+          <div class="mini"><h3>Governance</h3><p>The DAO owns the upgradeable proxies on L1. Its execution address on L2 owns the staking contract.</p></div>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md sections 1, 3.1, 5.2 and 6.2</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 1, 3.1, 4.1, 5.2 and 6.2</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -379,13 +379,15 @@
         <h2>The security model in one slide</h2>
       </header>
       <div class="body">
-        <div class="grid3">
+        <div class="grid4">
           <div class="mini"><h3>Funds</h3><p>L1 recognizes only landed checkpoints, each with two proofs. A fully malicious committee cannot take funds on L1.</p></div>
           <div class="mini"><h3>Finality</h3><p>A commit is final while Byzantine voting power stays below 1/3. Governance recovery can discard blocks above the latest checkpoint.</p></div>
-          <div class="mini"><h3>Liveness</h3><p>Needs more than 2/3 of voting power online, L1 finalizing, and landings continuing.</p></div>
-          <div class="mini"><h3>Censorship resistance</h3><p>A due forced inclusion must be included or legally skipped, or the block cannot be proven. There is no wall-clock deadline.</p></div>
-          <div class="mini"><h3>Upgrade trust</h3><p>The Inbox, registry, L1 SignalService and Bridge are DAO-owned proxies. An upgrade can bypass any rule in the spec.</p></div>
-          <div class="mini"><h3>Proof assumptions</h3><p>Verifier soundness is assumed. So is completeness: every valid block must be provable, or settlement stalls.</p></div>
+          <div class="mini"><h3>Liveness</h3><p>Needs more than 2/3 of the signing set's power online, L1 finalizing, and landings continuing.</p></div>
+          <div class="mini"><h3>Censorship</h3><p>Proposers choose the transactions. A valid chain can omit one forever. Etna has no forced inclusion.</p></div>
+          <div class="mini"><h3>Fallback keys</h3><p>While they sign, the chain runs on keys the DAO chose. No stake backs them.</p></div>
+          <div class="mini"><h3>Stake token</h3><p>The stake is bridged TAIKO. Anyone who mints unbacked L2 TAIKO can buy seats with it, or bridge it to L1 through a valid landing.</p></div>
+          <div class="mini"><h3>Upgrade trust</h3><p>The Inbox, L1 SignalService, L1 Bridge and L2 staking contract are DAO-owned proxies. An upgrade can bypass any rule in the spec.</p></div>
+          <div class="mini"><h3>Proof assumptions</h3><p>Verifier soundness is assumed. So is completeness: every valid block must be provable.</p></div>
         </div>
         <p class="note">Target: Stage 0. Stage 1 is not a goal for now. Out of scope: PoS issuance rewards.</p>
       </div>
@@ -406,22 +408,23 @@
             <ul class="pts">
               <li>A proposer posts a proposal with blobs to the L1 Inbox by calling <code>propose</code>.</li>
               <li>L1 inclusion fixes the order. Every node derives the same L2 blocks from L1 data.</li>
-              <li>Preconfirmations are layered on top, through whitelisted preconfers and a lookahead.</li>
+              <li>Preconfirmations are layered on top, by whitelisted preconfers.</li>
             </ul>
           </div>
           <div class="etna col-rule">
             <div class="tag">Etna</div>
             <ul class="pts">
               <li>The spec calls it "a PoS-sequenced validity rollup, not a based rollup".</li>
-              <li>A committee of TAIKO stakers runs stock CometBFT v0.40.1. The engine is not forked.</li>
+              <li>A committee that stakes TAIKO on L2 runs stock CometBFT v0.40.1. The engine is not forked.</li>
+              <li>While the committee's total stake is below <code>minTotalStake</code>, the DAO's fallback keys sign instead.</li>
               <li>CometBFT's mempool is off. Transactions travel over the EL's devp2p and the proposer's EL picks them.</li>
-              <li>Each CometBFT block carries one envelope. Its height is the EL block number. The target interval is about 4 s.</li>
+              <li>Each CometBFT block carries one envelope. The target interval is about 4 s.</li>
               <li>Ethereum provides blobs for data, proof verification, settlement and the bridge's anchor.</li>
             </ul>
           </div>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md sections 1 and 3.1 · IInbox.sol (Shasta)</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 1, 3.1 and 4.3 · IInbox.sol (Shasta)</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -479,7 +482,7 @@
               <line x1="442" y1="210" x2="462" y2="210" class="arr" marker-end="url(#ah1)"/>
               <rect x="464" y="180" width="160" height="60" rx="3" class="box"/>
               <text x="544" y="206" text-anchor="middle" class="t1">Lander batches</text>
-              <text x="544" y="225" text-anchor="middle" class="t2">up to a grid point</text>
+              <text x="544" y="225" text-anchor="middle" class="t2">up to any height</text>
               <line x1="624" y1="210" x2="644" y2="210" class="arr" marker-end="url(#ah1)"/>
               <rect x="646" y="180" width="160" height="60" rx="3" class="box-l1"/>
               <text x="726" y="206" text-anchor="middle" class="t1">land</text>
@@ -511,19 +514,20 @@
           <div>
             <div class="tag">Off chain</div>
             <ul class="pts">
-              <li><strong>Validator.</strong> Stakes TAIKO and registers a key. Runs CometBFT, the ABCI application, alethia-reth, its own L1 node and an external signer.</li>
-              <li><strong>Full node.</strong> The same stack without a registered key. Validates every block.</li>
+              <li><strong>Validator.</strong> Stakes TAIKO on L2. Runs CometBFT, the application, alethia-reth and its own L1 node.</li>
+              <li><strong>Fallback key holder.</strong> Holds keys the DAO sets in the Inbox. Runs one validator instance per key, always online.</li>
+              <li><strong>Full node.</strong> The same stack without a signing key. Validates every block after its start.</li>
               <li><strong>EL-only backend.</strong> An EL that imports only landed blocks, for RPC and indexing.</li>
               <li><strong>Lander.</strong> Permissionless. Builds batches, obtains two proofs and calls <code>land</code>.</li>
               <li><strong>Prover.</strong> Produces the two proofs for a batch.</li>
             </ul>
           </div>
           <div class="col-rule">
-            <div class="tag">On L1</div>
+            <div class="tag">On chain</div>
             <ul class="pts">
-              <li><strong>EtnaInbox.</strong> Genesis parameters, <code>land</code>, checkpoints, the forced-inclusion queue and its fees, the rules schedule, and <code>recover</code>.</li>
-              <li><strong>EtnaStakingRegistry.</strong> Stake, top-ups, exits, withdrawals, double-sign slashing and DAO forfeiture.</li>
-              <li><strong>SignalService.</strong> Stores the checkpoints the Inbox writes, so the bridge can verify L2 to L1 messages.</li>
+              <li><strong>EtnaInbox, on L1.</strong> Genesis parameters, <code>land</code>, checkpoints, the fallback keys, <code>minTotalStake</code>, the rules schedule, and <code>recover</code>.</li>
+              <li><strong>SignalService, on L1.</strong> Stores the checkpoints the Inbox writes, so the bridge can verify L2 to L1 messages.</li>
+              <li><strong>EtnaStaking, on L2.</strong> Stake, seats, exits, slashing and forfeiture. A call at the start of every block counts missed signatures and stores due snapshots.</li>
             </ul>
           </div>
         </div>
@@ -542,15 +546,15 @@
         <div class="cols">
           <ul class="pts">
             <li>CometBFT v0.40.1 runs in its own process and drives the application over an ABCI++ socket. Proposer selection, timeouts and locking are stock.</li>
-            <li>Keys are <code>secp256k1eth</code>. Sign-bytes are hashed with keccak256, and the validator address is an Ethereum address, so L1 can check any vote with <code>ecrecover</code>.</li>
+            <li>Keys are <code>secp256k1eth</code>. Sign-bytes are hashed with keccak256, and the validator address is an Ethereum address, so a contract can check any vote with <code>ecrecover</code>.</li>
             <li>The chain id binds the deployment and the recovery generation.</li>
             <li>Consensus starts at S + 1. Each block's <code>Data.Txs</code> holds exactly one item, the envelope.</li>
           </ul>
           <ul class="pts">
             <li><code>app_hash</code> is the hash of the executed EL block. The transaction result is a fixed value, and consensus parameters are never updated.</li>
-            <li>CometBFT evidence enters blocks as usual, but the application does not punish on it. Slashing happens only on L1.</li>
+            <li>Every block has an empty evidence list. Double signing is slashed only through the staking contract on L2.</li>
             <li>Proposer-based timestamps are not enabled. Block time is BFT time.</li>
-            <li>The block interval comes from <code>timeout_commit</code>: about 4 s, sized for roughly 128 validators.</li>
+            <li>The block interval comes from <code>timeout_commit</code>: about 4 s, assuming no more than roughly 128 validators.</li>
           </ul>
         </div>
       </div>
@@ -569,23 +573,24 @@
           <div>
             <div class="tag">Calls</div>
             <ul class="pts">
-              <li><code>engine_forkchoiceUpdatedV3</code>, <code>engine_getPayloadV5</code> and <code>engine_newPayloadV4</code>, plus the pinned EL's extensions for a given transaction list and a byte limit.</li>
-              <li>The proposer builds with the derived header values. Other nodes recompute the header and require <code>newPayload</code> to return VALID.</li>
-              <li>The EL's <code>finalized</code> block is the last checkpoint shown by the anchor.</li>
+              <li><code>engine_forkchoiceUpdatedV4</code>, <code>engine_getPayloadV6</code> and <code>engine_newPayloadV5</code>, plus the pinned EL's extensions for a given transaction list, a byte limit and the 29-byte <code>extraData</code>.</li>
+              <li>The proposer builds with the derived header values. Other nodes rebuild the block from its transaction list and require <code>newPayload</code> to return VALID.</li>
+              <li>The EL's <code>finalized</code> block is the last checkpoint proven by the anchor.</li>
             </ul>
           </div>
           <div class="col-rule">
-            <div class="tag">zk gas and fees</div>
+            <div class="tag">Gas and fees</div>
             <ul class="pts">
-              <li>zk gas is a separate block budget, recorded in <code>difficulty</code>.</li>
-              <li>While building, a transaction that exceeds the zk budget is discarded whole and pays nothing.</li>
-              <li>Validation never discards. If any listed transaction exceeds the budget, the whole block is invalid.</li>
-              <li>Fees use ordinary EVM gas. All base fees and tips go to the block's beneficiary.</li>
+              <li>Blocks use Amsterdam rules. Execution gas and state gas are counted separately, and each total must fit the block gas limit.</li>
+              <li><code>difficulty</code> is zero. Etna has no zk gas budget.</li>
+              <li>Validation never drops a transaction. If any listed transaction is invalid, the whole block is invalid.</li>
+              <li>A reverted transaction stays in the block and pays. All base fees and tips go to the block's beneficiary.</li>
+              <li>Before the first transaction, the EL makes one call to the staking contract, with 40,000,000 gas of its own.</li>
             </ul>
           </div>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md sections 3.1, 3.4 and 9</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 3.1, 3.2, 3.4 and 9</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -601,15 +606,16 @@
           <table class="tbl">
             <thead><tr><th>Field</th><th>Value</th></tr></thead>
             <tbody>
-              <tr><td><code>number</code>, <code>parentHash</code></td><td>The height, and the hash of the committed parent</td></tr>
+              <tr><td><code>number</code>, <code>slotNumber</code>, <code>parentHash</code></td><td>The height, the height again, and the hash of the committed parent</td></tr>
               <tr><td><code>timestamp</code></td><td>max(parent timestamp + 1, BFT time rounded down, anchor timestamp)</td></tr>
               <tr><td><code>beneficiary</code></td><td>The proposer's choice. Not checked. It receives all base fees and tips of the block</td></tr>
-              <tr><td><code>extraData</code></td><td>13 bytes: 100, the generation, the anchor block number</td></tr>
+              <tr><td><code>extraData</code></td><td>29 bytes: 100, the generation, the anchor block number, the miss bitmap</td></tr>
               <tr><td><code>parentBeaconBlockRoot</code></td><td>The anchor's L1 state root</td></tr>
               <tr><td><code>gasLimit</code></td><td>A chain constant</td></tr>
               <tr><td><code>baseFeePerGas</code></td><td>EIP-4396 from the parent, clamped between the chain minimum and 1 gwei</td></tr>
               <tr><td><code>mixHash</code></td><td>Computed from the parent's <code>difficulty</code> and the height, with the Unzen formula</td></tr>
-              <tr><td><code>difficulty</code></td><td>The zk gas of the included transactions, checked by the EL</td></tr>
+              <tr><td><code>difficulty</code></td><td>Zero in every Etna block</td></tr>
+              <tr><td>Checked by the EL</td><td><code>stateRoot</code>, receipts, <code>gasUsed</code> and <code>blockAccessListHash</code></td></tr>
               <tr><td>Others</td><td>Empty withdrawals, zero blob gas, empty requests, empty ommers, zero nonce</td></tr>
             </tbody>
           </table>
@@ -626,16 +632,14 @@
         <h2>One envelope per block, private to the consensus network</h2>
       </header>
       <div class="body">
-        <p><code>envelope = 0x06 || rlp([block, anchor, committee, forced])</code></p>
-        <div class="cells">
+        <p><code>envelope = 0x06 || rlp([block, anchor])</code></p>
+        <div class="cells two">
           <div><b>block</b><span>The EL header and the ordered transactions. Always present.</span></div>
-          <div><b>anchor</b><span>The raw L1 header plus Inbox proofs. Present when the anchor moves, and in a generation's first block.</span></div>
-          <div><b>committee</b><span>The committee record, registry proofs and entries. Present only at an epoch's switch block.</span></div>
-          <div><b>forced</b><span>The queue entry's proof and the transaction. Present while the queue has an unconsumed entry.</span></div>
+          <div><b>anchor</b><span>The raw L1 header plus Inbox proofs. Present when the anchor moves, and in a generation's first block. Empty in every other block.</span></div>
         </div>
         <ul class="pts etna">
           <li>The CometBFT header commits to the envelope through <code>data_hash</code>. It never goes to L1.</li>
-          <li>The anchor witness proves five Inbox slots: the generation, the last checkpoint (two slots), the queue head and tail, and the rules schedule.</li>
+          <li>The anchor witness proves six Inbox slots: the generation, the last checkpoint (two slots), the hash of the fallback keys, <code>minTotalStake</code>, and the rules schedule.</li>
           <li>Decoding is strict and identical for nodes and guests. Any violation makes the proposal invalid.</li>
         </ul>
       </div>
@@ -647,25 +651,24 @@
     <div class="slide-in">
       <header>
         <p class="kicker">1 · Sequencing and blocks</p>
-        <h2>Nine validity rules, applied in order</h2>
+        <h2>Eight validity rules, applied in order</h2>
       </header>
       <div class="body">
         <div class="cols wide-left">
           <ol class="steps">
             <li>The height is the parent's plus one, and <code>parentHash</code> links.</li>
-            <li>The anchor witness is present when required, and verifies.</li>
-            <li>The anchor does not regress and is not before the generation's L1 origin.</li>
+            <li>The anchor witness is present exactly when required, and verifies.</li>
+            <li>The anchor does not regress and is not before the generation's L1 start block.</li>
             <li>The chain id recomputed from <code>extraData</code>'s generation matches this chain.</li>
             <li>Back-pressure: the height is at most U past the checkpoint the anchor proves.</li>
-            <li>A committee witness appears only at a switch block.</li>
-            <li>The header matches field by field; the anchor is fresh.</li>
-            <li>The forced-inclusion rules hold.</li>
+            <li>The miss bitmap marks the seats of the validators whose precommit is missing from the parent's commit.</li>
+            <li>The header matches field by field, and the anchor is fresh.</li>
             <li>The EL's <code>newPayload</code> returns VALID for the full list.</li>
           </ol>
           <div class="etna">
             <ul class="pts">
               <li>ProcessProposal and FinalizeBlock apply the same rules.</li>
-              <li>The execution block is at most 124,000 bytes uncompressed, so each block fits in one blob.</li>
+              <li>The block item is at most 124,000 bytes uncompressed, so each block fits in one blob.</li>
               <li>If more than 2/3 of malicious power decides an invalid block, honest nodes halt for safety, and only governance recovery fixes it.</li>
               <li>These are the rules of the block's ruleset, which its anchor selects.</li>
             </ul>
@@ -688,7 +691,7 @@
             <div class="tag">Today</div>
             <ul class="pts">
               <li><code>anchorV4</code> runs as transaction 0 of every block, sent by the golden touch address with a fixed-k signature.</li>
-              <li>It saves the L1 checkpoint into the L2 SignalService.</li>
+              <li>It saves an L1 checkpoint into the L2 SignalService whenever the anchor moves.</li>
               <li>Execution engines, block-shape rules and the guests all carry special cases for it.</li>
             </ul>
           </div>
@@ -696,12 +699,12 @@
             <div class="tag">Etna</div>
             <ul class="pts">
               <li>The header commits to the anchor. <code>parentBeaconBlockRoot</code> holds the L1 block's state root, and <code>extraData</code> holds its number.</li>
-              <li>The standard EIP-4788 call records the root under the L2 timestamp. No Taiko-specific system call is added.</li>
-              <li>The only Taiko-specific execution rule left is header validation.</li>
+              <li>The standard EIP-4788 call records the root under the L2 timestamp. Anchoring adds no Taiko-specific system call.</li>
+              <li>The last field of <code>extraData</code> is not about anchoring. It is the input of the staking call.</li>
             </ul>
             <div style="margin-top:1em">
-              <div class="bytes"><div class="b1">100</div><div class="b6">generation · 6 bytes</div><div class="b6 hl">anchor block number · 6 bytes</div></div>
-              <p class="cap"><code>extraData</code>, 13 bytes. The first byte is the base-fee sharing percentage and is always 100.</p>
+              <div class="bytes"><div class="b1">100</div><div class="b6">generation · 6</div><div class="b6 hl">anchor · 6</div><div class="b16">miss bitmap · 16</div></div>
+              <p class="cap"><code>extraData</code>, 29 bytes. The first byte is the base-fee sharing percentage and is always 100.</p>
             </div>
           </div>
         </div>
@@ -720,18 +723,19 @@
         <div class="cols">
           <ul class="pts">
             <li>A block either carries an anchor witness or inherits its parent's anchor.</li>
-            <li>The proposer picks the later of the parent's anchor and its own L1 <code>finalized</code> block.</li>
-            <li>Validators check with their own L1 node that the anchor header is canonical and finalized.</li>
-            <li>Freshness is judged against the candidate block's timestamp: <code>timestamp − anchor.timestamp ≤ maxAnchorAge</code>. A locked block proposed again in a later round stays valid.</li>
+            <li>The proposer keeps the parent's anchor, except at heights that are multiples of 64, in a generation's first block, and when that anchor is too old or fails back-pressure. Then it normally takes its own L1 <code>finalized</code> block.</li>
+            <li>That interval is a proposer rule, not a validity rule. In normal operation the anchor moves about once per L1 epoch.</li>
+            <li>Validators check with their own L1 node that a new anchor header is canonical and finalized.</li>
           </ul>
           <ul class="pts">
+            <li>Freshness is judged against the candidate block's timestamp: <code>timestamp − anchor.timestamp ≤ maxAnchorAge</code>. A locked block proposed again in a later round stays valid.</li>
             <li>L1 headers are read by position: only <code>parentHash</code>, <code>stateRoot</code>, <code>number</code> and <code>timestamp</code>. Fields an L1 fork appends are accepted without an upgrade.</li>
             <li>When the anchor moves, a node compares the checkpoint it proves with its own chain, and rejects a mismatch.</li>
             <li>No usable anchor, no block. If L1 stops finalizing, L2 pauses until an anchor is fresh enough again.</li>
           </ul>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md sections 3.3 and 3.4</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 3.3, 3.4 and 12</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -746,24 +750,25 @@
           <div>
             <div class="tag">L1 to L2</div>
             <ul class="pts">
-              <li><code>SignalServiceL2</code> asks the <code>Anchor</code> for the root. From the fork on, the <code>Anchor</code> reads EIP-4788 by L2 timestamp.</li>
-              <li>A proof sets <code>blockId</code> to an L2 timestamp and <code>rootHash</code> to that block's <code>parentBeaconBlockRoot</code>.</li>
+              <li>L1 and L2 run the same SignalService code. The L2 one resolves an L1 state root itself, from a checkpoint it holds or from EIP-4788.</li>
+              <li>An EIP-4788 proof sets <code>blockId</code> to an L2 timestamp and <code>rootHash</code> to that block's <code>parentBeaconBlockRoot</code>.</li>
               <li>An entry stays readable for at least 8,191 s, about 2.3 hours. A newer L1 root proves everything an older one did.</li>
-              <li>No new checkpoints are saved on L2 after the fork.</li>
+              <li>L2 saves no checkpoint in an Etna block. The ones the upgraded contract saved before the fork stay usable.</li>
             </ul>
           </div>
           <div class="col-rule">
             <div class="tag">L2 to L1</div>
             <ul class="pts">
-              <li><code>land</code> writes the height, block hash and state root into the L1 SignalService.</li>
+              <li><code>land</code> writes a checkpoint to the L1 SignalService, which stores the state root under the height.</li>
               <li>Withdrawals use that checkpoint directly, with no extra root, delay or veto.</li>
               <li>A message therefore waits for a landing. The operating target is one landing every 20 minutes.</li>
-              <li><code>land</code> is not affected by pause. If both proof systems fail, losses are contained by pausing the SignalService and Bridge.</li>
+              <li>Neither side caches received signals. Every proof is checked against a root, and an empty proof is rejected.</li>
+              <li><code>land</code> is not affected by pause. If both proof systems fail, losses are contained by pausing the L1 SignalService and Bridge.</li>
             </ul>
           </div>
         </div>
       </div>
-      <footer class="src"><span>ANCHORLESS.md sections 4 and 5 · SPEC.md sections 1 and 6.2</span><span class="n"></span></footer>
+      <footer class="src"><span>ANCHORLESS.md sections 4 and 5 · SPEC.md sections 1, 6.2 and 8</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -778,16 +783,17 @@
           <ol class="steps">
             <li>Every execution engine makes the EIP-4788 and EIP-2935 calls identically when building and importing. This ships without a fork.</li>
             <li>Deploy EIP-2935, then EIP-4788, on L2. A new network puts both in genesis.</li>
-            <li>Guests learn to read both layouts of the L2 SignalService.</li>
-            <li>One DAO proposal trusts the new guest images and upgrades the L2 <code>Anchor</code> and SignalService in one batch.</li>
-            <li>Relayers and the bridge UI switch to proofs keyed by L2 timestamp.</li>
+            <li>The Unzen guests learn to take an inherited checkpoint from the parent block's anchor transaction. L1 trusts the new images before any SignalService upgrade.</li>
+            <li>One L2 message upgrades the L2 SignalService. The <code>Anchor</code> is not upgraded.</li>
+            <li>Relayers and the bridge UI ship proofs keyed by L2 timestamp.</li>
             <li>The switch itself.</li>
           </ol>
           <div class="etna">
             <ul class="pts">
-              <li>The <code>anchorV4</code> gate is required. The golden touch key is public, so without the gate anyone could save a forged checkpoint in the first anchorless block.</li>
-              <li><code>SignalServiceL2</code> uses a new storage namespace. Old L2 checkpoints and cached signals become unreadable, and must never be revived by a rollback.</li>
-              <li>If EIP-4788 has no code at the fork, uncached L1 to L2 proofs fail closed.</li>
+              <li>The L2 SignalService must refuse checkpoints from the fork on. The golden touch key is public, so otherwise anyone could save a forged checkpoint in the first anchorless block.</li>
+              <li>It recognizes an Etna block by the block's own nonzero EIP-4788 root. No L2 contract holds the fork time.</li>
+              <li>The upgrade uses a new storage namespace. Checkpoints saved before it become unreadable, and must never be revived by a rollback.</li>
+              <li>If EIP-4788 has no code yet, the upgrade message reverts and can be retried.</li>
             </ul>
           </div>
         </div>
@@ -796,25 +802,27 @@
     </div>
   </section>
 
-  <section class="slide" id="registry" tabindex="-1">
+  <section class="slide" id="staking" tabindex="-1">
     <div class="slide-in">
       <header>
         <p class="kicker">3 · Staking and committees</p>
-        <h2>The staking registry lives on L1</h2>
+        <h2>The staking contract lives on L2</h2>
       </header>
       <div class="body etna">
         <div class="cols">
           <ul class="pts">
+            <li><code>EtnaStaking</code> holds TAIKO that stakers first bridge from L1.</li>
             <li><code>register(publicKey, amount, popSig)</code> needs at least <code>minStake</code>. The key is a 33-byte compressed secp256k1 key.</li>
-            <li>The proof of possession binds the L1 chain id, the registry and the sender. A key can be registered once, ever.</li>
+            <li>The proof of possession binds the L2 chain id, the staking contract and the sender. A key can be registered once, ever.</li>
             <li>The owner is the sender and cannot change. Keys cannot be rotated in place: exit, withdraw, register again.</li>
-            <li>The registry fixes the Inbox address at deployment.</li>
+            <li>If the DAO sets a <code>registrar</code>, only keys it allows can take a seat.</li>
           </ul>
           <ul class="pts">
-            <li>There are 4,096 slots. Bond ids count up and are never reused.</li>
-            <li>A registration takes the slot with the smallest balance and must stake more than it. A bond already there is displaced: it loses the slot and exits, but keeps its funds until withdrawal.</li>
-            <li>Top-ups are owner-only and delayed. One may be pending at a time.</li>
-            <li>Every L1 block that changes a slot ends with a checkpoint of the entries root. Nodes verify snapshots against it.</li>
+            <li>There are at most 128 seats. A bond takes the lowest empty seat, in the order the calls execute, whatever its stake.</li>
+            <li>No bond displaces another. If every seat is taken, the call reverts.</li>
+            <li>Top-ups are owner-only and join the bond at once. They change voting power at the next candidate snapshot.</li>
+            <li>A bond that falls below <code>minStake</code> loses its seat but does not exit. A top-up can take a seat again.</li>
+            <li>The DAO's execution address on L2 can upgrade the contract, change <code>minStake</code> and forfeit a bond.</li>
           </ul>
         </div>
       </div>
@@ -830,22 +838,52 @@
       </header>
       <div class="body">
         <div class="flowrow">
-          <div class="chip"><b>register</b><span>stake and key</span></div><span class="arrow" aria-hidden="true">→</span>
-          <div class="chip"><b>active</b><span>after <code>activationDelay</code></span></div><span class="arrow" aria-hidden="true">→</span>
-          <div class="chip"><b>requestExit</b><span>takes effect after <code>exitDelay</code></span></div><span class="arrow" aria-hidden="true">→</span>
-          <div class="chip hl"><b>confirmExit</b><span>needs a landing</span></div><span class="arrow" aria-hidden="true">→</span>
+          <div class="chip"><b>register</b><span>stake, key and seat</span></div><span class="arrow" aria-hidden="true">→</span>
+          <div class="chip"><b>snapshot</b><span>normally within 128 blocks</span></div><span class="arrow" aria-hidden="true">→</span>
+          <div class="chip hl"><b>sign</b><span>from two blocks after the snapshot</span></div><span class="arrow" aria-hidden="true">→</span>
+          <div class="chip"><b>requestExit</b><span>releases the seat at once</span></div><span class="arrow" aria-hidden="true">→</span>
           <div class="chip"><b>wait</b><span><code>withdrawalDelay</code></span></div><span class="arrow" aria-hidden="true">→</span>
-          <div class="chip"><b>withdraw</b><span>owner only</span></div>
+          <div class="chip"><b>withdraw</b><span>owner takes what is left</span></div>
         </div>
         <ul class="pts etna">
-          <li>All delays count L1 blocks.</li>
-          <li><code>confirmExit</code> succeeds only when the committee that signed a landed block was selected after the exit took effect. The evidence window starts there, so a long halt cannot use it up in advance.</li>
-          <li><code>withdrawalDelay</code> is no shorter than the double-sign evidence window. The suggestion is at least 7 days.</li>
-          <li>An exit only ever moves earlier, through slashing, forfeiture, displacement or a recovery exclusion.</li>
-          <li>A bond stays slashable until it is withdrawn. If the Inbox cannot land, exits cannot be confirmed without a governance upgrade.</li>
+          <li>All delays count L2 blocks, so they do not run while the chain is halted.</li>
+          <li>After an exit, the key can stay in the signing set for up to 129 more blocks. Its validator must keep signing until then.</li>
+          <li><code>withdrawalDelay</code> is at least U + 128 + 1 blocks plus an evidence window. With a 7-day window that is about 14 days at 4 s per block.</li>
+          <li>That length lets a checkpoint cover the bond's last block before the evidence window starts to count.</li>
+          <li>Once set, an exit only ever moves earlier, through slashing or forfeiture. A bond stays slashable until it is withdrawn.</li>
         </ul>
       </div>
-      <footer class="src"><span>SPEC.md sections 4.1 and 12</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 4.1 and 4.2</span><span class="n"></span></footer>
+    </div>
+  </section>
+
+  <section class="slide" id="missed" tabindex="-1">
+    <div class="slide-in">
+      <header>
+        <p class="kicker">3 · Staking and committees</p>
+        <h2>Missed signatures are penalized automatically</h2>
+        <p class="lede">At the start of every block, the EL calls <code>onBlockStart(generation, missBitmap)</code> on the staking contract.</p>
+      </header>
+      <div class="body">
+        <div class="cols wide-left">
+          <ol class="steps">
+            <li><strong>Count.</strong> A seat marked in the bitmap gets one more miss. An unmarked seat goes back to zero.</li>
+            <li><strong>Penalize.</strong> At every multiple of <code>missLimit</code>, the bond loses <code>missSlashBps</code> of its stake.</li>
+            <li><strong>Release.</strong> At <code>missReleaseLimit</code>, or when a penalty leaves it below <code>minStake</code>, the bond loses its seat. It does not exit.</li>
+            <li><strong>Store.</strong> At every multiple of 128 and in a generation's first block, the live seats become the new candidate snapshot.</li>
+          </ol>
+          <div class="etna">
+            <ul class="pts">
+              <li>Reference values: 21,600 misses (about a day) for 1%, and 64,800 (about three days) for the seat. That is at most three penalties.</li>
+              <li>Only consecutive misses count. One precommit that reaches a commit resets the count.</li>
+              <li>An honest validator that cannot sign, or signs too late, is counted like an offline one.</li>
+              <li>A halt produces no blocks, so it penalizes nobody.</li>
+              <li>If the call fails, the block stays valid and no count changes. A due snapshot waits for the next call that succeeds, and the fallback keys sign two blocks later.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <footer class="src"><span>SPEC.md sections 3.2, 4.2, 11 and 12</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -853,32 +891,32 @@
     <div class="slide-in">
       <header>
         <p class="kicker">3 · Staking and committees</p>
-        <h2>One selection rule, driven only by L1 state</h2>
+        <h2>Each block decides who signs two blocks later</h2>
       </header>
       <div class="body">
         <div class="cols wide-left">
           <div>
             <ol class="steps">
-              <li>Verify the complete entries and root of the latest registry checkpoint at the snapshot.</li>
-              <li>Keep entries that are active, not exited, and hold at least <code>max(s_min, vp_unit)</code>.</li>
-              <li>Sort by stake, largest first, with a fixed key hash as tie-break. Take the first <code>n_max</code>.</li>
-              <li>Voting power is stake divided by <code>vp_unit</code>, rounded down. The total must fit CometBFT's cap.</li>
+              <li>Read the candidate from block H's state: the stored snapshot, with each member's key and power. Power is stake divided by <code>vp_unit</code>, rounded down.</li>
+              <li>The candidate is usable if H's own <code>onBlockStart</code> succeeded, it has 1 to 128 valid keys within CometBFT's power cap, and its total stake reaches <code>minTotalStake</code>.</li>
+              <li>If it is usable, it signs H + 2.</li>
+              <li>If it is not, the fallback keys sign H + 2, each with power 1.</li>
             </ol>
-            <p class="cap" style="margin-top:.8em">The same rule selects committee 0, every rotation and every recovery.</p>
+            <p class="cap" style="margin-top:.8em">The fallback keys in the generation record always sign a generation's first two blocks.</p>
           </div>
           <div class="etna">
-            <div class="tag">Rotation</div>
+            <div class="tag">What the DAO controls</div>
             <ul class="pts">
-              <li>An epoch is L blocks. Epoch t starts at height H(t) = 1 + t·L. The suggested L is 900.</li>
-              <li>The switch block is H(t) − 2. It carries the committee witness, and its FinalizeBlock returns the updates.</li>
-              <li>CometBFT applies updates two heights later, so the new committee signs from H(t).</li>
-              <li>The snapshot is the later of two L1 blocks: the anchor of D(t) = H(t) − 3 and the generation's origin block. When D(t) ≤ S it is the origin block alone.</li>
-              <li>There is no limit on power change per rotation and no automatic eviction for being offline.</li>
+              <li>The Inbox on L1 holds the fallback keys (1 to 128) and <code>minTotalStake</code>. Block H reads both through its anchor.</li>
+              <li>A change therefore applies once an anchor covers it.</li>
+              <li>Setting <code>minTotalStake</code> to 2<sup>256</sup> − 1 makes the fallback keys sign, whatever the L2 state says.</li>
+              <li>There is no gradual handover and no hysteresis. One snapshot can change any amount of power.</li>
+              <li>Fallback key holders must stay online and in sync, even while the committee signs.</li>
             </ul>
           </div>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md sections 4.2 and 4.3</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md section 4.3</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -886,15 +924,15 @@
     <div class="slide-in">
       <header>
         <p class="kicker">3 · Staking and committees</p>
-        <h2>Double signing is slashed on L1, by anyone</h2>
+        <h2>Double signing is slashed on L2, by anyone</h2>
       </header>
       <div class="body etna">
         <div class="cols">
           <div>
-            <div class="tag"><code>slashDoubleSign(bondId, voteA, voteB)</code></div>
+            <div class="tag"><code>slashDoubleSign(generation, voteA, voteB)</code></div>
             <ul class="pts">
               <li>Valid evidence is two votes of the same type, height, round and generation for different block ids.</li>
-              <li>The registry recomputes the chain id from its own deployment values, rebuilds CometBFT's sign-bytes, and requires both signatures to recover the bond's key.</li>
+              <li>The contract recomputes the chain id from its own deployment values and rebuilds CometBFT's sign-bytes. Both signatures must recover the same address, and that address identifies the bond.</li>
               <li>The caller cannot choose a chain id or an Inbox.</li>
               <li>Committee membership need not be proven. Only the key holder can produce the signatures.</li>
             </ul>
@@ -905,12 +943,13 @@
               <li>The whole principal is slashed. The reporter receives a bounty (suggested 10%) and the rest goes to a sink.</li>
               <li>Evidence from past generations stays admissible until withdrawal.</li>
               <li>Only same-round double signing is covered. Conflicting votes across rounds are not.</li>
-              <li>A slashed member keeps its voting power until a committee that excludes it takes effect.</li>
+              <li>The bond loses its seat at once, but keeps its power in the signing set until the next snapshot takes effect.</li>
+              <li>A report is an L2 transaction, so proposers can delay it. A fallback key has a stake to lose only if a bond uses the same key.</li>
             </ul>
           </div>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md sections 4.1 and 12</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 4.1, 4.3 and 12</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -918,16 +957,17 @@
     <div class="slide-in">
       <header>
         <p class="kicker">3 · Staking and committees</p>
-        <h2>Offline is a governance matter, and nobody is paid to stake</h2>
+        <h2>A halt is a governance matter, and nobody is paid to stake</h2>
       </header>
       <div class="body etna">
         <div class="cols">
           <div>
             <div class="tag">DAO responsibility forfeiture</div>
             <ul class="pts">
-              <li>Going offline or withholding signatures is not slashed automatically.</li>
-              <li>The DAO may call <code>forfeit</code> on a bond. It deducts a fixed share of the remaining principal, once per key, and forces an exit.</li>
-              <li>The registry checks authority, identity and expiry. It does not check that the attribution is right.</li>
+              <li>Withholding signatures long enough to halt the chain is not slashed automatically.</li>
+              <li>The DAO may call <code>forfeit(bondId, incidentId, validUntil)</code>. It deducts a fixed share of the remaining principal, once per bond, and forces an exit.</li>
+              <li>The call arrives on L2 as a governance message from L1, so it runs only while L2 produces blocks.</li>
+              <li>The contract checks authority, identity and expiry. It does not check that the attribution is right.</li>
               <li>There is no waiting or appeal period, and an unexecuted authorization cannot be revoked before it expires.</li>
             </ul>
           </div>
@@ -935,14 +975,14 @@
             <div class="tag">Money flows</div>
             <ul class="pts">
               <li>There is no PoS issuance. A proposer earns the base fees and tips of its own blocks.</li>
-              <li>Forced-inclusion fees stay in the Inbox. Anyone can sweep them to the DAO treasury.</li>
+              <li>Penalties, forfeitures and slashed stake go to <code>slashSink</code>, less the double-sign bounty.</li>
               <li>Landing earns nothing. Proving and landing costs are paid from DAO operating funds.</li>
-              <li>The minimum total stake comes from a capital target that is not pinned yet.</li>
+              <li><code>minTotalStake</code> comes from a capital target that is not pinned yet.</li>
             </ul>
           </div>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md sections 1, 4.4, 7.1 and 12, appendix C</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 1, 4.1, 4.2, 4.4, 11 and 12, appendix C</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -968,12 +1008,13 @@
             <ul class="pts">
               <li>Funds on L1 recognize only landed checkpoints. Even a fully malicious committee cannot take funds on L1.</li>
               <li>The spec's advice: exchanges and bridges should rely on checkpoints.</li>
+              <li>While the fallback keys sign, a commit rests on key holders the DAO chose, with no stake behind them.</li>
               <li>Today there is one notion. Order is fixed by L1 inclusion and finalized by <code>prove</code>.</li>
             </ul>
           </div>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md section 1</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 1 and 12</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -989,9 +1030,9 @@
             <ul class="pts">
               <li>Anyone can call it. It pays no protocol reward; landers are funded by the DAO.</li>
               <li>The proposer bond, liveness bond and proving window of today's Inbox are gone.</li>
-              <li>Two proofs, at least one of them ZK. This is the same <code>ZkRequiredVerifier</code> rule as today.</li>
+              <li>Two proofs, at least one of them ZK. This is the same <code>ZkRequiredVerifier</code> rule as in Unzen.</li>
               <li>One to six blobs carry every execution block in the range.</li>
-              <li>Landings end only on a grid of every K blocks, with K between 1 and 6.</li>
+              <li>A landing may end at any height above the checkpoint. Its range is at most <code>maxBatchBlocks</code> long.</li>
             </ul>
           </div>
           <figure>
@@ -1015,17 +1056,15 @@
                 <text x="40" y="166" text-anchor="middle" class="mono">p</text>
                 <text x="212.5" y="166" text-anchor="middle" class="mono">c</text>
                 <text x="500" y="166" text-anchor="middle" class="mono">h</text>
-                <text x="26" y="184" class="t2">proof origin</text>
+                <text x="26" y="184" class="t2">parent</text>
                 <text x="212.5" y="184" text-anchor="middle" class="t2">latest checkpoint</text>
                 <text x="514" y="184" text-anchor="end" class="t2">terminal height</text>
-                <path d="M385,152 V157 H442.5 V152" class="brk"/>
-                <text x="413.75" y="171" text-anchor="middle" class="t2">K blocks</text>
                 <path d="M212.5,204 V214 H500 V204" class="brk-e"/>
                 <text x="356" y="234" text-anchor="middle" class="flag">settled now: (c, h]</text>
                 <text x="110" y="214" text-anchor="middle" class="t2">already settled</text>
               </svg>
             </div>
-            <figcaption>A proof is made without knowing where c will be at execution. The transaction carries one leaf per grid point, so the contract can check the proof's chain at c and settle only the new part. A competitor landing first does not invalidate it.</figcaption>
+            <figcaption>A proof is made without knowing where c will be at execution. The transaction carries one leaf for every height between p and h, so the contract can check the proof's chain at c and settle only the new part. A competitor that lands first below h does not invalidate it.</figcaption>
           </figure>
         </div>
       </div>
@@ -1042,21 +1081,20 @@
       <div class="body">
         <div class="cols wide-left">
           <ol class="steps">
-            <li><strong>Range and grid.</strong> The origin p is at or below the checkpoint c, c is below h, and both ends are grid points.</li>
-            <li><strong>Origin.</strong> p has a retained landing record in the current generation.</li>
-            <li><strong>Leaves.</strong> One per grid point inside the range. If c is above p, the leaf at c equals the one from c's record.</li>
-            <li><strong>Queue head.</strong> It only advances, never past the tail, and by at most h − c.</li>
+            <li><strong>Range.</strong> The parent p is at or above the generation's start and at or below the checkpoint c. The terminal height h is above c and at most <code>maxBatchBlocks</code> past p.</li>
+            <li><strong>Parent.</strong> p has a landing record.</li>
+            <li><strong>Leaves.</strong> Exactly one for every height strictly between p and h. If c is above p, the leaf at c equals the one from c's record.</li>
             <li><strong>Reference and blobs.</strong> The reference block's hash is readable on chain; one to six blobs.</li>
             <li><strong>Proofs.</strong> Compute the cut hash, build the statement, verify both proofs.</li>
-            <li><strong>Update.</strong> Checkpoint, active committee snapshot, queue head, landing record and SignalService, atomically.</li>
+            <li><strong>Update.</strong> Checkpoint, landing record and SignalService, atomically.</li>
           </ol>
           <div class="etna">
             <ul class="pts">
               <li>All checks come before any state change. The leaf checks come before proof verification.</li>
               <li>If c has already reached h, the call reverts as already settled.</li>
-              <li>The new landing record's parent is the actual c, never the proof origin p.</li>
+              <li>The new landing record's parent is the actual c, never the proof's parent p.</li>
               <li>The reference hash comes from <code>blockhash</code> (256 blocks) or EIP-2935 (8,191 blocks).</li>
-              <li>On a switching network, the first landing also requires Unzen's own proof of the start block.</li>
+              <li>On a switching network, the start block S has a landing record of its own. A multisig writes it once, after Unzen's last proof.</li>
             </ul>
           </div>
         </div>
@@ -1065,11 +1103,11 @@
     </div>
   </section>
 
-  <section class="slide" id="grid" tabindex="-1">
+  <section class="slide" id="leaves" tabindex="-1">
     <div class="slide-in">
       <header>
         <p class="kicker">4 · Settlement</p>
-        <h2>Why landings end only at grid points</h2>
+        <h2>Why <code>land</code> carries a leaf for every height</h2>
       </header>
       <div class="body etna">
         <div class="cols">
@@ -1083,12 +1121,12 @@
             </ul>
           </div>
           <div class="col-rule">
-            <div class="tag">Why a grid, and how wide</div>
+            <div class="tag">Why every height, and what it costs</div>
             <ul class="pts">
-              <li>A proof is made without knowing c, so it must commit to every possible c. On a grid that list is short enough to carry in full.</li>
+              <li>A proof is made without knowing c, and any height between p and h can be c. So the proof commits to all of them.</li>
               <li>The contract does one hash and one indexed comparison. The guest builds no Merkle tree.</li>
-              <li>A grid segment must always fit one transaction. A block fits one blob and a transaction carries six, so K is at most 6.</li>
-              <li>A 300-block batch at K = 6 carries 49 leaves, 1,568 bytes of calldata.</li>
+              <li>A batch of B blocks carries B − 1 leaves. For 300 blocks that is 299 leaves, or 9,568 bytes. This is what bounds <code>maxBatchBlocks</code>.</li>
+              <li>In return, a single block can always be landed on its own, and recovery never discards a decided block that could still be proven and landed.</li>
             </ul>
           </div>
         </div>
@@ -1102,25 +1140,25 @@
       <header>
         <p class="kicker">4 · Settlement</p>
         <h2>Consensus moves inside the proof</h2>
-        <p class="lede">Today the guests prove derivation from L1 data plus execution. In Etna they must also prove that the committee decided each block.</p>
+        <p class="lede">Today the guests prove derivation from L1 data plus execution. In Etna they must also prove that the right validators decided each block.</p>
       </header>
       <div class="body etna">
         <div class="cols">
           <ul class="pts">
-            <li>Each commit carries more than 2/3 of the voting power of the right committee, under this generation's chain id.</li>
-            <li>That committee is derived from the L1 registry through storage proofs. The prover does not supply it.</li>
-            <li>CometBFT headers link from the origin to the terminal block, and each validator-set hash matches the schedule.</li>
-            <li>Each envelope matches its header, and its witnesses satisfy the block rules.</li>
+            <li>The commit of h, and of every block whose successor has a different signing set, carries more than 2/3 of the power under this generation's chain id. Hash links cover the other blocks.</li>
+            <li>The set that signs H + 2 follows from block H's L2 state, and from the <code>minTotalStake</code> and fallback keys that H's anchor proves. The generation record fixes the first two sets. The prover chooses none of them.</li>
+            <li>CometBFT headers link from the parent to the terminal block, and each validator-set hash matches.</li>
+            <li>Each envelope matches its header, and its witnesses satisfy the block rules, the miss bitmap included.</li>
           </ul>
           <ul class="pts">
-            <li>Execution runs from the origin's hash to the terminal hash and state root. An over-limit block is never shortened to a provable prefix.</li>
+            <li>Execution runs from the parent's hash to the terminal hash and state root. A proof of a shortened transaction list cannot stand in for the full one.</li>
             <li>The execution part equals the blob payload byte for byte, and the blobs match the transaction's blob hashes.</li>
-            <li>Forced inclusions are consumed exactly and in order.</li>
-            <li>Every L1 anchor lies on a header chain ending at the reference block.</li>
+            <li>Every anchor in the range lies on an L1 header chain ending at the reference block. No header on that chain is older than the generation's L1 start block.</li>
+            <li>Some stock CometBFT checks stay outside the proof, such as the <code>app_hash</code> comparison.</li>
           </ul>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md section 6.2, items 1 to 10</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 4.3 and 6.2</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -1128,26 +1166,26 @@
     <div class="slide-in">
       <header>
         <p class="kicker">4 · Settlement</p>
-        <h2>The statement: 23 words that both proofs sign off on</h2>
+        <h2>The statement: 15 words that both proofs sign off on</h2>
       </header>
       <div class="body">
-<pre class="code">cutLeaf(x) = keccak256(abi.encode(x, blockHash, cometHash, forcedHead, valStateHash))
+<pre class="code">cutLeaf(x) = keccak256(abi.encode(x, blockHash(x), cometHash(x)))
 
-cutHash    = keccak256(abi.encode(bytes32("ETNA_LAND_CUTS_V1"), generation, p, h,
-                                  keccak256(abi.encodePacked(leaves))))
+cutHash    = keccak256(abi.encodePacked(cutLeaf(p+1), …, cutLeaf(h-1)))
+
+configHash = keccak256(abi.encode(bytes32("ETNA_CONFIG_V1"), l2ChainId, staking, U))
 
 statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
-               l1ChainId, l2ChainId, inbox, registry, generation,
-               parentHeight, parentHash, parentCometHash, parentValStateHash,
-               committeeConfigHash,
-               lastHeight, lastBlockHash, lastCometHash, lastValStateHash, lastStateRoot,
-               l1ReferenceBlockNumber, l1ReferenceBlockHash,
+               l1ChainId, inbox, generation,
+               parentHeight, parentHash, parentCometHash,
+               configHash,
+               lastHeight, lastBlockHash, lastCometHash, lastStateRoot,
+               l1ReferenceBlockHash,
                keccak256(abi.encodePacked(blobHashes)),
-               forcedInclusionHeadBefore, forcedInclusionHeadAfter,
-               activeCommitteeSnapshot, cutHash))</pre>
+               cutHash))</pre>
         <ul class="pts etna">
-          <li>The contract fills the origin fields from its own record at p, and reads the reference hash and blob hashes itself.</li>
-          <li><code>valStateHash</code> commits to CometBFT's validator sets with their proposer priorities, so a node can start from a checkpoint.</li>
+          <li>The contract fills the parent fields from its own record at p, and reads the reference hash and blob hashes itself.</li>
+          <li><code>configHash</code> commits the L2 chain id, the address of the L2 staking contract and U.</li>
         </ul>
       </div>
       <footer class="src"><span>SPEC.md appendix A</span><span class="n"></span></footer>
@@ -1159,7 +1197,7 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
       <header>
         <p class="kicker">4 · Settlement</p>
         <h2>Only execution blocks are published</h2>
-        <p class="lede">Today all block data is in L1 blobs before a block is canonical.</p>
+        <p class="lede">Today a block's transactions are in L1 blobs before the block is canonical.</p>
       </header>
       <div class="body">
         <div class="cols">
@@ -1169,12 +1207,13 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
               <li><code>0x06 || zlib(rlp([executionBlock, …]))</code>, where each block is its EL header and transactions.</li>
               <li>One to six blobs per batch, with Unzen's blob encoding.</li>
               <li>With a sound proof and a finalized checkpoint, blobs plus the starting state rebuild the landed EL chain.</li>
+              <li>Block access lists are not published. Nodes and guests rebuild them by execution.</li>
             </ul>
           </div>
           <div class="etna col-rule">
             <div class="tag">Private, never on L1</div>
             <ul class="pts">
-              <li>CometBFT headers, envelopes, commits and signatures, witnesses, registry entries, and the raw bytes of a skipped forced transaction.</li>
+              <li>CometBFT headers, envelopes, commits and signatures, and anchor witnesses.</li>
               <li>They are proof inputs. The guest ties each envelope to its header, then to the blob.</li>
               <li>Unlanded blocks, proving, replay and double-sign evidence all depend on archives of this history.</li>
               <li>Blobs alone cannot bootstrap CometBFT.</li>
@@ -1194,8 +1233,8 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
       </header>
       <div class="body">
         <div>
-          <div class="meter"><div class="m1">about 900 in normal operation</div><div class="m2">about 2,700 of margin, roughly 3 hours</div></div>
-          <p class="cap">U = 3,600 unsettled blocks at the target deployment, about 4 hours at 4 s per block.</p>
+          <div class="meter"><div class="m1"></div><div class="m2">almost 7 days of margin</div></div>
+          <p class="cap">U = 151,200 unsettled blocks at the target deployment, about 7 days at 4 s per block. The thin band on the left is normal operation, about 975 blocks, drawn to scale.</p>
         </div>
         <div class="cols etna">
           <ul class="pts">
@@ -1204,7 +1243,7 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
             <li>Inclusion on L1 does not release the pause. The landing must finalize and be adopted by a new anchor.</li>
           </ul>
           <ul class="pts">
-            <li>The 900 comes from three 20-minute legs: the gap between landings, proving and inclusion, then finality and anchor adoption.</li>
+            <li>The 975 comes from three legs: 20 minutes between landings, 20 for proving and inclusion, then 25 for finality and anchor adoption.</li>
             <li>At one landing every 20 minutes, a batch covers about 300 blocks.</li>
             <li>Landers should prove continuously. One producible height left is an alarm, not a start signal.</li>
             <li>These figures are targets that still await acceptance testing.</li>
@@ -1215,70 +1254,10 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
     </div>
   </section>
 
-  <section class="slide" id="fi-submit" tabindex="-1">
-    <div class="slide-in">
-      <header>
-        <p class="kicker">5 · Forced inclusion</p>
-        <h2>Forced inclusion is enforced by the proof</h2>
-      </header>
-      <div class="body">
-        <div class="cols">
-          <div class="based">
-            <div class="tag">Today</div>
-            <ul class="pts">
-              <li>Proposers must process due entries from the Inbox's queue.</li>
-              <li>If an entry gets too old, proposing becomes permissionless. L1 is the escape hatch.</li>
-            </ul>
-          </div>
-          <div class="etna col-rule">
-            <div class="tag">Etna</div>
-            <ul class="pts">
-              <li>There is no permissionless proposing.</li>
-              <li><code>saveForcedInclusion(tx)</code> accepts at most 8,192 bytes. The fee is <code>fee × (threshold + pending) / threshold</code>.</li>
-              <li>The Inbox stores only the hash, the L1 timestamp and the L1 block. The raw bytes are in the event.</li>
-              <li>The fee buys a place in the queue, not execution. It is never refunded and never paid to a lander.</li>
-              <li>A due entry at the head of the queue must be included or legally skipped. Otherwise the block is invalid and cannot be proven.</li>
-            </ul>
-          </div>
-        </div>
-      </div>
-      <footer class="src"><span>SPEC.md sections 7.1 and 7.3 · IInbox.sol (Shasta)</span><span class="n"></span></footer>
-    </div>
-  </section>
-
-  <section class="slide" id="fi-rules" tabindex="-1">
-    <div class="slide-in">
-      <header>
-        <p class="kicker">5 · Forced inclusion</p>
-        <h2>How a block consumes the queue</h2>
-        <p class="lede">Each block may consume one entry, the one at the cursor. An entry is due when <code>anchor.timestamp ≥ entry.timestamp + forcedInclusionDelay</code>.</p>
-      </header>
-      <div class="body">
-        <div class="tbl-wrap">
-          <table class="tbl">
-            <thead><tr><th>Case</th><th>Result</th></tr></thead>
-            <tbody>
-              <tr><td>Transaction 0 is the entry</td><td>Included, cursor + 1, whether due or not. An ordinary revert still counts as inclusion.</td></tr>
-              <tr><td>Not included, not due</td><td>Cursor unchanged.</td></tr>
-              <tr><td>Not included, due, bytes not eligible</td><td>Skipped, cursor + 1. No EL run is needed.</td></tr>
-              <tr><td>Not included, due, bytes eligible</td><td>Skippable only if a complete build of that transaction alone, on the parent, yields an empty block.</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <ul class="pts etna">
-          <li>Eligible means exactly one canonical, non-blob transaction for this chain, with a valid signature and gas within the block limit.</li>
-          <li>Entries never expire. Any valid block with a timestamp at least <code>forcedInclusionDelay + maxAnchorAge</code> after the entry sees it as due.</li>
-          <li>That bound is in block time. There is no wall-clock deadline.</li>
-        </ul>
-      </div>
-      <footer class="src"><span>SPEC.md sections 7.2 and 7.3</span><span class="n"></span></footer>
-    </div>
-  </section>
-
   <section class="slide" id="stops" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">6 · Halts, recovery and upgrades</p>
+        <p class="kicker">5 · Halts, recovery and upgrades</p>
         <h2>A pause loses nothing; a halt needs a person</h2>
         <p class="lede">Today the chain advances whenever L1 includes a proposal.</p>
       </header>
@@ -1287,8 +1266,9 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
           <div>
             <div class="tag">Liveness pause</div>
             <ul class="pts">
-              <li>The process keeps running, CometBFT keeps rounding, and production resumes by itself. No blocks are lost.</li>
-              <li>Causes: an anchor that is not final or too old, back-pressure, missing witness data, a ruleset the node does not implement, or a lagging L1 node.</li>
+              <li>The process keeps running, and production resumes by itself once the cause clears. No blocks are lost.</li>
+              <li>Causes: an anchor that is not final or too old, back-pressure, a fallback key list the node cannot obtain yet, a ruleset the node does not implement, or a lagging L1 node.</li>
+              <li>After a settlement stall, L2 produces at most U more blocks and then pauses on back-pressure.</li>
               <li>To make this work with stock CometBFT, the application never returns an error. It proposes an empty placeholder that validators reject.</li>
             </ul>
           </div>
@@ -1297,8 +1277,11 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
             <ul class="pts">
               <li>The process exits and needs investigation.</li>
               <li>Causes: a decided block that breaks the rules or contradicts local state or the EL, fork evidence, or unverifiable data from the node's own L1 or EL.</li>
-              <li>If 1/3 or more of the power is offline, consensus halts. Members return, or the DAO recovers.</li>
-              <li>A settlement stall lets L2 produce at most U more blocks.</li>
+            </ul>
+            <div class="tag" style="margin-top:1.2em">Lost quorum</div>
+            <ul class="pts">
+              <li>If 1/3 or more of the signing power is offline, consensus halts while the processes keep running.</li>
+              <li>Enough members return, or the DAO recovers.</li>
             </ul>
           </div>
         </div>
@@ -1310,54 +1293,54 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
   <section class="slide" id="recovery" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">6 · Halts, recovery and upgrades</p>
+        <p class="kicker">5 · Halts, recovery and upgrades</p>
         <h2>Governance recovery, step by step</h2>
-        <p class="lede"><code>recover(expectedGeneration, expectedC, expectedRecoveryNonce, validUntil, exclusions, fiToClear, rules)</code></p>
+        <p class="lede"><code>recover(expectedC, expectedRecoveryNonce, validUntil, rules)</code></p>
       </header>
       <div class="body">
         <div class="cols wide-left">
           <ol class="steps">
-            <li>Validate every list and the expected state. One transaction, all or nothing.</li>
-            <li>Exclusions: listed bonds are forced to exit. Recovery itself does not slash.</li>
-            <li>Blanking: listed forced-inclusion entries that cannot be proven are emptied.</li>
-            <li>The generation increments and a fixed origin is recorded: the checkpoint c and the L1 block R that ran the call.</li>
-            <li>Nodes rebuild the EL at c and select the committee from the registry at R.</li>
-            <li>Only the unsettled blocks above c are discarded. Users resubmit those transactions.</li>
+            <li>Check the caller, the checkpoint, the nonce and the expiry. One transaction, all or nothing.</li>
+            <li>The generation increments. A record is written once, with the checkpoint c, the L1 block R that ran the call, the hash of the fallback keys and <code>maxAnchorAge</code>.</li>
+            <li>Nodes authenticate that record in their own finalized L1 view and rebuild the EL at c.</li>
+            <li>The recorded fallback keys sign c + 1 and c + 2. From c + 1 on, each block again decides who signs two blocks later.</li>
+            <li>Only the unsettled blocks above c are discarded, along with the staking operations in them. Users resubmit those transactions.</li>
           </ol>
           <div class="etna">
             <ul class="pts">
-              <li>Only the DAO can call it. It is for a long landing stall, a structural upgrade, or replacing a ruleset. Slow progress is never a reason.</li>
+              <li>Only the DAO can call it, for a long landing stall, a structural upgrade, or to replace a ruleset.</li>
               <li>The expected checkpoint is fixed at authorization, so any landing in between voids the call.</li>
-              <li>Before authorizing, landers settle up to the last provable grid point.</li>
-              <li>There is no recovery queue or timer. Timing is the DAO's own process.</li>
+              <li>Before authorizing, landers settle every provable block and the DAO audits the landings.</li>
+              <li>If 1/3 or more of the committee is offline or in one party's hands, the same proposal first sets <code>minTotalStake</code> to 2<sup>256</sup> − 1, so the fallback keys keep signing. If the fallback keys are offline, they are replaced first.</li>
+              <li><code>recover</code> itself slashes nobody.</li>
             </ul>
           </div>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md sections 8, 8.1 and 8.3</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 8, 8.1, 8.3 and 8.4</span><span class="n"></span></footer>
     </div>
   </section>
 
   <section class="slide" id="generations" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">6 · Halts, recovery and upgrades</p>
+        <p class="kicker">5 · Halts, recovery and upgrades</p>
         <h2>Each recovery starts a new generation</h2>
       </header>
       <div class="body etna">
-        <p class="cap" style="margin:0"><code>chain_id = "etna-" + base64url(keccak256(abi.encode(bytes32("ETNA_COMET_DOMAIN_V1"), l1ChainId, l2ChainId, inbox, generation)))</code>, 48 ASCII bytes</p>
+        <p class="cap" style="margin:0"><code>chain_id = "etna-" + base64url(keccak256(abi.encode(bytes32("ETNA_COMET_DOMAIN_V1"), l1ChainId, l2ChainId, inbox, generation)))</code>, unpadded, 48 ASCII bytes</p>
         <div class="cols">
           <ul class="pts">
             <li>The generation is part of the chain id, so every vote is bound to it. Old votes cannot authorize the new chain.</li>
             <li>Signing the same height in two generations is not a double sign.</li>
             <li>The new CometBFT genesis has <code>initial_height = c + 1</code>, <code>genesis_time = R.timestamp</code>, and an <code>app_hash</code> equal to the EL hash at c.</li>
-            <li>Its validators are selected from the registry at R. Pending updates from the old generation are dropped.</li>
+            <li>Its validators are the fallback keys in the generation record, each with power 1. Pending updates from the old generation are dropped.</li>
           </ul>
           <ul class="pts">
             <li>The first block carries a finalized anchor no earlier than R.</li>
-            <li>The origin record is written once per generation. A proof cannot cross generations.</li>
-            <li>The signer keeps separate anti-double-sign state for each chain id, and never resets it.</li>
-            <li>A validator signs for the new generation only after its own finalized L1 view authenticates the recovery. It then refuses the old one.</li>
+            <li>The generation record is written once and never changed. A proof cannot cross generations.</li>
+            <li>CometBFT's signing state is separate for each chain id, and is never reset.</li>
+            <li>A validator signs for the new generation only after its own finalized L1 view authenticates the recovery. A process of the old generation halts once that view shows the new one.</li>
           </ul>
         </div>
       </div>
@@ -1368,7 +1351,7 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
   <section class="slide" id="verifier-failure" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">6 · Halts, recovery and upgrades</p>
+        <p class="kicker">5 · Halts, recovery and upgrades</p>
         <h2>A verifier failure takes a different path</h2>
         <p class="lede">Both proofs accepting a wrong result is outside the threat model. If it happens, <code>recover</code> cannot repair it.</p>
       </header>
@@ -1377,18 +1360,19 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
           <div>
             <div class="tag">Contain, then roll back</div>
             <ul class="pts">
-              <li>First pause the L1 SignalService and the Bridge, and rely on quota limits. <code>land</code> and the registry are not pausable.</li>
-              <li>One DAO upgrade replaces the verifier and restores the checkpoint, queue head and active committee snapshot to the last trusted landing.</li>
+              <li>First pause the SignalService and the Bridge on L1, and rely on quota limits.</li>
+              <li>Do not pause either on L2. The DAO acts there only through Bridge messages, and a pause blocks new ones, the unpause included.</li>
+              <li>One DAO upgrade replaces the verifier and restores the checkpoint to the last trusted landing.</li>
               <li>It voids later landing records and the SignalService checkpoints they wrote.</li>
             </ul>
           </div>
           <div class="col-rule">
             <div class="tag">Side effects the upgrade must handle</div>
             <ul class="pts">
-              <li>Signals cached, and bridge messages left retriable, since the first bad landing become unusable until proven again.</li>
-              <li>The registry checks every exit confirmation again against the restored snapshot.</li>
+              <li>Bridge messages left <code>RETRIABLE</code> since the first bad landing become unusable until proven again.</li>
               <li>The recovery nonce increments, so old recovery authorizations die.</li>
-              <li>Bridge payments or stake already withdrawn on a bad checkpoint cannot be recovered.</li>
+              <li>If a recovery had started above the restored checkpoint, a new recovery must follow.</li>
+              <li>Bridge payments already made and stake already withdrawn cannot be recovered.</li>
             </ul>
           </div>
         </div>
@@ -1400,7 +1384,7 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
   <section class="slide" id="upgrades" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">6 · Halts, recovery and upgrades</p>
+        <p class="kicker">5 · Halts, recovery and upgrades</p>
         <h2>Two kinds of protocol upgrade</h2>
       </header>
       <div class="body etna">
@@ -1408,7 +1392,7 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
           <div>
             <div class="tag">Rule upgrade: no stop</div>
             <ul class="pts">
-              <li>The DAO calls <code>scheduleRules(rules, time)</code>. One Inbox slot holds the active ruleset, the next one and its start time.</li>
+              <li>The DAO calls <code>scheduleRules(expectedGeneration, rules, time)</code>. One Inbox slot holds the active ruleset, the next one, its start time and any planned stop.</li>
               <li>A block uses the next ruleset once its timestamp reaches that time, read at the block's own anchor.</li>
               <li>The time must be at least <code>maxAnchorAge</code> ahead, so every later block's anchor already shows it.</li>
               <li>A node without the ruleset pauses instead of forking. A guest image proves only rulesets it implements.</li>
@@ -1417,13 +1401,14 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
           <div class="col-rule">
             <div class="tag">Structural upgrade: stop and recover</div>
             <ul class="pts">
-              <li>Needed for anything L1 checks or stores: the statement, <code>land</code>, K, U, the registry. Also the envelope framing, the block size bound, CometBFT's version and the chain id.</li>
-              <li><code>scheduleStop(time, grid)</code> ends production at a grid point. Landers settle up to it.</li>
+              <li>Needed for the statement, <code>land</code>, the cuts and U. Also for the envelope and payload framing, the block size bound, consensus parameters and the CometBFT chain id.</li>
+              <li><code>scheduleStop(expectedGeneration, time)</code> ends production at the first height whose timestamp reaches the time. Landers settle it.</li>
               <li>One DAO transaction upgrades the contracts and calls <code>recover</code> with the new ruleset.</li>
               <li>Registering a new guest image alone is not an upgrade.</li>
             </ul>
           </div>
         </div>
+        <p class="note">A small core changes only with a new Inbox and genesis. It includes the Inbox and staking contract addresses, and how a block carries its anchor.</p>
       </div>
       <footer class="src"><span>SPEC.md section 10.1</span><span class="n"></span></footer>
     </div>
@@ -1432,44 +1417,44 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
   <section class="slide" id="trust" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">7 · Nodes</p>
-        <h2>L1 is the trust anchor, and signing waits for it</h2>
+        <p class="kicker">6 · Nodes</p>
+        <h2>L1 is the trust anchor, and a validator's key waits for it</h2>
       </header>
       <div class="body etna">
         <div class="cols">
           <ul class="pts">
-            <li>L1 replaces a weak-subjectivity checkpoint. Every node start, and every signer session, begins untrusted.</li>
-            <li>A node becomes trusted once it reaches the Inbox's latest checkpoint, seen in its own finalized L1 view, with matching EL hash, CometBFT hash and validator-state hash.</li>
+            <li>L1 replaces a weak-subjectivity checkpoint. Every start of the application begins untrusted.</li>
+            <li>A node becomes trusted once it reaches the Inbox's latest checkpoint, seen in its own finalized L1 view, with matching EL and CometBFT hashes. At a generation's start only the EL hash is compared.</li>
             <li>Missing data keeps the node untrusted and retrying. A contradiction halts it for safety.</li>
             <li>The EL treats the last checkpoint as finalized, so a history forged with old keys can run at most U blocks past its fork point.</li>
           </ul>
           <ul class="pts">
-            <li>Every signature, nil votes included, needs the application to confirm the node is trusted.</li>
-            <li>The key sits in an external signer with its own anti-double-sign state, outside CometBFT's home directory.</li>
-            <li>A refusing signer answers with an explicit error. A supervisor restarts CometBFT automatically once trust returns.</li>
+            <li>A validator runs CometBFT without its key until the application trusts the chain, then restarts it with the key. If its stores were rebuilt or the key moved, it also waits until the node has committed the last height that key signed.</li>
+            <li>The key signs through stock CometBFT's file private validator, from a file or from Google Cloud KMS.</li>
+            <li>The signing state moves with the key and is never reset. No other copy of the key signs.</li>
             <li>Exchanges, bridges and public RPC must read the application's trust status, not CometBFT's <code>catching_up</code>.</li>
           </ul>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md section 9</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md sections 8.2, 9 and 12</span><span class="n"></span></footer>
     </div>
   </section>
 
   <section class="slide" id="start-node" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">7 · Nodes</p>
+        <p class="kicker">6 · Nodes</p>
         <h2>Three ways to start a node</h2>
       </header>
       <div class="body">
         <div class="grid3">
           <div class="mini">
             <h3>Replay from the fixed genesis</h3>
-            <p>Replay the current generation from its origin. Always available, and the only way to check every block yourself. It needs the archived consensus history.</p>
+            <p>Replay the current generation from its start. A node uses this while the latest landed checkpoint is at most two blocks above that start. It needs the archived consensus history.</p>
           </div>
           <div class="mini">
-            <h3>Checkpoint import</h3>
-            <p>A validator or full node starts at a landed checkpoint without executing earlier blocks. It authenticates the checkpoint from its own L1, verifies a bounded window of blocks and commits, installs the landed validator sets, then syncs from the next height.</p>
+            <h3>Start at a landed checkpoint</h3>
+            <p>A validator or full node starts two blocks below a landed checkpoint s. Its EL reaches s first. CometBFT's own offline bootstrap then installs the state, with s's CometBFT hash from the node's finalized L1 as trust root. Block sync does the rest.</p>
           </div>
           <div class="mini">
             <h3>EL-only snapshot sync</h3>
@@ -1477,9 +1462,9 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
           </div>
         </div>
         <ul class="pts etna">
-          <li>Signer state is never imported. Finishing an import grants no signing authority.</li>
-          <li>An imported node has not executed the earlier blocks, so it cannot detect a bad landing at or below its starting point.</li>
-          <li>Operators must keep a public snapshot path, the genesis state and the generation's origin state available.</li>
+          <li>Signing state is never imported. Finishing a start grants no signing authority.</li>
+          <li>No peer, RPC answer or operator setting supplies the trust root.</li>
+          <li>Operators must keep a public path to the latest checkpoint, the genesis state and the state at the generation's start available.</li>
         </ul>
       </div>
       <footer class="src"><span>SPEC.md sections 5.3, 5.4 and 8.4</span><span class="n"></span></footer>
@@ -1489,37 +1474,37 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
   <section class="slide" id="params" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">8 · Reference</p>
+        <p class="kicker">7 · Reference</p>
         <h2>Parameters, and where each one is fixed</h2>
-        <p class="lede">Anything that could split nodes comes from L1 or is built into the client. Local configuration cannot change consensus.</p>
+        <p class="lede">Anything that could split nodes comes from L1, from the L2 staking contract or from the client build, never from local configuration.</p>
       </header>
       <div class="body">
         <div class="tbl-wrap">
           <table class="tbl">
             <thead><tr><th>Parameter</th><th>Fixed in</th><th>Reference value</th></tr></thead>
             <tbody>
-              <tr><td>K, grid interval</td><td>Protocol constant in the Inbox and both guests</td><td>Between 1 and 6, not fixed yet</td></tr>
-              <tr><td>U, unsettled-block limit</td><td>Config hash</td><td>3,600 blocks, about 4 hours</td></tr>
-              <tr><td>L, epoch length</td><td>Inbox initialization</td><td>900 blocks, about 60 minutes</td></tr>
-              <tr><td><code>maxAnchorAge</code></td><td>Inbox initialization</td><td>At least 1,152 s</td></tr>
-              <tr><td><code>n_max</code>, <code>vp_unit</code>, <code>s_min</code></td><td>Config hash</td><td><code>n_max</code> up to 4,096; <code>vp_unit</code> at least 867,361,738</td></tr>
-              <tr><td>Block size bound</td><td>Rule</td><td>124,000 bytes</td></tr>
-              <tr><td><code>minStake</code>, registry delays</td><td>Registry immutables</td><td>Withdrawal delay at least 7 days suggested</td></tr>
-              <tr><td>Slash bounty, forfeiture rate</td><td>Registry immutables</td><td>Bounty 10% suggested; rate not pinned</td></tr>
-              <tr><td>Gas and zk-gas limits</td><td>Client, per chain id and ruleset</td><td>Published with the pinned EL</td></tr>
+              <tr><td>U, unsettled-block limit</td><td>Config hash</td><td>151,200 blocks, about 7 days</td></tr>
+              <tr><td><code>maxAnchorAge</code></td><td>Inbox immutable, fixed per generation</td><td>At least 1,152 s, plus allowances</td></tr>
+              <tr><td>Fallback keys, <code>minTotalStake</code></td><td>Inbox storage, set by the DAO</td><td>Per deployment; 1 to 128 keys</td></tr>
+              <tr><td><code>minStake</code></td><td>Staking storage, set by the DAO</td><td>1,000,000 TAIKO</td></tr>
+              <tr><td><code>n_max</code>, <code>vp_unit</code></td><td>Staking immutables</td><td>128 seats; 1e9 base units</td></tr>
+              <tr><td>Miss limit, release limit, penalty</td><td>Staking immutables</td><td>21,600 blocks; 64,800 blocks; 1%</td></tr>
+              <tr><td><code>withdrawalDelay</code></td><td>Staking immutable</td><td>U + 129 blocks plus 7 days or more</td></tr>
+              <tr><td>Slash bounty, forfeiture rate</td><td>Staking immutables</td><td>10% suggested; rate not pinned</td></tr>
+              <tr><td>Block gas limit</td><td>Client, per chain id and ruleset</td><td>45,000,000</td></tr>
               <tr><td>Block interval</td><td>CometBFT <code>timeout_commit</code></td><td>About 4 s, an operating target</td></tr>
             </tbody>
           </table>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md sections 10 and 11</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md section 11</span><span class="n"></span></footer>
     </div>
   </section>
 
   <section class="slide" id="tradeoffs" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">8 · Reference</p>
+        <p class="kicker">7 · Reference</p>
         <h2>What Etna buys, and what it costs</h2>
       </header>
       <div class="body">
@@ -1530,18 +1515,19 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
               <li>Finality in seconds, without a preconfirmation layer.</li>
               <li>Simpler derivation: no proposal manifests, no anchor transaction, no golden touch key.</li>
               <li>No proposer bonds, proving windows or liveness-bond settlement.</li>
-              <li>Stock CometBFT, and an EL whose only Taiko-specific execution rule is header validation.</li>
+              <li>Stock CometBFT, with no engine fork to maintain.</li>
             </ul>
           </div>
           <div class="col-rule">
             <div class="tag">Costs</div>
             <ul class="pts">
               <li>Ordering and liveness no longer come from L1. They need an honest, online supermajority.</li>
-              <li>Censorship resistance has no wall-clock bound and no permissionless proposing.</li>
-              <li>The DAO is the only way out of a stalled committee, and recovery discards unsettled blocks.</li>
+              <li>Inclusion is not guaranteed. Nobody can force a transaction in from L1.</li>
+              <li>The chain runs on keys the DAO chose until enough stake is seated.</li>
+              <li>Only the DAO can restart a chain whose quorum stays offline, and that discards unsettled blocks.</li>
               <li>Landing earns nothing, so operations depend on DAO funding.</li>
               <li>Consensus history is private and must be archived.</li>
-              <li>The target is Stage 0. Stage 1 is not a goal for now.</li>
+              <li>The target is Stage 0.</li>
             </ul>
           </div>
         </div>
@@ -1553,42 +1539,47 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
   <section class="slide" id="limits" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">8 · Reference</p>
+        <p class="kicker">7 · Reference</p>
         <h2>Limits the spec states about itself</h2>
       </header>
       <div class="body">
         <div class="grid4">
-          <div class="mini"><h3>No inclusion deadline</h3><p>Forced inclusion has no wall-clock bound.</p></div>
-          <div class="mini"><h3>Offline quorum</h3><p>Only DAO recovery replaces members who stay offline.</p></div>
+          <div class="mini"><h3>No inclusion guarantee</h3><p>Proposers can omit a transaction indefinitely.</p></div>
+          <div class="mini"><h3>Offline quorum</h3><p>If members do not return, only DAO recovery restarts a halted chain.</p></div>
           <div class="mini"><h3>Narrow slashing</h3><p>Only double signing in the same round is slashed by evidence.</p></div>
-          <div class="mini"><h3>Rotation</h3><p>No limit on how much voting power can change at a rotation.</p></div>
+          <div class="mini"><h3>Fallback keys</h3><p>They have no stake, and must stay online even while the committee signs.</p></div>
+          <div class="mini"><h3>Sudden power shifts</h3><p>No limit on how much voting power one snapshot can change.</p></div>
+          <div class="mini"><h3>Seats can run out</h3><p>All 128 can be held at once. A new bond then cannot join.</p></div>
+          <div class="mini"><h3>Penalty abuse</h3><p>A coalition with 1/3 of the power can make members that sign count as missing.</p></div>
+          <div class="mini"><h3>Bridged stake</h3><p>The committee's security depends on the bridged TAIKO token.</p></div>
           <div class="mini"><h3>New key type</h3><p>secp256k1eth arrived in CometBFT v0.40.0 and is less tested than Ed25519.</p></div>
-          <div class="mini"><h3>Unpinned values</h3><p>K, the capital target and the forfeiture rate are not fixed. Latency figures await acceptance tests.</p></div>
+          <div class="mini"><h3>Unmeasured figures</h3><p>U, block time, landing pace and proof of the most expensive block await tests.</p></div>
           <div class="mini"><h3>Upgrades</h3><p>They depend on the DAO and on validators upgrading in time.</p></div>
-          <div class="mini"><h3>Switch origin</h3><p>A multisig writes the Etna start. A wrong value stops Etna but cannot reach funds.</p></div>
+          <div class="mini"><h3>Switch outage</h3><p>It includes Unzen's last proof. No recovery can replace that proof.</p></div>
         </div>
       </div>
-      <footer class="src"><span>SPEC.md section 12</span><span class="n"></span></footer>
+      <footer class="src"><span>SPEC.md section 12, which lists more</span><span class="n"></span></footer>
     </div>
   </section>
 
   <section class="slide" id="switch" tabindex="-1">
     <div class="slide-in">
       <header>
-        <p class="kicker">8 · Reference</p>
+        <p class="kicker">7 · Reference</p>
         <h2>The one-time switch from Unzen</h2>
       </header>
       <div class="body">
         <div class="cols wide-left">
           <div>
             <ol class="steps">
-              <li>One DAO proposal upgrades the Unzen Inbox, the L1 SignalService and the L2 contracts, and trusts the new guest images.</li>
-              <li>The Unzen Inbox stops accepting proposals shortly before <code>ETNA_FORK_TIME</code>. Its last block is S.</li>
-              <li>Once L1 has finalized past the fork time, a multisig writes S, its hash and its state root, once.</li>
-              <li>Nodes build the CometBFT genesis and produce S + 1. Etna does not wait for Unzen's final proofs.</li>
-              <li>The first landing requires the Unzen Inbox to have finalized through S with the same hash.</li>
+              <li>DAO proposal 1 trusts updated Unzen guest images and upgrades the L2 SignalService. Unzen stays open.</li>
+              <li>Once a finalized Unzen proof confirms that upgrade and the staking contract, proposal 2 upgrades the Unzen Inbox and L1 SignalService and initializes the EtnaInbox. Forced inclusion must be off, its queue empty.</li>
+              <li>At <code>ETNA_FORK_TIME</code> the Unzen Inbox stops accepting proposals. Its last block is S.</li>
+              <li>Provers finish every remaining Unzen proposal.</li>
+              <li>Once finalized L1 shows them all proven, a multisig calls <code>setEtnaGenesis(S)</code> once. The Inbox reads the hash itself.</li>
+              <li>When that L1 block is final, nodes start with the fallback keys as validators and produce S + 1.</li>
             </ol>
-            <p class="cap" style="margin-top:.9em">The outage runs from step 2 until the first Etna block in step 4.</p>
+            <p class="cap" style="margin-top:.9em">The outage runs from step 3 until the first Etna block in step 6.</p>
           </div>
           <div class="card">
             <h3>Where to read more</h3>
@@ -1597,7 +1588,7 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
               <b>SPEC §3</b><span>Consensus and blocks</span>
               <b>SPEC §4</b><span>Staking and committees</span>
               <b>SPEC §6</b><span>Landing and proofs</span>
-              <b>SPEC §7–9</b><span>Forced inclusion, recovery, sync</span>
+              <b>SPEC §8–9</b><span>Recovery, sync</span>
               <b>SPEC §12</b><span>Known limitations</span>
               <b>ANCHORLESS</b><span>The anchorless design</span>
               <b>SWITCH</b><span>The switch procedure</span>
@@ -1606,7 +1597,7 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
           </div>
         </div>
       </div>
-      <footer class="src"><span>SWITCH.md · README.md reading map</span><span class="n"></span></footer>
+      <footer class="src"><span>SWITCH.md · SPEC.md section 10</span><span class="n"></span></footer>
     </div>
   </section>
 
@@ -1614,7 +1605,7 @@ statement  = keccak256(abi.encode(bytes32("TAIKO_ETNA_LAND_V1"),
 
 <nav class="nav" aria-label="Slide navigation">
   <button type="button" id="nav-prev" aria-label="Previous slide">&#8249;</button>
-  <span id="nav-count" class="count">1 / 43</span>
+  <span id="nav-count" class="count">1 / 42</span>
   <button type="button" id="nav-next" aria-label="Next slide">&#8250;</button>
 </nav>
 
