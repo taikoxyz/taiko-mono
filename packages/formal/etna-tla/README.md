@@ -153,6 +153,11 @@ A commits locally before its own poll discovers G1. The recovery
 checkpoint on L1 stays at 42. [Reuse all three EL databases](TLA.md#when-does-the-el-replace-the-old-suffix)
 to see when the first G1 child replaces the old blocks.
 
+**Do all three nodes save the same signatures?** [Compare six delivery
+orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
+commits the same block. B and C can finish with their own two votes
+before they process A's precommit. A's copy includes all three.
+
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),
 the local estimate fails once or twice while the entire batch is pending.

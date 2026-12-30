@@ -210,6 +210,13 @@ func relayRecoveryVotes(t *testing.T, peers []*recoveryPeer, kind cmtproto.Signe
 			require.NoError(t, st.Validators.VerifyCommit(st.ChainID, id, 6, commit))
 		}
 	}
+	// Each peer has already ingested its own vote. Only reorder the
+	// remaining precommits, leaving the passive collector unchanged.
+	order := [3]int{0, 1, 2}
+	if route >= 5 && kind == cmtproto.PrecommitType {
+		// Routes 5–9 follow ABC in lexicographic order.
+		order = [...][3]int{{0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}[route-5]
+	}
 	for i, n := range peers {
 		if n.stopped {
 			continue
@@ -220,7 +227,8 @@ func relayRecoveryVotes(t *testing.T, peers []*recoveryPeer, kind cmtproto.Signe
 		}
 		withhold := i == 0 && (route == 4 || (route == 2 && kind == cmtproto.PrevoteType) ||
 			(route == 3 && kind == cmtproto.PrecommitType))
-		for j, v := range messages {
+		for _, j := range order {
+			v := messages[j]
 			if v == nil || (withhold && j == 1) {
 				continue
 			}
@@ -265,7 +273,7 @@ func relayRecoveryVotes(t *testing.T, peers []*recoveryPeer, kind cmtproto.Signe
 
 // Read the last signed message even after a peer has stopped. Load the
 // local consensus state independently from the collector's result.
-func (n *recoveryPeer) check(id types.BlockID) bool {
+func (n *recoveryPeer) check(id types.BlockID, peers []*recoveryPeer) (bool, int64) {
 	t := n.t
 	t.Helper()
 	require.Empty(t, n.internalMsgQueue)
@@ -297,7 +305,7 @@ func (n *recoveryPeer) check(id types.BlockID) bool {
 		require.Nil(t, n.blockStore.LoadBlock(6))
 		require.Nil(t, n.app.finalize)
 		require.NotContains(t, n.app.calls, "commit")
-		return false
+		return false, 0
 	}
 	require.Equal(t, int64(6), st.LastBlockHeight)
 	require.True(t, id.Equals(st.LastBlockID))
@@ -306,7 +314,31 @@ func (n *recoveryPeer) check(id types.BlockID) bool {
 	require.Equal(t, []byte(id.Hash), n.app.finalize.Hash)
 	require.Equal(t, n.app.process.Txs, n.app.finalize.Txs)
 	require.Equal(t, []string{"finalize", "commit"}, n.app.calls[len(n.app.calls)-2:])
-	return true
+	// A peer saves the first sufficient set it receives. Resolve each
+	// signature by validator address, independent of voting-power order.
+	seen := n.blockStore.LoadSeenCommit(6)
+	require.NotNil(t, seen)
+	require.NoError(t, seen.ValidateBasic())
+	require.Zero(t, seen.Round)
+	require.Len(t, seen.Signatures, len(peers))
+	require.NoError(t, st.LastValidators.VerifyCommit(st.ChainID, id, 6, seen))
+	var mask int64
+	for i, sender := range peers {
+		idx, val := st.LastValidators.GetByAddress(sender.key.Key.Address)
+		require.NotNil(t, val)
+		switch seen.Signatures[idx].BlockIDFlag {
+		case types.BlockIDFlagAbsent:
+			continue
+		case types.BlockIDFlagNil:
+			require.Equal(t, sender.nilCommit, seen.GetVote(idx))
+		case types.BlockIDFlagCommit:
+			require.Equal(t, sender.precommit, seen.GetVote(idx))
+			mask |= 1 << i
+		default:
+			t.Fatalf("unexpected seen signature flag at %d", idx)
+		}
+	}
+	return true, mask
 }
 
 // Keep the height-six VoteSets across updateToState. Verify each received
@@ -350,12 +382,12 @@ func TestEtnaRecoveryQuorum(t *testing.T) {
 		for _, cut := range in.Plan[2:4] {
 			require.Contains(t, []int64{0, 1, 2, 3}, cut)
 		}
-		require.Contains(t, []int64{0, 1, 2, 3, 4}, route)
+		require.Contains(t, []int64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, route)
 		if route >= 2 {
 			for _, cut := range in.Plan[1:4] {
 				require.GreaterOrEqual(t, cut, int64(2))
 			}
-			if route >= 3 {
+			if route == 3 || route == 4 {
 				require.Equal(t, int64(3), in.Plan[1])
 			}
 		}
@@ -380,6 +412,7 @@ func TestEtnaRecoveryQuorum(t *testing.T) {
 	sample := func(step int64) {
 		t.Helper()
 		var halted, prevotes, precommits, applied int64
+		var saved [3]int64
 		for i, n := range peers {
 			if n.stopped {
 				halted |= 1 << i
@@ -390,7 +423,9 @@ func TestEtnaRecoveryQuorum(t *testing.T) {
 			if n.precommit != nil {
 				precommits |= 1 << i
 			}
-			if n.check(id) {
+			ok, mask := n.check(id, peers)
+			saved[i] = mask
+			if ok {
 				applied |= 1 << i
 			}
 		}
@@ -403,7 +438,7 @@ func TestEtnaRecoveryQuorum(t *testing.T) {
 		}
 		rows = append(rows, append(in.Plan[:5:5], step, halted, prevotes, offered, prevoteQC,
 			precommits, offeredCommit, commitQC, applied, receivedRecovery(t, aVotes, peers, id),
-			receivedRecovery(t, aCommits, peers, id), nilVote))
+			receivedRecovery(t, aCommits, peers, id), nilVote, saved[0], saved[1], saved[2]))
 	}
 	poll := func(cut int64) {
 		t.Helper()

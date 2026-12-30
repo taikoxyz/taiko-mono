@@ -1974,6 +1974,7 @@ actual observations back to TLC. To read another row, use these rules.
 - Route 0 delivers votes already sent, even after the sender stops.
   Route 1 omits votes from senders already stopped at each delivery.
   Routes 2, 3 and 4 withhold only B's prevote, precommit or both from A.
+  Routes 5 through 9 change only the order of precommit delivery.
 - After `step`, `halted`, `prevotes` and `precommits` track stopped
   workers and block signers. `shared_votes` and `shared_commits` identify
   signers at a passive collector. `vote_qc` and `commit_qc` indicate
@@ -1981,6 +1982,8 @@ actual observations back to TLC. To read another row, use these rules.
   that committed 45. `a_votes` and `a_commits` read A's local block votes.
   Identity masks use A = 1, B = 2, C = 4. The separate `a_nil` bit records
   the signed nil precommit. It contributes no power to the block.
+  `saved_a`, `saved_b` and `saved_c` identify the block signers in each
+  node's local commit for 45. Zero means that node has no saved commit.
 
 The [Go fixture](comet/testdata/recovery_quorum_test.go) drives stock
 CometBFT round zero with three FilePVs. It verifies the common BlockID,
@@ -1991,6 +1994,41 @@ at height 4 takes effect at 6. The prefix uses fixture state and mock
 L1 and EL data. The driver schedules each poll explicitly and stops
 driving a peer after its worker exits. This excludes live gossip,
 later rounds and [signing during launcher shutdown](#votes-between-abci-disconnect-and-launcher-exit).
+
+#### Which signatures does each node save at 45?
+
+Compare **`2 3 3 3 0`** and **`2 3 3 3 9`** at step 7. All three
+validators sign the block before delivery. Each has already counted
+its own vote. Only the order in which the other precommits arrive
+changes. The passive collector sees all three in both runs.
+
+| Route | Precommit order | A saves | B saves | C saves |
+| ----: | --------------- | ------- | ------- | ------- |
+|     0 | A, B, C         | A B C   | A B C   | A B C   |
+|     5 | A, C, B         | A B C   | A B C   | A B C   |
+|     6 | B, A, C         | A B C   | A B C   | B C     |
+|     7 | B, C, A         | A B C   | B C     | B C     |
+|     8 | C, A, B         | A B C   | B C     | A B C   |
+|     9 | C, B, A         | A B C   | B C     | B C     |
+
+All three nodes apply 45 in every row. B and C have 5/6 of the power
+together. On route 8, B finishes when C's vote arrives. C already
+has its own vote and receives A's before B's, so its record includes
+A. On route 9, C receives B's vote first and also finishes without A.
+The model checks all six orders with each possible set of live receivers
+at step 7. Under profile 1 every node needs all three votes in any order.
+
+[CometBFT saves](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1768-L1778)
+the votes it has at block finalization. The fixture reads
+[each saved commit](https://github.com/cometbft/cometbft/blob/v0.40.1/store/store.go#L332-L345)
+by height, verifies it against the same block ID and maps each signature
+back to the sender by validator address. The reverse check also swaps
+two sufficient signer sets throughout the observed suffix. Both sets
+can certify the block. Only one matches the delivery order at that node.
+
+This run ends G0 before a successor can confirm a commit at 45.
+For late votes and the difference between a locally saved commit
+and a successor's `LastCommit`, see [the successor comparison](#whose-commit-does-134-confirm).
 
 #### When does the EL replace the old suffix?
 

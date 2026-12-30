@@ -14,7 +14,7 @@ MODULE = "RecoveryQuorumTrace"
 SCENARIO = "RecoveryQuorum"
 Row = namedtuple("Row", "profile a b c route step halted prevotes shared_votes vote_qc "
                         "precommits shared_commits commit_qc applied a_votes a_commits a_nil "
-                        "disk ready el45 el43 pending")
+                        "saved_a saved_b saved_c disk ready el45 el43 pending")
 # A has already published the proposal and prevoted before G1. Cut 0
 # therefore belongs only to peers. Hold back votes only at a sending cut.
 GRID = {(profile, a, b, c, hold)
@@ -26,6 +26,10 @@ GRID.update((profile, 4, 4, 4, 0) for profile in (1, 2))
 GRID.update((profile, a, b, c, route)
             for profile in (1, 2) for a in (2, 3) for b in (2, 3) for c in (2, 3)
             for route in (2, 3, 4) if route == 2 or a == 3)
+# Route 0 and the other five precommit orders cover every live receiver set.
+GRID.update((profile, a, b, c, order)
+            for profile in (1, 2) for a in (2, 3) for b in (2, 3) for c in (2, 3)
+            for order in range(5, 10))
 
 
 def index(histories):
@@ -51,7 +55,8 @@ def controls(logs):
         for i, fields in (
             (0, ("prevotes",)), (1, ("halted",)), (2, ("prevotes",)), (3, ("halted",)),
             (4, ("shared_votes", "vote_qc", "precommits", "a_votes")), (5, ("halted",)),
-            (6, ("shared_commits", "commit_qc", "applied", "a_commits", "a_nil")),
+            (6, ("shared_commits", "commit_qc", "applied", "a_commits", "a_nil",
+                 "saved_a", "saved_b", "saved_c")),
             (7, ("halted", "applied")),
         ):
             for field in fields:
@@ -63,6 +68,13 @@ def controls(logs):
             if mask not in (0, 7):
                 rotated = ((mask << 1) & 7) | (mask >> 2)
                 yield changed(rows, i, **{field: rotated})
+        # Swap two valid signer sets for the same block throughout the
+        # suffix. The block and the collector's votes alone cannot tell.
+        if rows[0].profile == 2 and rows[6].shared_commits == 7:
+            other = {name: getattr(rows[6], name) ^ 1 for name in ("saved_b", "saved_c")
+                     if getattr(rows[6], name) in (6, 7)}
+            if other:
+                yield rows[:6] + tuple(row._replace(**other) for row in rows[6:])
         if len(rows) == 12:
             # Separate the retained G0 head from the G1 app and distinguish
             # EL fork choice in FinalizeBlock from the ABCI Commit.

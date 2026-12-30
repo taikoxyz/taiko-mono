@@ -492,25 +492,32 @@ signing nor live fork selection.
 
 [Three validators observing recovery](TLA.md#who-commits-when-the-validators-stop-at-different-times)
 use the same two revisions. In each direction the [comparison](alignment/recovery_quorum.py)
-covers the same 218 inputs and 2,608 observations per revision. TLC
-rejects 6,297 altered histories. Two controls stay on G0 and commit
-at all three nodes. The table counts only the 216 schedules with
+covers the same 298 inputs and 3,568 observations per revision. TLC
+rejects 9,531 altered histories. Two controls stay on G0 and commit
+at all three nodes. The table counts only the 296 schedules with
 G1 final before B and C process the proposal.
 
 | Power A, B, C | Schedules | Prevote quorum at collector | Block precommit quorum at collector | At least one local commit | A signs nil and commits |
 | ------------- | --------: | --------------------------: | ----------------------------------: | ------------------------: | ----------------------: |
-| 1, 1, 1       |       108 |                          50 |                                  12 |                        10 |                       0 |
-| 1, 2, 3       |       108 |                          54 |                                  30 |                        25 |                       4 |
+| 1, 1, 1       |       148 |                          90 |                                  52 |                        45 |                       0 |
+| 1, 2, 3       |       148 |                          94 |                                  70 |                        60 |                       4 |
 
-In seven schedules a collector verifies a block commit but no local
+In 17 schedules a collector verifies a block commit but no local
 app commits. All receivers have stopped or the only remaining receiver
-lacks a vote. In 35 schedules at least one app commits. All 648 old
+lacks a vote. In 105 schedules at least one app commits. All 888 old
 homes refuse to reopen after their own poll.
 
+Compare [each of five alternate precommit orders](TLA.md#which-signatures-does-each-node-save-at-45)
+with A, B, C for two power profiles and eight sets of live receivers.
+All 80 comparisons preserve the set of nodes applying 45. With unequal
+power, 24 individual stores across 20 pairs record B and C instead of
+all three signers. In 12 runs different nodes save different signer
+sets for the same block.
+
 [Startup on G1](TLA.md#when-does-the-el-replace-the-old-suffix) adds
-four observations to each of the 216 recovery histories. The 648 fresh
-ABCI stores start at 42. Their EL databases retain 592 old tips at
-44 and 56 at 45 until the first G1 FinalizeBlock. All three apps
+four observations to each of the 296 recovery histories. The 888 fresh
+ABCI stores start at 42. Their EL databases retain 712 old tips at
+44 and 176 at 45 until the first G1 FinalizeBlock. All three apps
 then commit the same child within each run. These counts describe
 scheduled deliveries in one G0 round and a supplied G1 decision with
 mock L1 and EL data. They give no probabilities or settlement guarantees.
@@ -662,8 +669,8 @@ CI checks the clean export first. It then removes each history and
 each observation in turn and requires the validator to reject the
 result. For a consecutive, one-based `step` column, CI also repeats
 each nonterminal deletion with the remaining steps renumbered.
-The 48 exports exercise 1,150 history deletions, 8,255 row deletions and
-2,579 renumbered deletions. These checks reuse the same TLC output.
+The 48 exports exercise 1,230 history deletions, 9,215 row deletions and
+3,459 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -698,7 +705,7 @@ or a different violation fails the check.
 | RecoveryNodeTrace    |      14 | Delay a retry while catching up              | `NodeOrder`        |
 | RecoveryLagTrace     |      10 | Refuse a home before reaching its recovery   | `LagOrder`         |
 | RecoveryVoteTrace    |      14 | Confuse a nil prevote with a block prevote   | `VoteOrder`        |
-| RecoveryQuorumTrace  |      20 | Require a block signature to commit locally  | `QuorumOrder`      |
+| RecoveryQuorumTrace  |      24 | Save every signature after reaching quorum   | `QuorumOrder`      |
 | PeerHeadTrace        |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace        |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -721,7 +728,7 @@ or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 433 changes exercise 46 projections. The 48 baseline runs include
+These 437 changes exercise 46 projections. The 48 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change

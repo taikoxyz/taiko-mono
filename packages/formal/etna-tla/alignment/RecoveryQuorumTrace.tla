@@ -4,9 +4,9 @@ EXTENDS RosterPower, RecoveryRules, TLC, TraceData
 \* One G0 proposal at 45 in round zero. All block votes refer to its
 \* exact BlockID. A key that stops still counts in the denominator.
 VARIABLES profile, poll, route, inbox, stopped, votes, sharedVotes,
-          precommits, sharedCommits, applied, aVotes, aCommits, aNil, fresh, rows
+          precommits, sharedCommits, applied, aVotes, aCommits, aNil, saved, fresh, rows
 vars == <<profile,poll,route,inbox,stopped,votes,sharedVotes,
-          precommits,sharedCommits,applied,aVotes,aCommits,aNil,fresh,rows>>
+          precommits,sharedCommits,applied,aVotes,aCommits,aNil,saved,fresh,rows>>
 Members == {"A","B","C"}
 Live == Members \ stopped
 Input == <<profile,poll.A,poll.B,poll.C,route>>
@@ -23,7 +23,7 @@ Quorum(senders) ==
 Routes ==
     {0} \cup (IF \E v \in Members : poll[v] \in {1,2} THEN {1} ELSE {})
         \cup (IF ~Stable /\ \A v \in Members : poll[v] >= 2
-              THEN IF poll.A = 3 THEN {2,3,4} ELSE {2}
+              THEN 5..9 \cup (IF poll.A = 3 THEN {2,3,4} ELSE {2})
               ELSE {})
 Init ==
     /\ profile \in 1..2
@@ -34,6 +34,7 @@ Init ==
     /\ stopped = {} /\ votes = {} /\ precommits = {}
     /\ sharedVotes = {} /\ sharedCommits = {} /\ applied = {} /\ rows = <<>>
     /\ aVotes = {} /\ aCommits = {} /\ aNil = FALSE
+    /\ saved = [v \in Members |-> {}]
     /\ fresh = NoHome
 
 \* Each poll runs to completion before the next delivery. The signing
@@ -64,6 +65,23 @@ RelayPrevotes ==
     /\ aCommits' = precommits' \cap {"A"}
     /\ UNCHANGED <<inbox,stopped,votes,sharedCommits,applied,aNil>>
 
+\* Keep the standard order for partial deliveries. Routes 5 to 9
+\* change only the order of the precommits, leaving the collector alone.
+PrecommitOrder ==
+    IF route < 5 THEN <<"A","B","C">>
+    ELSE << <<"A","C","B">>, <<"B","A","C">>, <<"B","C","A">>,
+            <<"C","A","B">>, <<"C","B","A">> >>[route-4]
+
+\* A receiver already has its own precommit, if any. No single signer
+\* suffices. Keep the first prefix with enough power to commit.
+FirstCommit(v, incoming) ==
+    LET own == {v} \cap precommits
+        one == own \cup (incoming \cap {PrecommitOrder[1]})
+        two == one \cup (incoming \cap {PrecommitOrder[2]})
+    IN IF Quorum(one) THEN one
+       ELSE IF Quorum(two) THEN two
+       ELSE IF Quorum(own \cup incoming) THEN own \cup incoming ELSE {}
+
 \* Stock addVote enters precommit before commit. If a block quorum of
 \* precommits arrives first, A can sign nil and apply the block in the
 \* same handler. That nil is never a block signature.
@@ -72,6 +90,9 @@ RelayPrecommits ==
     /\ aCommits' = IF "A" \in Live THEN ToA(sharedCommits',route \in {3,4}) ELSE aCommits
     /\ applied' = Recipients(sharedCommits',aCommits')
     /\ aNil' = ("A" \in applied' /\ ~Quorum(aVotes))
+    /\ saved' = [v \in Members |->
+           IF v \in Live THEN FirstCommit(v,IF v = "A" THEN aCommits' ELSE sharedCommits')
+           ELSE {}]
     /\ UNCHANGED <<inbox,stopped,votes,sharedVotes,precommits,aVotes>>
 
 \* Three empty app stores reuse the old EL databases. The freshly
@@ -93,7 +114,8 @@ Mask(keys) == Bit("A" \in keys) + 2 * Bit("B" \in keys) + 4 * Bit("C" \in keys)
 Observation ==
     <<Mask(stopped),Mask(votes),Mask(sharedVotes),Bit(Quorum(sharedVotes)),
       Mask(precommits),Mask(sharedCommits),Bit(Quorum(sharedCommits)),Mask(applied),
-      Mask(aVotes),Mask(aCommits),Bit(aNil),fresh.disk,Mask(fresh.ready),
+      Mask(aVotes),Mask(aCommits),Bit(aNil),Mask(saved.A),Mask(saved.B),Mask(saved.C),
+      fresh.disk,Mask(fresh.ready),
       Mask(fresh.el45),Mask(fresh.el43),Mask(fresh.pending)>>
 Next ==
     /\ Len(rows) < End /\ UNCHANGED <<profile,poll,route>>
@@ -105,6 +127,7 @@ Next ==
                        [] step = 5 -> RelayPrevotes
                        [] step = 7 -> RelayPrecommits
                        [] OTHER -> Poll(step \div 2 - 1)
+          /\ step # 7 => UNCHANGED saved
           /\ rows' = Append(rows,Input \o <<step>> \o Observation')
     /\ Exporting \/ \E log \in Logs :
            Len(rows') <= Len(log) /\ rows' = SubSeq(log,1,Len(rows'))
@@ -122,6 +145,9 @@ QuorumOrder ==
                   ELSE IF route \in {2,4} THEN {"B","C"} ELSE Remaining(1)
         after == Sent(signed,2)
         receivers == IF route \in {3,4} THEN Remaining(2) \ {"A"} ELSE Remaining(2)
+        \* Which receivers can have both B and C before hearing from A?
+        early == CASE route = 6 -> {"C"} [] route = 8 -> {"B"}
+                   [] route \in {7,9} -> {"B","C"} [] OTHER -> {}
     IN /\ inbox = [tip |-> 42, start |-> 42 * generation, generation |-> generation, nonce |-> generation]
        /\ stopped = {v \in Members : 2 * (poll[v]+1) <= n}
        /\ votes = CASE n = 0 -> {} [] n < 3 -> {"A"} [] OTHER -> Remaining(0)
@@ -134,6 +160,12 @@ QuorumOrder ==
        /\ aCommits = CASE n < 7 \/ poll.A < 3 -> precommits \cap {"A"}
                        [] route = 3 -> {"A","C"} [] route = 4 -> {"C"} [] OTHER -> after
        /\ aNil = (n >= 7 /\ profile = 2 /\ route = 2 /\ poll.A = 3)
+       /\ \A v \in Members :
+             /\ saved[v] = IF v \notin applied THEN {}
+                             ELSE IF profile = 2 /\ v \in early
+                                  THEN {"B","C"} ELSE after
+             /\ EnoughKeys(saved[v]) <=> v \in applied
+             /\ saved[v] \subseteq sharedCommits
        /\ n <= 8 => fresh = NoHome
        /\ n > 8 => /\ ~Stable /\ stopped = Members
                    /\ fresh.disk = IF n = 12 THEN 43 ELSE 42

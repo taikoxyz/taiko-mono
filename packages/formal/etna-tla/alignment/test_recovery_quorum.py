@@ -8,7 +8,8 @@ from check import changed
 
 def sample(plan):
     end = 8 if plan[1] == 4 else 12
-    return tuple(quorum.Row(*plan, step, *([0] * 16)) for step in range(1, end + 1))
+    zeros = [0] * (len(quorum.Row._fields) - len(plan) - 1)
+    return tuple(quorum.Row(*plan, step, *zeros) for step in range(1, end + 1))
 
 
 class RecoveryQuorum(unittest.TestCase):
@@ -21,11 +22,26 @@ class RecoveryQuorum(unittest.TestCase):
                              {(a, b, c) for a in range(1, 4) for b in range(4) for c in range(4)})
             for *cuts, hold in plans:
                 self.assertEqual((*cuts, 1) in plans, bool(set(cuts) & {1, 2}))
-            directed = {p[1:] for p in quorum.GRID if p[0] == profile and p[4] >= 2}
+            directed = {p[1:] for p in quorum.GRID if p[0] == profile and 2 <= p[4] <= 4}
             self.assertEqual(directed, {(a, b, c, route)
                                         for b in (2, 3) for c in (2, 3)
                                         for a, route in ((2, 2), (3, 2), (3, 3), (3, 4))})
-        self.assertEqual(len(quorum.GRID), 218)
+            orders = {p[1:] for p in quorum.GRID if p[0] == profile and p[4] >= 5}
+            self.assertEqual(orders, {(a, b, c, order)
+                                      for a in (2, 3) for b in (2, 3) for c in (2, 3)
+                                      for order in range(5, 10)})
+        self.assertEqual(len(quorum.GRID), 298)
+
+    def test_first_quorum_controls_keep_the_block_and_a_valid_signer_set(self):
+        for route, b, c in ((0, 7, 7), (6, 7, 6), (8, 6, 7), (9, 6, 6)):
+            plan = (2, 3, 3, 3, route)
+            source = sample(plan)
+            rows = source[:6] + tuple(row._replace(applied=7, shared_commits=7, commit_qc=1,
+                                                  saved_a=7, saved_b=b, saved_c=c)
+                                      for row in source[6:])
+            different = rows[:6] + tuple(row._replace(saved_b=b ^ 1, saved_c=c ^ 1)
+                                         for row in rows[6:])
+            self.assertIn(different, list(quorum.controls({plan: rows})))
 
     def test_recovery_requires_all_renumbered_steps_through_the_first_new_commit(self):
         plan = (2, 3, 2, 2, 0)
@@ -64,7 +80,8 @@ class RecoveryQuorum(unittest.TestCase):
         self.assertNotIn(rows, bad)
         for key in ("halted", "prevotes", "shared_votes", "vote_qc",
                     "precommits", "shared_commits", "commit_qc", "applied", "a_votes",
-                    "a_commits", "a_nil", "disk", "ready", "el45", "el43", "pending"):
+                    "a_commits", "a_nil", "saved_a", "saved_b", "saved_c", "disk",
+                    "ready", "el45", "el43", "pending"):
             self.assertTrue(any(any(getattr(a, key) != getattr(b, key)
                                     for a, b in zip(path, rows)) for path in bad if len(path) == 12), key)
         for key in ("shared_commits", "commit_qc", "applied"):

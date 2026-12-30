@@ -341,7 +341,7 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64]) {
         String::from_utf8_lossy(&output.stderr)
     );
     let mut traces = stdout.lines().filter_map(|s| s.strip_prefix("ETNA "));
-    let rows: [[u64; 17]; 8] = serde_json::from_str(traces.next().unwrap()).unwrap();
+    let rows: [[u64; 20]; 8] = serde_json::from_str(traces.next().unwrap()).unwrap();
     assert!(traces.next().is_none());
     assert!(rows.iter().all(|row| &row[..5] == plan));
     if stable {
@@ -404,6 +404,9 @@ async fn replay() {
                     }
                     if a >= 2 && b >= 2 && c >= 2 {
                         native.push(vec![profile, a, b, c, 2]);
+                        for order in 5..=9 {
+                            native.push(vec![profile, a, b, c, order]);
+                        }
                         if a == 3 {
                             native.push(vec![profile, a, b, c, 3]);
                             native.push(vec![profile, a, b, c, 4]);
