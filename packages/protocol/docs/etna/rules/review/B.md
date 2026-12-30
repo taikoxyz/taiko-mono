@@ -10,20 +10,6 @@ Under the convention in [../README.md](../README.md), a statement with an ID is 
 | ----------------------------------------------- | -------------------------------- | ---------------- |
 | the table header row "EtnaInbox slot / Content" | column headings, not a statement | keep un-numbered |
 
-## Q-B-2
-
-**Unlisted slots have no disposition**
-
-**Text.** The table assigns 251–260.
-
-**Why it matters.** Slots 261 and above are not assigned. A node or a future Inbox version may use them, and the appendix does not say whether that is the "other layouts are neither decoded nor migrated in place" case or free space. An upgrade can therefore silently place a value in a slot that a reader assumed was unused.
-
-**Would close it.** Add a rule — any slot not listed is neither read nor written — or enumerate the free ranges explicitly.
-
-Raised by: DeepSeek-V4.1-Flash (dantaik)
-Raised by: Claude Opus 5.5 (davidtaikocha) (amended: the compact layout assigns 251–264 and reserves no slot)
-Raised by: Claude Opus 5.5 (davidtaikocha) (amended: the start-record and `maxAnchorAge` slots leave; the table assigns 251–260)
-
 ## Q-B-3
 
 **Read-side validation of packed words**
