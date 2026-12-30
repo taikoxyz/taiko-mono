@@ -1,7 +1,8 @@
 """STATEMENTS.html shows every reviewed statement as written, in its place, and links names to the right cards.
 
-Runs from a built package, like its gate, and checks the part of that package. The expected content comes from the Lean
-files, their `.ilean` indexes, the READMEs, `spec-coverage.json` and the specification, and never from the generator.
+Runs from a built package, like its gate, and checks the part of that package in the committed page, which `--check`
+compares with the generator. The expected content comes from the Lean files, their `.ilean` indexes, the READMEs,
+`spec-coverage.json` and the specification, and never from the generator.
 """
 from collections import Counter
 from html.parser import HTMLParser
@@ -22,6 +23,8 @@ if ETNA:
     import check  # noqa: E402
 
 TITLES = {'etna': 'Etna design', 'derivation': 'Unzen derivation', 'zk-gas': 'Unzen zk gas'}
+PARTS = {'claims': 'Headline claims', **({'assumptions': 'Assumptions', 'rules': 'Spec rules'} if ETNA else
+                                         {'limits': 'Limits'}), 'model': 'Model', 'theorems': 'Other theorems'}
 KINDS = 'theorem|def|abbrev|structure|inductive|class|instance'
 STATUS = {'partial': 'Partly proved', 'supporting': 'Supporting check', 'deferred': 'Not covered'}
 REPOSITORY = 'https://github.com/taikoxyz/taiko-mono/blob/'
@@ -68,32 +71,46 @@ def declarations():
     return found
 
 
+def empty(classes=''):
+    return SimpleNamespace(classes=classes, text='', links=[], rows=[], code='', marks=[], bars=[])
+
+
 class Page(HTMLParser):
     """The sections and articles of the page by id, and the ids of those inside each one.
 
-    A block has its text, its links as (label, card), its rows with the same two parts, its code, and the marks in the
-    code as (offset, name, card, field). A text has code spans in backticks, the address after a link that leaves the
-    page, and no other spaces.
+    A block has its classes, its text, its links as (label, address), its rows with the same two parts, its code, the
+    marks in the code as (offset, name, address, field), and what has the color of a status as (status, style). A text
+    has code spans in backticks, the address after a link that leaves the page, and no other spaces.
     """
 
     def __init__(self, page):
         super().__init__()
-        self.blocks, self.inside, self.open, self.tags = {}, {'': []}, [''], []
-        self.here = self.link = self.mark = None
+        self.blocks, self.inside, self.open, self.tags = {'': empty()}, {'': []}, [''], []
+        self.here, self.link, self.mark = self.blocks[''], None, None
         self.in_code = self.in_pre = False
         self.feed(page)
+        self.close()
+        assert not self.tags, self.tags
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == 'meta':
+            return
         self.tags.append(tag)
         if tag in ('section', 'article'):
-            assert attrs['id'] not in self.blocks, attrs['id']
-            self.inside[self.open[-1]].append(attrs['id'])
-            self.inside[attrs['id']] = []
-            self.open.append(attrs['id'])
-            self.here = self.blocks[attrs['id']] = SimpleNamespace(text='', links=[], rows=[], code='', marks=[])
-        elif tag == 'dt':
-            self.here = SimpleNamespace(text='', links=[])
+            block = attrs['id']
+            assert block not in self.blocks, block
+            self.inside[self.open[-1]].append(block)
+            self.inside[block] = []
+            self.open.append(block)
+            self.here = self.blocks[block] = empty(attrs['class'])
+            return
+        if self.open[-1]:  # an id is an address, and other attributes could hide a part of a card
+            assert attrs.keys() <= {'class', 'href', 'data-f', 'style'}, f'{tag} {attrs} in {self.open[-1]}'
+        if attrs.get('class') in STATUS:
+            self.here.bars.append((attrs['class'], attrs.get('style', '')))
+        if tag == 'dt':
+            self.here = empty()
             self.blocks[self.open[-1]].rows.append(self.here)
         elif tag == 'dd':
             self.here.text += ': '
@@ -103,7 +120,7 @@ class Page(HTMLParser):
         elif tag == 'pre':
             self.here.code, self.here.marks, self.in_pre = '', [], True
         elif self.in_pre and tag in ('a', 'b'):
-            self.mark = len(self.here.code), attrs.get('href', '#')[1:], attrs.get('data-f', '')
+            self.mark = len(self.here.code), attrs.get('href', ''), attrs.get('data-f', '')
         elif tag == 'a':
             self.link = len(self.here.text), attrs['href']
 
@@ -116,21 +133,21 @@ class Page(HTMLParser):
         assert self.tags.pop() == tag, f'{tag} in {self.open[-1]}'
         if tag in ('section', 'article'):
             self.open.pop()
-            self.here = self.blocks.get(self.open[-1])
+            self.here = self.blocks[self.open[-1]]
         elif tag == 'code':
             self.here.text += '`'
             self.in_code = False
         elif tag == 'pre':
             self.in_pre = False
         elif self.in_pre and tag in ('a', 'b'):
-            start, card, field = self.mark
-            self.here.marks.append((start, self.here.code[start:], card, field))
+            start, address, field = self.mark
+            self.here.marks.append((start, self.here.code[start:], address, field))
         elif tag == 'a':
-            start, target = self.link
-            if target.startswith('#'):
-                self.here.links.append((self.here.text[start:], target[1:]))
+            start, address = self.link
+            if address.startswith('#'):
+                self.here.links.append((self.here.text[start:], address))
             else:
-                self.here.text += f'({target})'
+                self.here.text += f'({address})'
 
 
 class StatementsPageTests(unittest.TestCase):
@@ -138,7 +155,7 @@ class StatementsPageTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.page = Page((statements_page.Etna if ETNA else statements_page.Package)(ROOT).render())
+        cls.page = Page(statements_page.PAGE.read_text())
         cls.config = json.loads((ROOT/'spec-coverage.json').read_text())
         cls.rules = check.rules(ROOT) if ETNA else {}
         cls.claims = {ident(claim['statement']): claim for claim in cls.config['claims'].values()}
@@ -166,14 +183,14 @@ class StatementsPageTests(unittest.TestCase):
                     owner = owner.rpartition('.')[0]
                 if not owner or ident(owner) not in cls.card:
                     continue
-                for place, card in [*((use, cls.card[ident(owner)]) for use in uses['usages']),
+                for place, address in [*((use, f'#{cls.card[ident(owner)]}') for use in uses['usages']),
                                     *([(uses['definition'], '')] if uses['definition'] else [])]:
                     start, end = lines[place[0]] + place[1], lines[place[2]] + place[3]
                     if text[start:end].split('.')[-1] != name.split('.')[-1]:
                         continue  # Lean also records names that the source does not write
                     for first, length, user in shown:
                         if first <= start and end <= first + length:
-                            found[user].append((start - first, text[start:end], card, name[len(owner) + 1:]))
+                            found[user].append((start - first, text[start:end], address, name[len(owner) + 1:]))
         return {card: sorted(set(marks)) for card, marks in found.items()}
 
     def links(self, markdown, own='', uses=()):
@@ -183,22 +200,23 @@ class StatementsPageTests(unittest.TestCase):
             named = [name for name in self.card if name.endswith(f'.{span}')] if span else [rule]
             if (len(named) == 1 and named[0] not in ('', own) and named[0] in self.card
                     and (not re.fullmatch('[a-z][A-Za-z0-9]*', span) or self.card[named[0]] in uses)):
-                found.append((f'`{span}`' if span else rule, self.card[named[0]]))
+                found.append((f'`{span}`' if span else rule, f'#{self.card[named[0]]}'))
         return found
 
     def row(self, title, text='', links=(), names=()):
         """A row that shows `text` with `links`, and then a link for each of `names`."""
-        links = [*links, *((name if name in self.rules else name.split('.')[-1], self.card[name]) for name in names)]
+        links = [*links, *((name if name in self.rules else name.split('.')[-1], f'#{self.card[name]}')
+                           for name in names)]
         return f'{plain(title)}: {plain(text)}{"".join(label for label, _ in links[len(links) - len(names):])}', links
 
-    def assert_block(self, block, text, links=(), rows=()):
+    def assert_block(self, block, classes, text, links=(), rows=(), bars=()):
         found = self.page.blocks[block]
-        self.assertEqual((found.text, found.links), (text, list(links)), block)
+        self.assertEqual((found.classes, found.text, found.links), (classes, text, list(links)), block)
+        self.assertEqual(found.bars, list(bars), block)
         self.assertEqual([(row.text, row.links) for row in found.rows], list(rows), block)
 
     def test_every_claim_definition_theorem_assumption_and_rule_has_its_place(self):
-        parts = ['claims', *(['assumptions', 'rules'] if ETNA else ['limits']), 'model', 'theorems']
-        expected = {'': [ROOT.name], ROOT.name: [f'{ROOT.name}-{part}' for part in parts]}
+        expected = {ROOT.name: [f'{ROOT.name}-{part}' for part in PARTS]}
         if ETNA:
             expected['etna-assumptions'] = [f'etna-assumption-{key}' for key in self.config['boundaries']]
         else:
@@ -210,7 +228,17 @@ class StatementsPageTests(unittest.TestCase):
             if group not in expected:
                 expected.setdefault(part, []).append(group)
             expected.setdefault(group, []).append(card)
-        self.assertEqual({block: inside for block, inside in self.page.inside.items() if inside}, expected)
+        found, todo = {}, [ROOT.name]
+        while todo:
+            block = todo.pop()
+            if self.page.inside[block]:
+                found[block] = self.page.inside[block]
+                todo += found[block]
+        self.assertEqual(found, expected)
+        self.assertEqual(self.page.inside[''], list(TITLES))
+        for part, title in PARTS.items():
+            found = self.page.blocks[f'{ROOT.name}-{part}']
+            self.assertEqual((found.classes, found.text[:len(plain(title))]), ('part', plain(title)))
 
     def test_lean_cards_show_the_docstring_and_code_of_their_declaration(self):
         for card, part in self.part.items():
@@ -230,7 +258,7 @@ class StatementsPageTests(unittest.TestCase):
             self.assertEqual(self.page.blocks[card].marks, self.marks[card], card)
 
     def test_lean_cards_say_what_a_claim_rests_on_and_where_a_name_is_used(self):
-        uses = {card: {target for *_, target, _ in marks if target} for card, marks in self.marks.items()}
+        uses = {card: {address[1:] for *_, address, _ in marks if address} for card, marks in self.marks.items()}
         cited, rests, order = {}, {}, list(self.written)
         for rule in self.rules:
             for theorem in self.config['evidence'].get(rule, {'theorems': ()})['theorems']:
@@ -250,7 +278,7 @@ class StatementsPageTests(unittest.TestCase):
                 if ETNA:
                     texts = [(key, self.config['boundaries'][key]) for key in claim['assumptions']]
                     rows.append(self.row('Assumptions', '\n'.join(f'{key}\n\n{text}\n' for key, text in texts), [
-                        link for key, text in texts for link in ((key, f'etna-assumption-{key}'), *self.links(text))]))
+                        link for key, text in texts for link in ((key, f'#etna-assumption-{key}'), *self.links(text))]))
                     rows.append(self.row('Spec rules', names=cited[proof]))
                 else:
                     source = '{revision}/{path}'.format(**self.config['sources'][0])
@@ -260,15 +288,17 @@ class StatementsPageTests(unittest.TestCase):
                         f'{plain(section["heading"])}({REPOSITORY}{source}#{anchor})'
                         for section, anchor in zip(claim['sections'], anchors)), []))
                 rows.append(self.row('Rests on', f'{len(rests[card])} definitions', names=rests[card]))
-                label = 'Headline claim'
+                kind, label = 'claim', 'Headline claim'
             else:
-                label = declared.kind.capitalize() + '.'.join(path)
+                kind, label = 'definition', declared.kind.capitalize() + '.'.join(path)
                 if part == 'theorems':
+                    kind = 'theorem'
                     rows = [self.row('Spec rules', names=cited[card])] if card in cited else []
                 else:
                     users = [claim for claim in self.claims if card in rests[claim]]
                     rows = [self.row('Used by claims', names=users)] if users else []
-            self.assert_block(card, f'{title}{plain(label)}{plain(declared.doc)}`{self.page.blocks[card].code}`',
+            self.assert_block(card, f'card {kind}',
+                              f'{title}{plain(label)}{plain(declared.doc)}`{self.page.blocks[card].code}`',
                               self.links(declared.doc, card, uses[card]), rows)
 
     @unittest.skipUnless(ETNA, 'only the Etna package has a specification')
@@ -288,23 +318,24 @@ class StatementsPageTests(unittest.TestCase):
         self.assertEqual(written.keys(), self.rules.keys())
         for rule, text in written.items():
             row, evidence = self.rules[rule], self.config['evidence'].get(rule)
-            label = (STATUS[evidence['status'] if evidence else 'deferred'] if row['type'] == 'rule'
-                     else row['type'].capitalize() + ', does not bind')
+            status = evidence['status'] if evidence else 'deferred' if row['type'] == 'rule' else 'unbinding'
+            label = STATUS.get(status, row['type'].capitalize() + ', does not bind')
             rows = evidence and [
                 self.row('What is proved', evidence['reason'], self.links(evidence['reason'])),
                 self.row('Theorems', names=[ident(theorem) for theorem in evidence['theorems']])]
-            mentioned = [link for link in self.links(row['title'] + ' ' + text, rule) if link[1] in self.rules]
-            self.assert_block(rule, rule + plain(row['title']) + plain(label) + plain(text), mentioned, rows or ())
+            mentioned = [link for link in self.links(row['title'] + ' ' + text, rule) if link[1][1:] in self.rules]
+            self.assert_block(rule, f'card rule {status}', rule + plain(row['title']) + plain(label) + plain(text),
+                              mentioned, rows or ())
 
     def test_assumptions_limits_introductions_and_counts_are_complete(self):
         for key, text in self.config.get('boundaries', {}).items():
             users = [card for card, claim in self.claims.items() if key in claim['assumptions']]
-            self.assert_block(f'etna-assumption-{key}', f'{key}Assumption{plain(text)}', self.links(text),
-                              [self.row('Used by claims', names=users)] if users else [])
+            self.assert_block(f'etna-assumption-{key}', 'card assumption', f'{key}Assumption{plain(text)}',
+                              self.links(text), [self.row('Used by claims', names=users)] if users else [])
         for key, title in (('exclusions', 'Outside the claims'), ('drift', 'Differences from the specification text')):
             if key in self.config:
                 text = '\n'.join(self.config[key])
-                self.assert_block(f'{ROOT.name}-{key}', plain(title) + plain(text), self.links(text))
+                self.assert_block(f'{ROOT.name}-{key}', 'card limit', plain(title) + plain(text), self.links(text))
         introduction = next((block for block in (ROOT/'README.md').read_text().split('\n\n')
                              if block.startswith('**No end-to-end theorem')), '')
         for module, path in modules().items():
@@ -316,8 +347,9 @@ class StatementsPageTests(unittest.TestCase):
             for part in {part for card, part in self.part.items() if self.written[card].module == module}:
                 text = notes[1] if notes and part == 'model' else ''
                 variables = f'Shared by the declarations below: `{chr(10).join(shared)}`' if shared else ''
-                self.assert_block(f'{ROOT.name}-{part}-{module}',
-                                  f'{path.stem}{file}({ROOT.name}/{file}){plain(text)}{plain(variables)}', self.links(text))
+                self.assert_block(f'{ROOT.name}-{part}-{module}', 'group',
+                                  f'{path.stem}{file}({ROOT.name}/{file}){plain(text)}{plain(variables)}',
+                                  self.links(text))
         count = Counter(self.part.values())
         figures = [(f'{count["claims"]} headline claims', 'claims'),
                    (f'{count["theorems"] + count["claims"]} theorems', 'theorems'),
@@ -325,27 +357,32 @@ class StatementsPageTests(unittest.TestCase):
         if ETNA:
             headings = dict(re.findall(r'^#+ (?:Appendix )?([0-9A-C.]*[0-9A-C])[.:]? (.+)$',
                                        check.pinned(self.config, check.SPEC), re.M))
-            sections = {}
+            sections, bars = {}, []
             for rule, row in self.rules.items():
                 name = f'{row["section"]} {headings[row["section"]]}'
-                self.assert_block(f'etna-spec-{row["section"]}', plain(name))
+                self.assert_block(f'etna-spec-{row["section"]}', 'group', plain(name))
                 if row['type'] == 'rule':
                     status = self.config['evidence'].get(rule, {}).get('status', 'deferred')
                     sections.setdefault((row['section'], name), Counter())[status] += 1
             total = sum(sections.values(), Counter())
             overview = [(plain(f'{name} {count.total() - count["deferred"]} of {count.total()}'),
-                         f'etna-spec-{section}') for (section, name), count in sections.items()]
+                         f'#etna-spec-{section}') for (section, name), count in sections.items()]
             key = ''.join(f'{label} {total[status]}' for status, label in STATUS.items())
             found = self.page.blocks['etna-rules']
             self.assertEqual(found.links, overview)
+            for count in (total, *sections.values()):
+                bars += [(status, f'width:{100 * count[status] / count.total():.1f}%')
+                         for status in STATUS if count[status]]
+                bars += [(status, '') for status in STATUS] if count is total else []  # the key, after the first bar
+            self.assertEqual(found.bars, bars)
             self.assertTrue(found.text.endswith(plain(key) + ''.join(label for label, _ in overview)))
             commit = self.config['commit']
             self.assertIn(plain(f'SPEC.md at {commit[:9]}') + f'({REPOSITORY}{commit}/{check.SPEC})', found.text)
             figures.append((f'{total["partial"]} of {total.total()} spec rules partly proved', 'rules'))
         self.assertTrue(introduction)
-        figures = [(plain(label), f'{ROOT.name}-{part}') for label, part in figures]
+        figures = [(plain(label), f'#{ROOT.name}-{part}') for label, part in figures]
         text = plain(TITLES[ROOT.name] + '\n' + introduction) + ''.join(label for label, _ in figures)
-        self.assert_block(ROOT.name, text, self.links(introduction) + figures)
+        self.assert_block(ROOT.name, 'package', text, self.links(introduction) + figures)
 
     def test_a_statement_ends_where_its_proof_starts(self):
         for statement in ('theorem t (h : a (b := 1)) : { x with y := 2 } = z',
