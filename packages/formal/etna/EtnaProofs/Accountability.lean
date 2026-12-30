@@ -650,9 +650,11 @@ private def witnessAdapters : L2Staking.Adapters :=
     recoverVote := fun _ _ signature ↦ some signature
     transfersOK := fun _ ↦ true }
 
-/-- One seat, deployment units, `withdrawalDelay` 7 = 3 + 2 + 2. -/
+/-- One seat, deployment units, `withdrawalDelay` 134 = 3 + 128 + 1 + 2. -/
 private def witnessConfig : L2Staking.Config :=
-  ⟨1, 867361738, 867361738, 1, 1, 10000, 7, 0, 99, 9, 2500, 0⟩
+  ⟨1, 867361738, 867361738, 1, 1, 10000, 134, 0, 99, 9, 2500, 0⟩
+
+example : witnessConfig.valid 3 2 = true := by decide +kernel
 
 /-- One bond, key prefix 3 and x 8, registers at height 1; the block start at 2 seats it in the
 snapshot. -/

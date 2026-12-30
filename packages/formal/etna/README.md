@@ -18,11 +18,11 @@ staking ledger's invariants hold along every run of modeled calls and block star
 tied to the committee's supply check. When a candidate signs the fork height of two conflicting
 landings and their commits that cover it share a height and round, the members that signed both hold
 more than a third of the set's voting power. A report within the evidence window, in a call that is
-not reentrant, takes the principal that is still in each one's bond. That can be zero, so the proofs
-give no lower bound on the stake that is slashed. Refinement to the contracts, the client and the
-guests remains open. CI replays random runs of the staking ledger on `EtnaStaking.sol` and compares
-the bonds, the seats, the snapshot, the key records and the token balances after every call. That is
-a test, not a proof, and `EtnaInbox.sol` has no such test.
+not reentrant and whose token payments succeed, takes the principal that is still in each one's
+bond. That can be zero, so the proofs give no lower bound on the stake that is slashed. Refinement
+to the contracts, the client and the guests remains open. CI replays random runs of the staking
+ledger on `EtnaStaking.sol` and compares the bonds, the seats, the snapshot, the key records and the
+token balances after every call. That is a test, not a proof, and `EtnaInbox.sol` has no such test.
 
 The launch checklist uses an operating `minTotalStake` so the first usable snapshot at H
 selects the candidate at H+2. The decoded committee regressions check the threshold boundary

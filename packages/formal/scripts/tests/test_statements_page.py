@@ -95,25 +95,29 @@ class StatementsPageTests(unittest.TestCase):
 
     def test_lean_cards_show_the_docstring_and_code_of_their_declaration(self):
         line = re.compile(r'^(?:(end\b)|(?:namespace|section|mutual)\b *(\S*)|(?:/--((?:(?!-/).)*)-/\s+)?'
-                          rf'((?:@\[\w+\] )?(?:{statements_page.KINDS}) (\S+)))', re.S | re.M)
-        written, scope = {}, []
+                          rf'((?:@\[\w+\] )?({statements_page.KINDS}) (\S+)))', re.S | re.M)
+        written, expected, scope = {}, set(), []
         for _, path in statements_page.lean_files(ROOT):
             text = path.read_text()
             for match in line.finditer(text):
-                end, opened, doc, code, name = match.groups()
+                end, opened, doc, code, kind, name = match.groups()
                 if end:
                     scope.pop()
                 elif code:
-                    full = '.'.join([*filter(None, scope), name])
-                    written[self.package.ident(full)] = doc or '', text[match.start(4):]
+                    card = self.package.ident('.'.join([*filter(None, scope), name]))
+                    written[card] = doc or '', text[match.start(4):], kind
+                    if doc or kind != 'theorem':  # a theorem without a docstring is a step of a proof
+                        expected.add(card)
                 else:
                     scope.append(opened)
-        names = set(map(self.package.ident, self.package.decls))
-        shown = {card: code for card, code in self.cards.code.items() if card in names}
-        self.assertGreaterEqual(len(shown), len(self.package.theorems))
+        expected -= set(map(self.package.ident, self.package.headlines))  # their statements have the cards
+        shown = {card: code for card, code in self.cards.code.items() if card in written}
+        self.assertEqual(set(shown), expected)
         for card, code in shown.items():
-            doc, source = written[card]
+            doc, source, kind = written[card]
             self.assertTrue(source.startswith(code), card)
+            self.assertRegex(source[len(code):], r'\A(?:\s*:=|\n\s*\|)' if kind == 'theorem'
+                             else r'\A\s*(?:\Z|\n\S)', card)
             self.assertIn(plain(doc) + plain(code), plain(self.cards.text[card]), card)
 
     @unittest.skipUnless(ROOT.name == 'etna', 'only the Etna package has a specification')
