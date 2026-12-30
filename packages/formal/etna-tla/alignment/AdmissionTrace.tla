@@ -50,7 +50,7 @@ Row(step, event) ==
          event, query, IF event \in {1,4,22,23,24,25} THEN 1 ELSE 0>>
 Sample(step,event) == history' = Append(history, Row(step,event)')
 
-TraceInit ==
+AdmissionInit ==
     /\ Init /\ history = <<>>
     /\ mode \in IF ShutdownRace THEN {742,752,762}
                ELSE IF CheckpointExit THEN {692,702,712,722,732}
@@ -61,7 +61,7 @@ TraceInit ==
                ELSE IF GenerationExit THEN {352,362,372,382}
                ELSE IF FirstVote THEN {262,272,282,292,302,312,322,332,342}
                ELSE {181,191,201,211,221,231,241,251}
-    /\ Compatible
+TraceInit == AdmissionInit /\ Compatible
 
 \* The prefix and initial negative launcher queries are observed before
 \* the first trust refresh. Only the Go process restarts on this path.
@@ -211,7 +211,7 @@ ObserveCheckpoint ==
               [] LastStep = 30 -> ReopenWithEvidence /\ Sample(43,31)
               [] OTHER -> FALSE
 
-TraceNext ==
+AdmissionNext ==
     /\ ~Complete /\ UNCHANGED mode
     /\ IF history = <<>> THEN PrepareObserver
        ELSE \/ LastStep = 1 /\ UNCHANGED vars /\ Sample(9,1)
@@ -230,7 +230,7 @@ TraceNext ==
             \/ ObserveReplay
             \/ ObserveExit
             \/ ObserveCheckpoint
-    /\ Compatible'
+TraceNext == AdmissionNext /\ Compatible'
 Report ==
     IF Complete /\ (Exporting \/ history \in Logs)
     THEN PrintT("ETNA " \o ToString(history))

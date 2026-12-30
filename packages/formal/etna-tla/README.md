@@ -141,6 +141,9 @@ while a second recovery becomes final. [Compare two running workers](TLA.md#when
 to see why they can record different generations at halt. Then
 [reopen a recovered home](TLA.md#what-if-the-l1-reader-is-behind-the-recovery-block)
 with an L1 reader still behind the recovery block.
+[Read the last signature after exit](TLA.md#what-can-filepv-sign-before-the-retry)
+to see why two runs reporting the same checkpoint can leave
+different prevotes on disk.
 
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),

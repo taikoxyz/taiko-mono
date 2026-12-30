@@ -32,6 +32,7 @@ import final_reorg
 import recovery_lag
 import recovery_node
 import recovery_reorg
+import recovery_vote
 import peer_pool
 import reorg
 import resubmit
@@ -130,6 +131,7 @@ def reference_baseline(histories):
 
 
 BASELINES = {
+    "RecoveryVoteTrace": (recovery_vote.Row, recovery_vote.index),
     "FinalReorgTrace": (final_reorg.Row, final_reorg.index),
     "RecoveryLagTrace": (recovery_lag.Row, recovery_lag.index),
     "RecoveryNodeTrace": (recovery_node.Row, recovery_node.index),
@@ -181,6 +183,25 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryVoteTrace": ("RecoveryVote", "VoteOrder", (
+        ("move the retry forward", "elapsed' + 30", "elapsed' + 29"),
+        ("move the retry back", "elapsed' + 30", "elapsed' + 31"),
+        ("back off with an unmatched record", "due' = elapsed' + 1", "due' = elapsed' + 30"),
+        ("move the record retry into the failed poll",
+         'IF miss = "record" THEN ReadNow ELSE', r'IF miss = "record" THEN UNCHANGED <<elapsed,due,reads>> ELSE'),
+        ("read during the pause", r"mode,due,reads,haltEvidence>>",
+         r"mode,due,haltEvidence>> /\ reads' = reads + 1"),
+        ("miss a due read", ">= due /\\ reads' = reads + 1", ">= due /\\ reads' = reads"),
+        ("lose halt evidence", "ReadNow /\\ haltEvidence' = 1", "ReadNow /\\ haltEvidence' = 0"),
+        ("reopen a stopped app", "haltEvidence = 1 THEN 2", "haltEvidence = 1 THEN 0"),
+        ("reject an unchanged home", "THEN 2 ELSE 0", "THEN 2 ELSE 2"),
+        ("drop the prior precommit", 's.prepare45 # "none" -> 36 [] OTHER -> 35',
+         's.prepare45 # "none" -> 36 [] OTHER -> 36'),
+        ("report a proposal as a vote", '"none" -> 36', '"none" -> 38'),
+        ("confuse the two prevotes", '"block" -> 38', '"block" -> 37'),
+        ("report a nil precommit as a block", '"nil" -> 39', '"nil" -> 40'),
+        ("forget the block precommit", '"block" -> 40', '"block" -> 38'),
+    )),
     "RecoveryLagTrace": ("RecoveryRace", "LagOrder", (
         ("use the first reader for resume", "seen == b[cursor+1]", "seen == b[depth+1]"),
         ("keep the lagging pin", "seen == b[cursor+1]", "seen == b[behind+1]"),
@@ -761,6 +782,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryVoteTrace": "WF_voteVars(VoteNext)",
     "RecoveryLagTrace": "WF_lagVars(LagNext)",
     "RecoveryNodeTrace": "WF_nodeVars(NodeNext)",
     "RecoveryReorgTrace": "WF_vars(Next)",
@@ -787,6 +809,12 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryVoteTrace":
+        yield "lose the failed read", "THEN Missed", "THEN FALSE"
+        yield "forget the failed record", "ELSE MissRecord", "ELSE FALSE"
+        yield "stop the timer", "THEN HoldTicks", "THEN FALSE"
+        yield "never retry on a stable chain", "THEN MatchAgain", "THEN FALSE"
+        yield "skip the final store read", "ELSE ReloadSigner", "ELSE FALSE"
     if module == "RecoveryLagTrace":
         yield "never install at R", r"\/ Install", r"\/ FALSE"
         yield "keep both readers apart", r"\/ CatchUp", r"\/ FALSE"

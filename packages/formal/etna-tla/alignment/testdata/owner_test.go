@@ -18,7 +18,9 @@ import (
 	dbm "github.com/cometbft/cometbft-db"
 	abci "github.com/cometbft/cometbft/abci/types"
 	cfg "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/libs/protoio"
 	"github.com/cometbft/cometbft/privval"
+	proto "github.com/cometbft/cometbft/proto/tendermint/types"
 	sm "github.com/cometbft/cometbft/state"
 	"github.com/cometbft/cometbft/store"
 	"github.com/cometbft/cometbft/types"
@@ -98,6 +100,27 @@ func inspectDB(t *testing.T, config *cfg.Config, id string) dbm.DB {
 	}
 }
 
+// The signing directory lock can also outlive Wait briefly. Probe the
+// existing lock with one descriptor, then let the stock loader acquire
+// its own lock once. The launcher keeps its descriptors until exit.
+func waitSignerUnlock(t *testing.T, states string) {
+	t.Helper()
+	file, err := os.OpenFile(filepath.Join(states, "etna.lock"), os.O_RDWR, 0)
+	check(t, err)
+	defer func() { check(t, file.Close()) }()
+	deadline := time.Now().Add(time.Second)
+	for {
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(deadline) {
+			t.Fatalf("waiting for the stopped signer's lock: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // Only open these databases while the launcher is stopped.
 func (r *stockReplay) withHome(t *testing.T, config *cfg.Config, inspect func(*stockReplay)) {
 	t.Helper()
@@ -114,20 +137,32 @@ type replay45 struct {
 	committed, validator, mock, complete bool
 }
 
+// SaveBlock follows the decision barrier and precedes the FinalizeBlock barrier.
+func checkStored45(t *testing.T, blocks *store.BlockStore, chain string, saved privval.FilePVLastSignState, hash []byte) *types.Commit {
+	t.Helper()
+	block, seen := blocks.LoadBlock(6), blocks.LoadSeenCommit(6)
+	if hash == nil {
+		if blocks.Height() != 5 || block != nil || seen != nil {
+			t.Fatal("unexpected block or seen commit before SaveBlock")
+		}
+		return nil
+	}
+	if blocks.Height() != 6 || block == nil || !bytes.Equal(block.Hash(), hash) ||
+		seen == nil || !bytes.Equal(seen.BlockID.Hash, hash) || len(seen.Signatures) != 1 ||
+		!bytes.Equal(seen.Signatures[0].Signature, saved.Signature) ||
+		!bytes.Equal(seen.VoteSignBytes(chain, 0), saved.SignBytes) {
+		t.Fatal("reopened block and commit disagree with FilePV")
+	}
+	return seen
+}
+
 // Compare the same block and signature before and after the restart. The
 // original interruption also determines which response Comet has on disk.
 func (p *replay45) checkHome(t *testing.T, r *stockReplay, config *cfg.Config, opts options, chain string) {
 	t.Helper()
 	r.withHome(t, config, func(disk *stockReplay) {
 		saved := privval.LoadFilePV(opts.key, statePath(opts.states, chain)).LastSignState
-		block := disk.store.LoadBlock(6)
-		seen := disk.store.LoadSeenCommit(6)
-		if disk.store.Height() != 6 || block == nil || !bytes.Equal(block.Hash(), p.Hash) ||
-			seen == nil || !bytes.Equal(seen.BlockID.Hash, p.Hash) || len(seen.Signatures) != 1 ||
-			!bytes.Equal(seen.Signatures[0].Signature, saved.Signature) ||
-			!bytes.Equal(seen.VoteSignBytes(chain, 0), saved.SignBytes) {
-			t.Fatal("reopened block and commit disagree with FilePV")
-		}
+		seen := checkStored45(t, disk.store, chain, saved, p.Hash)
 		if p.complete {
 			state, err := disk.states.Load()
 			check(t, err)
@@ -286,6 +321,75 @@ func (r *stockReplay) checkCommitStage(t *testing.T, step int, hash string) {
 	}
 }
 
+// The first Echo releases the worker. Let it run between observations.
+func (r *stockReplay) retryEcho(t *testing.T, action string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		reply, err := r.client.Echo(t.Context(), action)
+		check(t, err)
+		// An unhandled Echo simply returns action without ticking the clock.
+		if reply.Message == "done-"+action {
+			return
+		}
+		if reply.Message != "pending" || !time.Now().Before(deadline) {
+			t.Fatalf("incomplete %s barrier: %q", action, reply.Message)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// Decode the reopened record independently of the child's signing barriers.
+func (c restartCase) stoppedVote(t *testing.T, signer, before *privval.FilePV, disk int, hash string) int {
+	t.Helper()
+	saved, pub := signer.LastSignState, before.Key.PubKey
+	if !signer.Key.PubKey.Equals(pub) || saved.Round != 0 || !pub.VerifySignature(saved.SignBytes, saved.Signature) {
+		t.Fatal("unexpected signer, round or signature after exit")
+	}
+	if saved.Step == 1 {
+		var p proto.CanonicalProposal
+		check(t, protoio.UnmarshalDelimited(saved.SignBytes, &p))
+		if disk != 5 || p.Type != proto.ProposalType || p.ChainID != c.Chain || p.Height != saved.Height ||
+			p.Height != c.Height+1 || p.Round != 0 || p.POLRound != -1 || p.BlockID == nil ||
+			hex.EncodeToString(p.BlockID.Hash) != hash {
+			t.Fatal("reopened proposal differs from the signed proposal")
+		}
+		return 36
+	}
+	var v proto.CanonicalVote
+	check(t, protoio.UnmarshalDelimited(saved.SignBytes, &v))
+	if v.ChainID != c.Chain || v.Height != saved.Height || v.Round != 0 {
+		t.Fatal("unexpected chain, height or round in reopened vote")
+	}
+	if v.Height == c.Height {
+		if disk != 2 || saved.Step != 3 || v.Type != proto.PrecommitType || v.BlockID == nil ||
+			!bytes.Equal(saved.SignBytes, before.LastSignState.SignBytes) ||
+			!bytes.Equal(saved.Signature, before.LastSignState.Signature) {
+			t.Fatal("reopened precommit differs from the original commit")
+		}
+		return 35
+	}
+	if v.Height != c.Height+1 || (v.BlockID != nil && hex.EncodeToString(v.BlockID.Hash) != hash) {
+		t.Fatal("reopened vote disagrees with the signed proposal")
+	}
+	switch {
+	case saved.Step == 2 && v.Type == proto.PrevoteType && disk == 3:
+		if v.BlockID == nil {
+			return 37
+		}
+		return 38
+	case saved.Step == 3 && v.Type == proto.PrecommitType:
+		if v.BlockID == nil && disk == 4 {
+			return 39
+		}
+		if v.BlockID != nil && disk == 6 {
+			return 40
+		}
+	}
+	t.Fatalf("unexpected reopened vote %v at step %d for disk %d", v.Type, saved.Step, disk)
+	return 0
+}
+
 func (c restartCase) ownerTrace(t *testing.T, live *stockReplay, opts options, before *privval.FilePV, original []byte) [][]int {
 	t.Helper()
 	config := cfg.DefaultConfig().SetRoot(t.TempDir())
@@ -315,6 +419,8 @@ func (c restartCase) ownerTrace(t *testing.T, live *stockReplay, opts options, b
 	var child *ownerChild
 	var replay replay45
 	var proposalHash string
+	var storedHash []byte
+	var blockPrevote bool
 	var status observedStatus
 	var rows [][]int
 	disk := int(before.LastSignState.Step) - 1
@@ -391,6 +497,7 @@ func (c restartCase) ownerTrace(t *testing.T, live *stockReplay, opts options, b
 		case 27:
 			live.startup(t)
 			event = live.ballot(t, child)
+			blockPrevote = event == 8
 			query, info = live.startup(t)
 			disk = 3 // The child verified the persisted prevote at 45.
 		case 28:
@@ -450,6 +557,11 @@ func (c restartCase) ownerTrace(t *testing.T, live *stockReplay, opts options, b
 			child.resume(t)
 			child.expect(t, [...]string{"block-precommit", "decided", "finalized", "committed"}[step-34])
 			live.checkCommitStage(t, step, proposalHash)
+			if step >= 36 {
+				var err error
+				storedHash, err = hex.DecodeString(proposalHash)
+				check(t, err)
+			}
 			query, info = live.startup(t)
 			event, disk = 17+(step-34), 6
 		case 38:
@@ -526,10 +638,28 @@ func (c restartCase) ownerTrace(t *testing.T, live *stockReplay, opts options, b
 				child.expect(t, "block-precommit")
 				event, disk = 17, 6
 			}
+		case 46, 47, 48:
+			live.retryEcho(t, [...]string{"retry-failure", "retry-wait", "retry-match"}[step-46])
+			event = 32 + (step - 46)
+		case 50:
+			live.retryEcho(t, "retry-record")
+			event = 41
+		case 49:
+			child.kill(t) // Already reaped on the disconnect path.
+			waitSignerUnlock(t, opts.states)
+			signer, err := loadFixtureSigner(opts.key, opts.states, c.Chain)
+			check(t, err)
+			event = c.stoppedVote(t, signer, before, disk, proposalHash)
+			if disk == 3 && (event == 38) != blockPrevote {
+				t.Fatal("reopened prevote disagrees with the observed ballot")
+			}
+			live.withHome(t, config, func(home *stockReplay) {
+				checkStored45(t, home.store, c.Chain, signer.LastSignState, storedHash)
+			})
 		default:
 			t.Fatalf("unexpected owner action %d", step)
 		}
-		if status.phase != 3 {
+		if status.phase != 3 && step != 49 {
 			action := 1
 			if step == 3 {
 				action = 3
@@ -544,7 +674,7 @@ func (c restartCase) ownerTrace(t *testing.T, live *stockReplay, opts options, b
 		}
 		lastVote = current
 		owner := readOwner(t, record, address, other)
-		if (step == 29 || step == 30 || step == 44 || step == 45 || replay.Hash != nil) && owner != 1 {
+		if (step == 29 || step == 30 || step == 44 || step == 45 || step == 49 || replay.Hash != nil) && owner != 1 {
 			t.Fatalf("lost validator owner at step %d", step)
 		}
 		rows = append(rows, []int{c.Mode, step, status.head, status.phase, status.target,

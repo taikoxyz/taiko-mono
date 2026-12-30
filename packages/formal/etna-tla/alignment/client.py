@@ -112,7 +112,7 @@ def stage(root, revision):
         shutil.copyfile(HERE / name, tests / "alignment" / name)
     (tests / "alignment/restart").mkdir()
     for name in ("execution.rs", "handshake.rs", "parent.rs", "resume.rs", "worker.rs",
-                 "storage.rs", "write.rs"):
+                 "storage.rs", "write.rs", "recovery_vote.rs"):
         shutil.copyfile(HERE / name, tests / "alignment/restart" / name)
     with (tests / "mod.rs").open("a") as out:
         out.write("\nmod alignment;\n")

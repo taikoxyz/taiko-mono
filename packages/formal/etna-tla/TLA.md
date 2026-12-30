@@ -1858,6 +1858,77 @@ signing or supervisor. A retained `Ready` result describes the last
 match. These checks establish no bound on detection with competing
 requests, continued outages or a different polling schedule.
 
+#### What can FilePV sign before the retry?
+
+Run the [timed comparison](alignment/recovery_vote.py) and look at
+**432** and **462**. Both last matched checkpoint 40 and both show
+disk code 3 at shutdown. The signatures differ.
+
+```sh
+python3 alignment/recovery_vote.py "$TLA2TOOLS_JAR" --traces
+```
+
+| Mode | What the validator sees at 45                                                      | Last signed message after exit |
+| ---- | ---------------------------------------------------------------------------------- | ------------------------------ |
+| 462  | The builder already sees G1. The app rejects the placeholder.                      | Nil prevote                    |
+| 432  | The proposal carries a canonical G0 anchor. G1 becomes final before the verdict.   | Block prevote                  |
+| 492  | As in 432, through FinalizeBlock. The block store has 45 and the app still has 44. | Block precommit                |
+| 502  | As in 492, through local ABCI Commit at 45.                                        | Block precommit                |
+
+The initial refresh at step 3 matches 40. The launcher installs the
+key at step 14. The [fixture](alignment/recovery_vote.rs) then releases
+the worker timer. Compare two failures on the first released callback
+in **432**.
+
+| Failed request                  | First callback    | Next callback that reads L1 | Reopened FilePV |
+| ------------------------------- | ----------------- | --------------------------- | --------------- |
+| Finalized L1 number (46)        | Ready at 40       | 31, halts on G1             | Block prevote   |
+| Landing record at block 68 (50) | Catching up to 42 | 2, halts on G1              | Block prevote   |
+
+The first failure preserves the last match. Callbacks 2 through 30 make
+no L1 request (step 47). The second failure comes after adopting 42.
+The target already has the EL hash and still lacks the CometBFT hash.
+The [backoff](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L166)
+applies only while matched. An installed key stays with CometBFT under
+[SYNC-9-6a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522).
+Both runs deliver the proposal and vote before the next L1 read by the
+worker. A proposal can still use L1 independently.
+
+A retry either observes G1 and halts (29) or matches G0 (48). For
+the latter compare **452**. After 46 the worker fetches the anchor
+and the landing record in one callback. After 50 it only needs the
+record. The test checks the Inbox address, L1 block, record slots and
+generation start word in the worker's own calls. Two controls, 352
+and 412, also run without a failure and halt on the first callback.
+
+At 49 the [driver](alignment/testdata/owner_test.go) reopens FilePV
+after the launcher exits. It verifies the signature and decodes the
+stored message. Events 35 through 40 identify the prior precommit at
+44, a proposal at 45, a nil or block prevote and a nil or block
+precommit, in that order. Six modes that halt leave a local Commit
+at 45 on both failure paths. Five commit after recovery. In 522
+the Commit comes first. G1 keeps checkpoint 42 in all six. The
+stable control 532 commits at 45 and continues on G0.
+[The separate Inbox comparison](#from-a-block-prevote-to-local-commit-and-settlement)
+covers settlement.
+
+[The projection](alignment/RecoveryVoteTrace.tla) adds three columns to
+[the admission rows](#trust-refresh-between-proposal-and-prevote).
+`second` counts released one-second callbacks. `reads` counts callbacks
+that reached L1. `evidence` advances from 0 to 1 on a persisted halt
+and to 2 only after `App::open` refuses the same home. After EOF the
+head and target carry forward the last status. Remove steps 46–50
+and the three columns to compare with the 22 admission histories.
+Only the 15 record failures change the earlier observations.
+From step 50 until the next poll the app reports an unmatched 42
+instead of a matched 40. The halted rows keep that target.
+
+This comparison uses stock CometBFT with one validator, an ABCI worker
+on a paused Tokio clock, a mock L1 and a mock EL. G1 preserves the
+proposal's earlier L1 block in 432, 492 and 502. No fork switches in
+this test. The schedule fixes where consensus waits and supplies no
+wall-clock bound on signing or detection.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

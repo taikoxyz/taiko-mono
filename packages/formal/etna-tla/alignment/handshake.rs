@@ -8,6 +8,9 @@ use crate::{
 use std::time::Duration;
 use tokio::{process::Command, time::timeout};
 
+#[path = "recovery_vote.rs"]
+mod recovery_vote;
+
 const WRONG_COMET: &str = "committed checkpoint Comet hash mismatch at 3";
 
 // Echo requests schedule trust checks or release the next worker tick.
@@ -27,6 +30,7 @@ struct ScheduledApp {
     held_step: Option<u64>,
     armed: bool,
     checkpoint_exit: bool,
+    clock: Option<recovery_vote::Clock>,
 }
 
 impl ScheduledApp {
@@ -109,6 +113,9 @@ impl ScheduledApp {
 
 impl AbciHandler for ScheduledApp {
     async fn refresh_trust(&mut self) -> Result<(), AbciError> {
+        if let Some(clock) = &mut self.clock {
+            return clock.tick(&mut self.app, self.armed).await;
+        }
         if !self.armed {
             return Ok(());
         }
@@ -175,6 +182,11 @@ impl AbciHandler for ScheduledApp {
             return Ok(reply);
         }
         match &req {
+            Request::Echo(e) if e.message.starts_with("retry-") => {
+                let clock = self.clock.as_mut().expect("unexpected clock command");
+                let message = clock.command(&self.app, &e.message);
+                return Ok(Response::Echo(response::Echo { message }));
+            }
             Request::Echo(e) if e.message == "arm-exit" => {
                 // The consensus goroutine may be held at the signed proposal,
                 // at the app verdict, after a vote or during block execution.
@@ -186,6 +198,9 @@ impl AbciHandler for ScheduledApp {
                 }
                 assert!(self.app.store.fatal_evidence().unwrap().is_none());
                 self.armed = true;
+                if let Some(clock) = &mut self.clock {
+                    clock.release_exit();
+                }
             }
             Request::Echo(e) if e.message == "commit-stage" => {
                 let message = self.commit_stage().to_string();
@@ -409,6 +424,7 @@ async fn prepare_server(fx: &Fixture, root: &Path, case: &[u64]) -> (ScheduledAp
         held_step: steps.iter().copied().rfind(|step| matches!(step, 27 | 28 | 31 | 32 | 34..=41)),
         armed: false,
         checkpoint_exit,
+        clock: steps.ends_with(&[49]).then(|| recovery_vote::Clock::new(root)),
     };
 
     (handler, address)
@@ -460,7 +476,10 @@ async fn exit_server() {
 }
 
 fn exits(case: &[u64]) -> bool {
-    case.ends_with(&[29, 30]) || case.ends_with(&[38, 29]) || case.ends_with(&[30, 43])
+    case.ends_with(&[29, 30]) ||
+        case.ends_with(&[38, 29]) ||
+        case.ends_with(&[30, 43]) ||
+        case.ends_with(&[29, 30, 49])
 }
 
 async fn check_exit(fx: &Fixture, root: &Path, case: &[u64]) {
@@ -500,7 +519,9 @@ async fn check_exit(fx: &Fixture, root: &Path, case: &[u64]) {
     assert_eq!(store.load().unwrap().as_ref(), Some(&durable));
     assert!(!store.start_dir().exists());
     let stdout = String::from_utf8(output.stdout).unwrap();
-    if checkpoint_exit {
+    if case.ends_with(&[49]) {
+        recovery_vote::report(root, &stdout, &durable, true);
+    } else if checkpoint_exit {
         let mut logs = stdout.lines().filter_map(|line| line.strip_prefix("ETNA "));
         let mut rows: Vec<[u64; 10]> = serde_json::from_str(logs.next().unwrap()).unwrap();
         assert!(logs.next().is_none());
@@ -518,8 +539,7 @@ async fn check_exit(fx: &Fixture, root: &Path, case: &[u64]) {
 #[tokio::test]
 #[ignore = "requires the staged etna-comet test binary built by restart.py"]
 async fn replay() {
-    let fx = fixture();
-    for case in schedules(vec![
+    run_cases(schedules(vec![
         vec![61, 1, 3, 9, 8, 10],
         vec![61, 1, 9, 8, 10, 3],
         vec![71, 1, 3, 9, 10, 8, 4],
@@ -601,7 +621,13 @@ async fn replay() {
         vec![742, 1, 9, 3, 12, 23, 18, 14, 31, 32, 29, 44, 30, 43],
         vec![752, 1, 9, 3, 12, 23, 18, 14, 31, 32, 27, 29, 45, 30, 43],
         vec![762, 1, 9, 3, 12, 23, 18, 14, 31, 32, 29, 44, 45, 30, 43],
-    ]) {
+    ]))
+    .await;
+}
+
+async fn run_cases(cases: Vec<Vec<u64>>) {
+    let fx = fixture();
+    for case in cases {
         let mode = case[0];
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -618,7 +644,9 @@ async fn replay() {
         let server = serve_with(handler, &address, move |reason: &str| {
             assert!(halt && reason.contains(SUPERSEDED), "{reason}");
         });
-        let result = timeout(Duration::from_secs(35), async {
+        // Stable timed cases advance 31 virtual seconds inside this runtime.
+        let budget = if case.ends_with(&[49]) { 66 } else { 35 };
+        let result = timeout(Duration::from_secs(budget), async {
             if halt {
                 // Both shutdown and child reaping must finish, in either order.
                 let (stopped, output) = tokio::join!(server, launcher);
@@ -649,6 +677,12 @@ async fn replay() {
                 assert_eq!(app.state().unwrap().last_height, if mode >= 532 { 6 } else { 5 });
             }
         }
-        print!("{}", String::from_utf8(result.stdout).unwrap());
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        if case.ends_with(&[49]) {
+            let state = Store::new(root.join("prefix")).load().unwrap().unwrap();
+            recovery_vote::report(root, &stdout, &state, false);
+        } else {
+            print!("{stdout}");
+        }
     }
 }

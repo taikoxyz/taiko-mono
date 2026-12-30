@@ -450,18 +450,24 @@ both columns.
 - [The recovery comparison](TLA.md#can-a-recovery-disappear-before-finality)
   changes the generation on A, B, both or neither. It checks the
   finalized genesis, the latest lander view and a generation-zero job
-  across selection. At 342 of 420 observations the current finalized
+  across selection. In 12 of 84 plans the lander stops on A, but B
+  stays in generation zero. The fixture starts a new lander on B.
+  Eight reach the test sender. Four wait because B has already
+  landed through height 4. At 342 of 420 observations the current finalized
   list suffices. Another 54 need the state at the record's block.
   The other 24 need an earlier event. Each of those 24 also runs once
   with the event missing and again after it returns.
 - [The running node](TLA.md#when-does-the-old-node-notice-a-recovery)
   uses the same 84 forks, with and without one missing header.
   Of 168 histories, 132 end with a durable halt, 24 with the app
-  catching up and 12 with a match. Of the 48 workers still reporting
-  `Ready` at second 30, 33 halt on the next read, three begin catching
-  up and 12 stay ready. Six of the 33 first observe generation 2.
-  Separate homes exercise 516
-  refusals without fatal evidence and 156 new installations.
+  catching up and 12 with a match. At second 30, 48 report `Ready`.
+  Six had no read failure. Of the 42 that retry at second 31, 33 halt,
+  three begin catching up and six stay ready.
+  Both runs of each fork end in the same phase. In six pairs
+  (prefix 0, B plan 6 or 12) the halt records name different generations.
+  The uninterrupted reader observes generation 1. The delayed reader
+  first sees generation 2. Separate homes exercise 516 refusals
+  without fatal evidence and 156 new installations.
 - [Two L1 readers](TLA.md#what-if-the-l1-reader-is-behind-the-recovery-block)
   select the same fork. One reader is still behind the recovery block
   when the app reopens. All 48 histories wait twice. In 42 the original
@@ -473,6 +479,16 @@ The last two rows count node schedules on existing forks. Their
 `c1f07d3a0c1c638aad52ca936ce857081436be29`. They use the real ABCI
 application with a mock execution engine and a paused clock. They
 do not measure signing behavior or time to recover on a live network.
+
+[Signing during the retry](TLA.md#what-can-filepv-sign-before-the-retry)
+runs separately at the same two revisions. Each direction compares
+39 histories and 634 observations per revision. TLC rejects 984 altered
+histories. Two runs halt on the first released callback. After a missing
+record 13 halt on callback 2. After a missing finalized number 19 halt
+on callback 31. Five keep the same generation. All 34 halted homes
+refuse to reopen. The [signer comparison](alignment/recovery_vote.py)
+uses a local FilePV and one validator. It exercises neither remote
+signing nor live fork selection.
 
 To repeat the first four comparisons at the other tested revisions, use
 `--revision` with one of the following commits.
@@ -621,7 +637,7 @@ CI checks the clean export first. It then removes each history and
 each observation in turn and requires the validator to reject the
 result. For a consecutive, one-based `step` column, CI also repeats
 each nonterminal deletion with the remaining steps renumbered.
-The 46 exports exercise 893 history deletions, 5,013 row deletions and
+The 47 exports exercise 932 history deletions, 5,647 row deletions and
 189 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
@@ -656,6 +672,7 @@ or a different violation fails the check.
 | RecoveryReorgTrace   |      18 | Reverse recovery and a same-block key update | `ForkOrder`        |
 | RecoveryNodeTrace    |      14 | Delay a retry while catching up              | `NodeOrder`        |
 | RecoveryLagTrace     |      10 | Refuse a home before reaching its recovery   | `LagOrder`         |
+| RecoveryVoteTrace    |      14 | Confuse a nil prevote with a block prevote   | `VoteOrder`        |
 | PeerHeadTrace        |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace        |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -678,14 +695,14 @@ or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 399 changes exercise 44 projections. The 46 baseline runs include
+These 413 changes exercise 45 projections. The 47 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 79 additional progress checks. Twenty-three remove weak fairness
-across 21 trace modules, including both replay policies. The other 56 keep
+There are 85 additional progress checks. Twenty-four remove weak fairness
+across 22 trace modules, including both replay policies. The other 61 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -714,6 +731,8 @@ Three recovery probes prevent branch selection, stop after finalizing
 B1 or skip the final observation. Three node probes prevent selection,
 stop the worker at B2 or omit the retry at second 31. Three probes
 for the lagging reader prevent installation, catch-up or the final retry.
+Five signing probes omit either initial failure, stop the timer, skip
+the stable retry or skip the final store read.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.
