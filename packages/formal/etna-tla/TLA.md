@@ -1929,6 +1929,107 @@ proposal's earlier L1 block in 432, 492 and 502. No fork switches in
 this test. The schedule fixes where consensus waits and supplies no
 wall-clock bound on signing or detection.
 
+#### Who commits when the validators stop at different times?
+
+Follow **`2 3 2 2 2`**. A proposes block 45 on G0 and prevotes it.
+G1 then becomes final on L1 at the same checkpoint, 42. The proposal
+still carries its earlier G0 anchor at L1 block 68. B and C process
+it before their trust polls read block 69.
+
+```sh
+python3 alignment/recovery_quorum.py "$TLA2TOOLS_JAR" --traces
+```
+
+The five inputs are the power profile, three poll times in A, B, C
+order and the delivery route. Profile 1 gives each validator one vote
+of equal weight. Profile 2 gives them 1, 2 and 3 units of power.
+Stopped keys remain in the denominator. Read these four observations
+from [the trace](alignment/RecoveryQuorumTrace.tla) for the example.
+
+| Step | What reaches A                       | What persists                                                |
+| ---: | ------------------------------------ | ------------------------------------------------------------ |
+|    5 | Only A and C's prevotes, exactly 4/6 | B and C saw all three prevotes and signed block precommits.  |
+|    6 | No new vote                          | B and C each record a halt on G1.                            |
+|    7 | B and C's block precommits, 5/6      | A signs nil and commits 45. B and C remain at 44.            |
+|    8 | A's own poll reads G1                | A halts too. All three apps refuse to reopen the old stores. |
+
+Why can A do both? On a block precommit quorum, CometBFT
+[enters precommit before commit](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L2381-L2398).
+Without a local prevote quorum it
+[signs nil](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1498-L1510).
+The seen commit verifies with B and C alone. Change the profile to 1
+and their two signatures are exactly two thirds, so nobody commits.
+Keep profile 2 and change the route to 4. Now A also misses B's
+precommit. A collector can verify the commit but no app applies 45.
+None of these local outcomes advances the recovered checkpoint.
+
+The [driver](alignment/recovery_quorum.py) takes only the five inputs
+from TLC. A second run generates the same grid in Rust and sends the
+actual observations back to TLC. To read another row, use these rules.
+
+- Steps 1 and 3 cover A's proposal and prevote, then the peers' prevotes.
+  Steps 5 and 7 deliver prevotes and precommits. Poll times 0 through 3
+  run at steps 2, 4, 6 and 8 respectively. Only B and C can poll at 0.
+  With all three inputs at 4 the chain stays on G0 and all poll at step 8.
+- Route 0 delivers votes already sent, even after the sender stops.
+  Route 1 omits votes from senders already stopped at each delivery.
+  Routes 2, 3 and 4 withhold only B's prevote, precommit or both from A.
+- After `step`, `halted`, `prevotes` and `precommits` track stopped
+  workers and block signers. `shared_votes` and `shared_commits` identify
+  signers at a passive collector. `vote_qc` and `commit_qc` indicate
+  support above two thirds there. `applied` identifies stores
+  that committed 45. `a_votes` and `a_commits` read A's local block votes.
+  Identity masks use A = 1, B = 2, C = 4. The separate `a_nil` bit records
+  the signed nil precommit. It contributes no power to the block.
+
+The [Go fixture](comet/testdata/recovery_quorum_test.go) drives stock
+CometBFT round zero with three FilePVs. It verifies the common BlockID,
+each last signature and each saved commit. The [Rust fixture](alignment/recovery_quorum.rs)
+checks three ABCI stores, EL heads, L1 reads and persisted halt causes.
+Physical heights 3 and 6 stand for 42 and 45. The committee change
+at height 4 takes effect at 6. The prefix uses fixture state and mock
+L1 and EL data. The driver schedules each poll explicitly and stops
+driving a peer after its worker exits. This excludes live gossip,
+later rounds and [signing during launcher shutdown](#votes-between-abci-disconnect-and-launcher-exit).
+
+#### When does the EL replace the old suffix?
+
+Continue the example `2 3 2 2 2` above. The old ABCI stores remain set
+aside. Give each node an empty ABCI directory and reopen its own EL
+database. A still has G0 through 45. B and C have G0 through 44.
+The [start decision](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/start.rs#L284-L320)
+installs the same G1 start at 42 on all three. Their EL tips still differ.
+
+| Step | Last action                       | G1 app on disk | Canonical EL tips A, B, C | Ready | Pending |
+| ---: | --------------------------------- | -------------: | ------------------------- | ----: | ------: |
+|    9 | Open, align startup and InitChain |             42 | 45, 44, 44 on G0          |     0 |       0 |
+|   10 | Match the retained landing        |             42 | 45, 44, 44 on G0          |     7 |       0 |
+|   11 | FinalizeBlock returns             |             42 | 43, 43, 43 on G1          |     7 |       7 |
+|   12 | Commit returns                    |             43 | 43, 43, 43 on G1          |     7 |       0 |
+
+Only recovery runs have these four extra steps. The first eight steps
+leave the last five fields at zero. From step 9 the earlier fields
+retain the final G0 observations. `disk` is the common durable G1 height.
+`ready`, `el45`, `el43` and `pending` are identity masks for matched
+trust, G0 tip 45, G1 tip 43 and a pending app state. A peer with neither
+EL bit still has its old tip at 44. The fixture compares the actual
+canonical hashes even when the candidate is already known to the EL.
+
+The [recovery record](alignment/generation.rs) at 69 names the start
+and fallback keys. It preserves the earlier G0 landing at 42. The new
+app has no G1 Comet block at 42. Its first fresh trust read must recover
+the G0 EL and Comet hashes from that landing. The Rust driver has A
+prepare the first G1 block and supplies the same decision to each app.
+Each app accepts the envelope. The driver checks its EL header hash
+against the cached verdict, the `FinalizeBlock` response and the pending
+parent. It also checks that the pending Comet hash matches the synthetic
+request ID. The EL changes before `Commit` writes the new app state.
+
+The driver assumes the G1 decision. It does not run G1 consensus, restart
+CometBFT between steps 11 and 12 or check the recovery authorization nonce
+against a contract. See the [first-block restart limitation](#recovery-with-a-live-launcher-and-three-peers)
+and the separate [Inbox comparison](#from-a-block-prevote-to-local-commit-and-settlement).
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the
@@ -5233,7 +5334,8 @@ identities and a frozen statement. The client uses mock L1 and EL services.
 No proof connects the client bytes to Forge. Holding the poll shows an
 ordering allowed by the fixture. It gives no latency bound for
 [RECOV-8-16](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L476)
-and shows no signing after detection. Multi-validator timing remains open.
+and shows no signing after detection. For a separate comparison with
+three validators, [vary the order of their polls](#who-commits-when-the-validators-stop-at-different-times).
 
 ### Replaying block 45 after a crash
 

@@ -31,6 +31,7 @@ import reference
 import final_reorg
 import recovery_lag
 import recovery_node
+import recovery_quorum
 import recovery_reorg
 import recovery_vote
 import peer_pool
@@ -131,6 +132,7 @@ def reference_baseline(histories):
 
 
 BASELINES = {
+    "RecoveryQuorumTrace": (recovery_quorum.Row, recovery_quorum.index),
     "RecoveryVoteTrace": (recovery_vote.Row, recovery_vote.index),
     "FinalReorgTrace": (final_reorg.Row, final_reorg.index),
     "RecoveryLagTrace": (recovery_lag.Row, recovery_lag.index),
@@ -183,6 +185,29 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryQuorumTrace": ("RecoveryQuorum", "QuorumOrder", (
+        ("swap power profiles", "IF profile = 1 THEN BlockQuorum", "IF profile = 2 THEN BlockQuorum"),
+        ("count A and C at the boundary", "BlockQuorum(1,2,3,senders)", "BlockQuorum(1,1,3,senders)"),
+        ("recover on the stable chain", "cut = 0 /\\ ~Stable", "cut = 0"),
+        ("delay the trust poll", "poll[v] = cut", "poll[v] < cut"),
+        ("prevote after a halt", r"Live \cap who", "who"),
+        ("deliver held votes", r"IF route = 1 THEN signed \cap Live ELSE signed", "signed"),
+        ("forget votes in flight", r"IF route = 1 THEN signed \cap Live ELSE signed", r"signed \cap Live"),
+        ("ignore the B to A delay", r'IF missing THEN senders \ {"B"} ELSE senders', "senders"),
+        ("use collector votes locally", 'Quorum(IF v = "A" THEN local ELSE shared)', "Quorum(shared)"),
+        ("precommit without quorum", "Recipients(sharedVotes',aVotes')", "Live"),
+        ("apply without quorum", "Recipients(sharedCommits',aCommits')", "Live"),
+        ("require a local block signature", "Recipients(sharedCommits',aCommits')",
+         r"Recipients(sharedCommits',aCommits') \cap precommits"),
+        ("lose the nil signature", r'''aNil' = ("A" \in applied' /\ ~Quorum(aVotes))''', "aNil' = FALSE"),
+        ("start above the cut", "!.disk = inbox.start", "!.disk = inbox.start + 1"),
+        ("lose the old head on restart", "!.el45 = applied", "!.el45 = {}"),
+        ("reuse old trust on startup", "!.el45 = applied", "!.el45 = applied, !.ready = Members"),
+        ("skip the first fork choice", "!.el43 = Members", "!.el43 = {}"),
+        ("publish on FinalizeBlock", "!.pending = Members", "!.pending = Members, !.disk = 43"),
+        ("omit the pending result", "!.pending = Members", "!.pending = {}"),
+        ("retain the pending result", "!.pending = {}", "!.pending = Members"),
+    )),
     "RecoveryVoteTrace": ("RecoveryVote", "VoteOrder", (
         ("move the retry forward", "elapsed' + 30", "elapsed' + 29"),
         ("move the retry back", "elapsed' + 30", "elapsed' + 31"),
@@ -782,6 +807,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryQuorumTrace": "WF_vars(Next)",
     "RecoveryVoteTrace": "WF_voteVars(VoteNext)",
     "RecoveryLagTrace": "WF_lagVars(LagNext)",
     "RecoveryNodeTrace": "WF_nodeVars(NodeNext)",
@@ -809,6 +835,13 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryQuorumTrace":
+        yield "never deliver prevotes", "step = 5 -> RelayPrevotes", "step = 5 -> FALSE"
+        yield "never deliver precommits", "step = 7 -> RelayPrecommits", "step = 7 -> FALSE"
+        yield "skip the last poll", "Len(rows) < End", "Len(rows) < 7"
+        yield "never install G1", "THEN NewGeneration(step)", "THEN FALSE"
+        yield "never finalize the first G1 block", "fresh.ready = Members", "FALSE"
+        yield "never commit the first G1 block", "fresh.pending = Members", "FALSE"
     if module == "RecoveryVoteTrace":
         yield "lose the failed read", "THEN Missed", "THEN FALSE"
         yield "forget the failed record", "ELSE MissRecord", "ELSE FALSE"

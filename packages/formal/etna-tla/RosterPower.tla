@@ -35,4 +35,12 @@ PrefixPower(tag, n) ==
        + (IF n > 2 THEN r[3][2] ELSE 0) + (IF n > 3 THEN r[4][2] ELSE 0)
 TotalPower(tag) == PrefixPower(tag, Len(Roster(tag)))
 Enough(tag, n) == 3 * PrefixPower(tag,n) > 2 * TotalPower(tag)
+
+\* Use the full signing set even when one of its keys has stopped.
+\* A role can represent a group, or have zero power when absent.
+BlockQuorum(a, b, c, voters) ==
+    LET signed == (IF "A" \in voters THEN a ELSE 0)
+                + (IF "B" \in voters THEN b ELSE 0)
+                + (IF "C" \in voters THEN c ELSE 0)
+    IN 3 * signed > 2 * (a + b + c)
 ========================================================================

@@ -45,6 +45,7 @@ PROGRESS = {
     "RecoveryReorgTrace": "RecoveryProgress",
     "RecoveryNodeTrace": "NodeProgress",
     "RecoveryVoteTrace": "VoteProgress",
+    "RecoveryQuorumTrace": "QuorumProgress",
     "RecoveryLagTrace": "LagProgress",
     "LanderReorgTrace": "LanderProgress",
     "ProofSuccessTrace": "SuccessProgress",

@@ -166,7 +166,7 @@ if __name__ == "__main__":
             build_test(args.build_wire, "ballot_test.go", "wait_wire_test.go",
                        "wait_test.go", "late_test.go", "late_wire_test.go", "successor_test.go",
                        "catchup_test.go", "limit_test.go", "progress_test.go", "progress_rpc_test.go",
-                       "progress_replay_test.go", "progress_cold_test.go")
+                       "progress_replay_test.go", "progress_cold_test.go", "recovery_quorum_test.go")
         print(json.dumps({"module": MODULE, "sum": CHECKSUM}))
     elif args.wal_only:
         print(json.dumps({"module": MODULE, "sum": CHECKSUM, "histories": run(wal_only=True)}))

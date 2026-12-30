@@ -501,23 +501,12 @@ async fn check_exit(fx: &Fixture, root: &Path, case: &[u64]) {
     };
     let ((), output) = tokio::join!(server, launch(root, case));
     let store = Store::new(root.join("prefix"));
-    let evidence = store.fatal_evidence().unwrap().unwrap();
     let checkpoint_exit = case.ends_with(&[43]);
-    assert!(evidence.contains(if checkpoint_exit { WRONG_COMET } else { SUPERSEDED }));
-    let durable = store.load().unwrap().unwrap();
+    let cause = if checkpoint_exit { WRONG_COMET } else { SUPERSEDED };
+    let durable = check_persisted_halt(fx, &store, cause).await;
     let committed = case.contains(&37) || case.contains(&41);
     assert_eq!(durable.last_height, if committed { 6 } else { 5 });
     assert_eq!(store.load_at(6).unwrap().is_some(), committed);
-    // Exercise the public startup path over the same store. A pre-publication
-    // refusal has a different error type and must not count as this halt.
-    let restart =
-        App::open(fx.l1(), fx.engine(), fx.params.clone(), store.clone(), test_options()).await;
-    let Err(StartError::App(error)) = restart else { panic!("expected a persisted app halt") };
-    assert!(matches!(*error, AbciError::SafetyHalt(reason)
-        if reason.contains("persisted fatal evidence") && reason.contains(&evidence)));
-    assert_eq!(store.fatal_evidence().unwrap().as_ref(), Some(&evidence));
-    assert_eq!(store.load().unwrap().as_ref(), Some(&durable));
-    assert!(!store.start_dir().exists());
     let stdout = String::from_utf8(output.stdout).unwrap();
     if case.ends_with(&[49]) {
         recovery_vote::report(root, &stdout, &durable, true);
@@ -534,6 +523,23 @@ async fn check_exit(fx: &Fixture, root: &Path, case: &[u64]) {
     } else {
         print!("{stdout}");
     }
+}
+
+// Exercise the public startup path over the same store. A pre-publication
+// refusal has a different error type and must not count as this halt.
+pub(super) async fn check_persisted_halt(fx: &Fixture, store: &Store, cause: &str) -> AppState {
+    let evidence = store.fatal_evidence().unwrap().unwrap();
+    assert!(evidence.contains(cause));
+    let durable = store.load().unwrap().unwrap();
+    let restart =
+        App::open(fx.l1(), fx.engine(), fx.params.clone(), store.clone(), test_options()).await;
+    let Err(StartError::App(error)) = restart else { panic!("expected a persisted app halt") };
+    assert!(matches!(*error, AbciError::SafetyHalt(reason)
+        if reason.contains("persisted fatal evidence") && reason.contains(&evidence)));
+    assert_eq!(store.fatal_evidence().unwrap().as_ref(), Some(&evidence));
+    assert_eq!(store.load().unwrap().as_ref(), Some(&durable));
+    assert!(!store.start_dir().exists());
+    durable
 }
 
 #[tokio::test]

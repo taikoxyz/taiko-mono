@@ -490,6 +490,31 @@ refuse to reopen. The [signer comparison](alignment/recovery_vote.py)
 uses a local FilePV and one validator. It exercises neither remote
 signing nor live fork selection.
 
+[Three validators observing recovery](TLA.md#who-commits-when-the-validators-stop-at-different-times)
+use the same two revisions. In each direction the [comparison](alignment/recovery_quorum.py)
+covers the same 218 inputs and 2,608 observations per revision. TLC
+rejects 6,297 altered histories. Two controls stay on G0 and commit
+at all three nodes. The table counts only the 216 schedules with
+G1 final before B and C process the proposal.
+
+| Power A, B, C | Schedules | Prevote quorum at collector | Block precommit quorum at collector | At least one local commit | A signs nil and commits |
+| ------------- | --------: | --------------------------: | ----------------------------------: | ------------------------: | ----------------------: |
+| 1, 1, 1       |       108 |                          50 |                                  12 |                        10 |                       0 |
+| 1, 2, 3       |       108 |                          54 |                                  30 |                        25 |                       4 |
+
+In seven schedules a collector verifies a block commit but no local
+app commits. All receivers have stopped or the only remaining receiver
+lacks a vote. In 35 schedules at least one app commits. All 648 old
+homes refuse to reopen after their own poll.
+
+[Startup on G1](TLA.md#when-does-the-el-replace-the-old-suffix) adds
+four observations to each of the 216 recovery histories. The 648 fresh
+ABCI stores start at 42. Their EL databases retain 592 old tips at
+44 and 56 at 45 until the first G1 FinalizeBlock. All three apps
+then commit the same child within each run. These counts describe
+scheduled deliveries in one G0 round and a supplied G1 decision with
+mock L1 and EL data. They give no probabilities or settlement guarantees.
+
 To repeat the first four comparisons at the other tested revisions, use
 `--revision` with one of the following commits.
 
@@ -637,8 +662,8 @@ CI checks the clean export first. It then removes each history and
 each observation in turn and requires the validator to reject the
 result. For a consecutive, one-based `step` column, CI also repeats
 each nonterminal deletion with the remaining steps renumbered.
-The 47 exports exercise 932 history deletions, 5,647 row deletions and
-189 renumbered deletions. These checks reuse the same TLC output.
+The 48 exports exercise 1,150 history deletions, 8,255 row deletions and
+2,579 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -673,6 +698,7 @@ or a different violation fails the check.
 | RecoveryNodeTrace    |      14 | Delay a retry while catching up              | `NodeOrder`        |
 | RecoveryLagTrace     |      10 | Refuse a home before reaching its recovery   | `LagOrder`         |
 | RecoveryVoteTrace    |      14 | Confuse a nil prevote with a block prevote   | `VoteOrder`        |
+| RecoveryQuorumTrace  |      20 | Require a block signature to commit locally  | `QuorumOrder`      |
 | PeerHeadTrace        |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace        |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -695,14 +721,14 @@ or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 413 changes exercise 45 projections. The 47 baseline runs include
+These 433 changes exercise 46 projections. The 48 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 85 additional progress checks. Twenty-four remove weak fairness
-across 22 trace modules, including both replay policies. The other 61 keep
+There are 92 additional progress checks. Twenty-five remove weak fairness
+across 23 trace modules, including both replay policies. The other 67 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -733,6 +759,8 @@ stop the worker at B2 or omit the retry at second 31. Three probes
 for the lagging reader prevent installation, catch-up or the final retry.
 Five signing probes omit either initial failure, stop the timer, skip
 the stable retry or skip the final store read.
+Six quorum probes skip prevote delivery, precommit delivery, the last
+poll, G1 installation, finalization of its first block or the commit.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

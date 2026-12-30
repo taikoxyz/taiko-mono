@@ -15,8 +15,5 @@ Power(h) ==
 Quorum(h, voters) ==
     LET weights == Power(h)
         extra == IF h = 44 /\ WalMode THEN weights.C ELSE 0
-        signed == (IF "A" \in voters THEN weights.A ELSE 0)
-                + (IF "B" \in voters THEN weights.B ELSE 0)
-                + (IF "C" \in voters THEN extra ELSE 0)
-    IN 3 * signed > 2 * (weights.A + weights.B + extra)
+    IN BlockQuorum(weights.A, weights.B, extra, voters)
 ==========================================================================

@@ -145,6 +145,14 @@ with an L1 reader still behind the recovery block.
 to see why two runs reporting the same checkpoint can leave
 different prevotes on disk.
 
+**Can a validator commit a block after signing nil?** Yes. In the
+[three-validator example](TLA.md#who-commits-when-the-validators-stop-at-different-times),
+A lacks a prevote quorum and signs a nil precommit. The block
+precommits that B and C sent before stopping carry 5/6 of the power.
+A commits locally before its own poll discovers G1. The recovery
+checkpoint on L1 stays at 42. [Reuse all three EL databases](TLA.md#when-does-the-el-replace-the-old-suffix)
+to see when the first G1 child replaces the old blocks.
+
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),
 the local estimate fails once or twice while the entire batch is pending.

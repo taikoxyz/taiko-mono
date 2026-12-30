@@ -33,6 +33,18 @@ struct Checkpoint {
     chain_id: String,
 }
 
+// Recovery starts a new generation without rewriting the previous landing.
+pub(super) fn mark_recovery(words: &mut Vec<(B256, U256)>, height: u64, at: u64, keys: B256) {
+    words.push((inbox::slot(inbox::RECOVERY_GENERATION), U256::from(1)));
+    words.extend(inbox::generation_slots(1).into_iter().zip([
+        U256::from(height),
+        U256::from(at),
+        U256::from(Fixture::l1_timestamp(at)),
+        keys.into(),
+        U256::from(RECOVERY_MAX_ANCHOR_AGE),
+    ]));
+}
+
 // The landing precedes the generation record. Preserve its original
 // parent and generation across the recovery and the new anchor.
 fn inputs(fx: &Fixture, prior: Option<&Checkpoint>, mode: u64) -> (MockL1, MockEngine, u64) {
@@ -64,14 +76,7 @@ fn inputs(fx: &Fixture, prior: Option<&Checkpoint>, mode: u64) -> (MockL1, MockE
     // At c=127 the new record names a different pair. By the time
     // the app starts, the live list has already moved back.
     let keys = if c.height == 127 { fallback_list(&[2, 6]) } else { fx.fallback_keys.clone() };
-    words.push((inbox::slot(inbox::RECOVERY_GENERATION), U256::from(1)));
-    words.extend(inbox::generation_slots(1).into_iter().zip([
-        U256::from(c.height),
-        U256::from(RECOVERY),
-        U256::from(Fixture::l1_timestamp(RECOVERY)),
-        keys.hash().into(),
-        U256::from(RECOVERY_MAX_ANCHOR_AGE),
-    ]));
+    mark_recovery(&mut words, c.height, RECOVERY, keys.hash());
     let mut at_recovery = words.clone();
     at_recovery.push((inbox::slot(inbox::FALLBACK_KEYS_HASH), keys.hash().into()));
     let at = insert(RECOVERY, at_recovery);
