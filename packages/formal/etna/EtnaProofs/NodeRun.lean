@@ -631,7 +631,8 @@ theorem node_update_accepted {rules : Rules} {address : Hash → Nat}
     valid, rfl, rfl,
     weights_ordered address target⟩
 
-/-- In a node's run of one generation, the 4.3 set signs every height the run reaches. The run's
+/-- In a node's run of one generation, the 4.3 set signs every height the run reaches, if addresses
+are injective and fit 160 bits on the keys of the run's 4.3 sets (`lossless`). The run's
 states sit at o through o + n. The state at H − 1 holds the CometBFT set that signs H. It is the
 set `signingSet` gives at H in CometBFT order, read over the decision words of the run's own
 post-states: the origin fallback for o + 1 and o + 2, then H − 2's decision for each later H,
@@ -660,8 +661,9 @@ theorem node_signs_4_3 {rules : Rules} {address : Hash → Nat}
   rw [show height = s.height + 1 by omega]
   exact decided
 
-/-- Every validator state of a node's run holds exactly 4.3's sets in CometBFT order: at height h,
-the set for h + 1, the set for h + 2 and, above the origin, the set that signed h. -/
+/-- Every validator state of a node's run holds exactly 4.3's sets in CometBFT order, under the
+address premise of `node_signs_4_3`: at height h, the set for h + 1, the set for h + 2 and, above
+the origin, the set that signed h. -/
 theorem node_state_holds_4_3 {rules : Rules} {address : Hash → Nat}
     {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
     {staking : L2Staking.State} {genesis s : CommitState} {blocks : List BlockInput}
@@ -686,7 +688,8 @@ the guest checks at H, read over the landed post-states, is the node's 4.3 set a
 node's state at H − 1 holds exactly that set, in CometBFT order, to sign H. No vote of the node is
 modeled. Execution equivalence says each landed block carries the decision words of the node's
 post-state at its height. The node's genesis and the landings open the same key list, `originKeys`,
-for the origin's fallback key hash. The guest premises are those of `landed_run_covered`. -/
+for the origin's fallback key hash. The address premise is that of `node_signs_4_3`, and the guest
+premises are those of `landed_run_covered`. -/
 theorem node_signs_landed {rules : PerBlockGuest.BoundaryRules} {verify : PerBlockGuest.VerifyVote}
     {chainId : String} {address : Hash → Nat} {origin : GenerationOrigin}
     {originKeys : List Hash} {chainGeneration : Nat} {staking : L2Staking.State}

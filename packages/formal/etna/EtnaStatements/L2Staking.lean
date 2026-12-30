@@ -50,7 +50,7 @@ def ReachableSnapshotPower : Prop :=
 /-- A forfeited bond never holds a seat again (FORF-4.4-11, FORF-4.4-21). Take a run of calls
 from the empty ledger, each at a height below 2^48 − 1. Every forfeited bond then has an exit
 set, and a bond with an exit holds no seat (STAKE-4.1-13b). At height 2^48 − 1 a forfeiture sets
-no exit on a bond that has none, and a top-up in that block seats that bond again. -/
+no exit on a bond that has none, and a top-up in that block can seat that bond again. -/
 def ForfeitedNeverSeated : Prop :=
   ∀ {adapters : Adapters} {config : Config} {calls : List (Nat × Call)} {id : Nat} {bond : Bond},
     (∀ call ∈ calls, call.1 < noExit) →

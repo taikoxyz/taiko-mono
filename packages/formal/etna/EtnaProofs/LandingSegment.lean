@@ -137,7 +137,7 @@ theorem accepted_segment_boundary {rules : BoundaryRules} {verify : VerifyVote}
 /-- Segment soundness. In an accepted landing over (p,h], every block's validator hashes
 commit the sets that sign it and its successor, and the block is an ancestor, through
 last-block hashes, of a block b' at or above it whose commit carries more than two-thirds
-of b'`s own signing set, which signs every block from b to b'. -/
+of the own signing set of b', which signs every block from b to b'. -/
 theorem accepted_landing_covered {rules : BoundaryRules} {verify : VerifyVote}
     {chainId : String} {origin : GenerationOrigin} {originKeys : List Hash} {seg : Segment}
     (accepted : acceptSegment rules verify chainId origin originKeys seg = true)
@@ -517,9 +517,9 @@ private theorem setsRead_join {rules : BoundaryRules} {verify : VerifyVote} {cha
         exact ⟨first, List.mem_cons_self, .inr (.inr ⟨height, atHeight⟩)⟩
   · exact ⟨seg, List.mem_cons_of_mem _ (List.mem_cons_of_mem _ inRest), reads⟩
 
-/-- Composition across landings. Let landing B start at the checkpoint that accepted landing A
-leaves at its terminal block p. Then B's boundary sets for p, p + 1 and p + 2 are the ones A's
-set function gives there, and A and B join into one accepted landing over (p0,h]. B opens the
+/-- Composition across landings. Let accepted landing B start at the checkpoint that accepted
+landing A leaves at its terminal block p. Then B's boundary sets for p, p + 1 and p + 2 are the ones
+A's set function gives there, and A and B join into one accepted landing over (p0,h]. B opens the
 set for p, and unless p = o + 1 the set for p + 1, from a header hash, so it can list their members
 in another order than A. A landing that starts at o or o + 1 takes the set for its first block from
 the key list that it opens for the origin's fallback key hash. That list, `originKeys`, is the same

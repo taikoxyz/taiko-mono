@@ -46,9 +46,9 @@ def Certifies (rules : BoundaryRules) (verify : VerifyVote) (chainId : String)
       commit = true ∧
     followLinks rules signed.header (signed.header.height - blk.header.height) = some blk.header
 
-/-- Registration premise (STAKE-4.1-4): the adapter accepts only a canonical compressed key,
-whose prefix fits the snapshot record's prefix byte and whose ckAddr is the address of that key.
-`address` is the derivation the vote recovery uses too. -/
+/-- Registration premise (STAKE-4.1-6, STAKE-4.1-8, STAKE-4.1-10): the adapter accepts only a
+canonical compressed key, whose prefix fits the snapshot record's prefix byte and whose ckAddr is
+the address of that key. `address` is the derivation the vote recovery uses too. -/
 def CanonicalRegistration (adapters : L2Staking.Adapters) (address : Hash → Nat) : Prop :=
   ∀ caller key pop, adapters.registerOK caller key pop = true →
     key.ckPrefix < 2^8 ∧ key.ckAddr = address (compressedKey key.ckPrefix key.ckX)

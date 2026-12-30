@@ -2,9 +2,9 @@ import EtnaModel.SignalService
 
 /-! The L1 Bridge's read path on the shared SignalService (RECOV-8-27a, ANCHORLESS section 4).
 `processMessage` verifies a signal and consumes it in the same call. A retry of a message left
-`RETRIABLE` uses its signal without a proof. Each call reads proof roots through the
-SignalService's root resolution at the moment it runs; `Funds.Run` gives that resolution from
-the checkpoints in the SignalService. Message invocation is a decoded adapter result. Fees, quotas,
+`RETRIABLE` uses its signal without a proof. Each call reads proof roots through the SignalService's
+root resolution at the moment it runs; `Settlement.l1StateRoot` gives that resolution from the
+checkpoints in the SignalService. Message invocation is a decoded adapter result. Fees, quotas,
 recall, the FAILED and RECALLED statuses and pausing are outside the model. The revocation that a
 rollback makes is `Settlement.Revokes`. -/
 namespace Etna.Design.Bridge

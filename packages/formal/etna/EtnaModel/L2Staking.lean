@@ -486,7 +486,8 @@ inductive PrincipalLoss (adapters : Adapters) (s : State) (id : Nat) (bond : Bon
       bond.exitHeight ≠ noExit → bond.exitHeight + s.config.withdrawalDelay ≤ height →
       PrincipalLoss adapters s id bond
         (height, .transaction timestamp bond.owner (.withdraw id recipient)) 0
-  /-- Its key signed two different blocks at one height and round (STAKE-4.1-32). -/
+  /-- Its key signed two votes of one type, height and round with different block ids, one of which
+  can be nil (STAKE-4.1-32). -/
   | doubleSigned {height timestamp caller generation : Nat} {a b : Vote} {sigA sigB : Hash} :
       doubleSign s adapters generation a b sigA sigB = some id →
       PrincipalLoss adapters s id bond

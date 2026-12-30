@@ -85,12 +85,12 @@ class StatementsPageTests(unittest.TestCase):
 
     @unittest.skipUnless(ROOT.name == 'etna', 'only the Etna package has a specification')
     def test_rules_quote_the_code_of_the_specification(self):
-        check = self.package.check
-        spec = check.pinned(self.package.config, check.SPEC).replace(r'\|', '|')  # a pipe in a table cell
-        shown = {(rule, span) for rule, (is_code, text) in self.package.texts.items() if not is_code
-                 for span in re.findall('`[^`]+`', text)}
-        self.assertTrue(shown)
-        self.assertEqual({(rule, span) for rule, span in shown if span not in spec}, set())
+        check, code, written = self.package.check, re.compile('`[^`]+`'), {}
+        for line in check.pinned(self.package.config, check.SPEC).splitlines():
+            _, *parts = check.INLINE_MARKER.split(line.replace(r'\|', '|'))  # `\|` is a pipe in a table
+            written |= zip(parts[::2], map(code.findall, parts[1::2]))
+        shown = {rule: code.findall(text) for rule, (is_code, text) in self.package.texts.items() if not is_code}
+        self.assertEqual(shown, written)
 
     def test_a_statement_ends_where_its_proof_starts(self):
         for statement in ('theorem t (h : a (b := 1)) : { x with y := 2 } = z',

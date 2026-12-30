@@ -6,9 +6,10 @@ open L2StakingProtocol
 /-- Within a generation, a block's ruleset depends only on its timestamp and its planned stop only
 on its parent's, not on which anchor the proposer picked (section 10.1). `before` and `after` are
 the Inbox at two anchors that are both fresh for the block (CONS-3.4-8), with any calls of the
-generation between them. An owner call between the anchors comes less than `maxAnchorAge` before the
-block's timestamp, so the value it sets does not apply to the block yet. A pending value that
-already applied stays, because `scheduleRules` promotes it to `activeRules`. -/
+generation between them. The parent's timestamp is not after the block's. An owner call between the
+anchors comes less than `maxAnchorAge` before the block's timestamp, so the value it sets does not
+apply to the block yet. A pending value that already applied stays, because `scheduleRules` promotes
+it to `activeRules`. -/
 def FreshAnchorsAgreeOnSchedule : Prop :=
   ∀ {before after : Inbox} {origin : PerBlockCommittee.GenerationOrigin}
       {generation firstTime lastTime blockTime parentTime : Nat},

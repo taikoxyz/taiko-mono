@@ -562,9 +562,9 @@ theorem candidate_double_sign_slashable : Statements.CandidateDoubleSignSlashabl
 
 /-- A guest double sign is evidence `slashDoubleSign` accepts (STAKE-4.1-31, STAKE-4.1-32). Two
 votes of one key that verify under the generation's chain id, of one type, height and round,
-for different blocks, pass `doubleSign` against the bond registered to the key's address. The
-premises: the reporter submits each vote as `ReportsVotes` decodes it, no key has address 0, and
-the votes' generation is not past the ledger's. -/
+with different block ids, pass `doubleSign` against the bond registered to the key's address. The
+premises: the reporter submits each vote as `ReportsVotes` decodes it, the key's address is not 0,
+and the votes' generation fits uint48 and is not past the ledger's. -/
 theorem double_sign_reported {verify : VerifyVote} {chainId : String} {generation : Nat}
     {address : Hash → Nat} {report : Vote → Report} {staking : L2Staking.State}
     {adapters : L2Staking.Adapters} {key : Hash} {a b : Vote} {id : Nat}
@@ -670,13 +670,12 @@ private def witnessCommit (blockHash : Hash) : Commit :=
   ⟨4, 0, ⟨blockHash, 1, 0⟩,
     [witnessVote (compressedKey 2 5) blockHash, witnessVote (compressedKey 2 6) blockHash]⟩
 
-/-- The fallback key set is not slashable (COMM-4.3-8c, LIMIT-12-23). A witness: a ledger
-reached from its empty state holds one bond in a live seat, recorded by the block start at
-height 2. Its stake is below the anchor's threshold, so decision at 2 opens the fallback keys,
-which sign height 4. That set signs two commits for different blocks at height 4, round 0, and
-both pass `validCommit`. Every fallback key signed both, none has a registered bond, and
-`slashDoubleSign` reverts against every bond for evidence recovered to a fallback key's
-address. -/
+/-- A fallback key set can double sign with no bond to slash (COMM-4.3-8c, LIMIT-12-23). A witness:
+a ledger reached from its empty state holds one bond in a live seat, recorded by the block start at
+height 2. Its stake is below the anchor's threshold, so decision at 2 opens the fallback keys, which
+sign height 4. That set signs two commits for different blocks at height 4, round 0, and both pass
+`validCommit`. Every fallback key signed both, none has a registered bond, and `slashDoubleSign`
+reverts against every bond for evidence recovered to a fallback key's address. -/
 theorem fallback_double_sign_unslashable :
     ∃ (rules : Rules) (verify : VerifyVote) (chainId : String) (adapters : L2Staking.Adapters)
       (address : Hash → Nat) (staking : L2Staking.State) (anchor : Anchor)

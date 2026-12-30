@@ -227,8 +227,8 @@ private theorem consecutive_snoc : ∀ {run : List Segment} {next : Segment},
     exact ⟨chained.1, consecutive_snoc (run := second :: rest) chained.2
       (fun last isLast ↦ joins last (by simpa using isLast))⟩
 
-/-- Every record the Inbox holds above S, and every checkpoint a landing saved, comes with the
-landings that lead to it. -/
+/-- Every record the Inbox holds above S, and every landing's checkpoint that the SignalService
+still holds, comes with the landings that lead to it. -/
 private def AllLanded (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
     (genesisHeight startHash : Nat) (inbox : Inbox) : Prop :=
   (∀ record ∈ inbox.landings, record = startRecord genesisHeight startHash ∨
@@ -581,7 +581,8 @@ private theorem verified_backed {adapters : Bridge.Adapters} {atStart : List Sav
   · exact Or.inl ⟨_, held, _, merkle⟩
   · exact Or.inr ⟨signal, List.mem_of_find?_eq_some saved, trivial, _, merkle⟩
 
-/-- A call that leaves a message `RETRIABLE` or `DONE` found it backed, or verified it now. -/
+/-- A call that leaves a message that was not `DONE` as `RETRIABLE` or `DONE` found it backed, or
+verified it now. -/
 private theorem call_backed {adapters : Bridge.Adapters} {atStart : List Saved} {inbox : Inbox}
     {s next : Bridge.Contracts} {call : Bridge.Call} {message : Hash}
     (accepted : Bridge.step adapters (l1StateRoot atStart inbox) s call = some next)
@@ -634,7 +635,8 @@ private theorem done_stays {adapters : Bridge.Adapters} {resolveRoot : Nat → O
     next => contradiction
 
 /-- What holds of a state while every landing it holds is certified. A message that was `NEW` in
-the first state of `states` and is `RETRIABLE` now is backed by a checkpoint still held. -/
+the first state of `states` and is `RETRIABLE` now is backed by a checkpoint held at the start or by
+one of a landing still held. -/
 private structure Trusted (rules : LandRules) (guest : GuestRules) (valid : ExecutionValid)
     (adapters : Bridge.Adapters) (atStart : List Saved) (genesisHeight startHash : Nat)
     (states : List L1State) (l1 : L1State) : Prop where
@@ -876,9 +878,9 @@ theorem no_landing_below_start {rules : LandRules} {inbox later : Inbox} {start 
   | some _ => exact (blocked atStart under result).elim
 
 /-- In every state of a history, a rolled-back one included, the owner's recovery for the current c
-and nonce succeeds while the counters and R's words fit. The next generation starts at c, so a
-landing can name c as its parent again (RECOV-8-34). `settings` are those that either recovery path
-writes first (RECOV-8-21, RECOV-8-22). -/
+and nonce, with rules zero and by `validUntil`, succeeds while the counters and R's words fit. The
+next generation starts at c, so a landing can name c as its parent again (RECOV-8-34). `settings`
+are those that either recovery path writes first (RECOV-8-21, RECOV-8-22). -/
 theorem history_recovers_at_checkpoint {rules : LandRules} {guest : GuestRules}
     {valid : ExecutionValid} {adapters : Bridge.Adapters} {atStart : List Saved}
     {genesisHeight startHash : Nat} {trusted : Option L1State} {l1 : L1State}

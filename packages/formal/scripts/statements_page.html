@@ -120,9 +120,12 @@ search.oninput = () => {
 };
 
 // Show one claim with the definitions it rests on, or the rules of one status
-const only = make('div', { className: 'only', hidden: true });
-let status = '';
-function show(keep, message) {
+const only = make('div', { className: 'only', hidden: true }), filters = make('div', { className: 'filters' });
+let view = { status: '' };
+function show(change) {
+  view = { ...view, keep: null, ...change };
+  const { status, keep, message } = view;
+  for (const b of filters.children) b.ariaPressed = String(b.value === status);
   for (const card of cards) card.hidden = keep ? !keep.has(card) : !!status && card.matches('.rule') && !card.matches('.' + status);
   for (const e of main.querySelectorAll('.group')) e.hidden = !e.querySelector('.card:not([hidden])');
   for (const e of main.querySelectorAll('.part, .package')) e.hidden = !!keep && !e.querySelector('.card:not([hidden])');
@@ -133,27 +136,32 @@ for (const list of main.querySelectorAll('.rests')) {
   const card = list.closest('.card');
   list.append(make('p', {}, make('button', { type: 'button', onclick: () => {
     const kept = new Set([card, ...[...list.querySelectorAll('a')].map((a) => at(a.getAttribute('href')))]);
-    show(kept, 'Showing ' + title(card) + ' and the ' + (kept.size - 1) + ' definitions it rests on.');
+    show({ keep: kept, message: 'Showing ' + title(card) + ' and the ' + (kept.size - 1) + ' definitions it rests on.' });
     card.scrollIntoView();
   } }, 'Show only these')));
 }
-const filters = make('div', { className: 'filters' });
 for (const [value, label] of [['', 'All rules'], ['partial', 'Partly proved'], ['supporting', 'Supporting check'], ['deferred', 'Not covered']]) {
-  filters.append(make('button', { type: 'button', ariaPressed: String(!value), onclick: (event) => {
-    status = value; show();
-    for (const b of filters.children) b.ariaPressed = String(b === event.currentTarget);
-  } }, label));
+  filters.append(make('button', { type: 'button', value, ariaPressed: String(!value), onclick: () => show({ status: value }) }, label));
 }
 main.querySelector('.overview').after(filters);
 
 // Jumps, with a way back that also works where the page is embedded and has no address bar
-const trail = [], back = make('button', { type: 'button', hidden: true, onclick: () => { scrollTo(0, trail.pop()); back.hidden = !trail.length; } }, 'Back');
+const trail = [], back = make('button', { type: 'button', hidden: true, onclick: () => {
+  const from = trail.pop(); back.hidden = !trail.length;
+  show(from.view); mark(from.current); address(from.hash); scrollTo(0, from.y);
+} }, 'Back');
 let current;
+function address(hash) {
+  try { history.replaceState(null, '', location.href.split('#')[0] + hash); } catch { /* an embedded page may not change its address */ }
+}
 function arrive(target) {
-  if (target.closest('[hidden]')) { status = ''; [...filters.children].forEach((b, i) => { b.ariaPressed = String(!i); }); show(); }
+  if (target.closest('[hidden]')) show({ status: '' });
   target.scrollIntoView();
+  mark(target.closest('.card'));
+}
+function mark(card) {
   for (const e of [current, entries.get(current)]) e?.classList.remove('current');
-  current = target.closest('.card');
+  current = card;
   for (const e of [current, entries.get(current)]) e?.classList.add('current');
   for (let d = entries.get(current)?.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
   entries.get(current)?.scrollIntoView({ block: 'nearest' });
@@ -163,8 +171,8 @@ document.addEventListener('click', (event) => {
   if (!target || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
   close(); nav.classList.remove('open');
-  trail.push(scrollY); back.hidden = false;
-  try { history.replaceState(null, '', link.getAttribute('href')); } catch { /* an embedded page may not change its address */ }
+  trail.push({ y: scrollY, view, current, hash: location.hash }); back.hidden = false;
+  address(link.getAttribute('href'));
   arrive(target);
 });
 

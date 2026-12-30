@@ -38,9 +38,9 @@ def segmentSet (rules : BoundaryRules) (origin : GenerationOrigin) (originKeys :
       deciding.input.fallbackKeys
   else none
 
-/-- `members` is a set that one of `segments` supplies or its check derives: one of its two openings,
-or the set that signs one of its heights. A segment from the origin supplies openings that its check
-does not read. -/
+/-- `members` is a set that one of `segments` supplies or its check derives: one of its two
+openings, or the set that signs one of its heights or of the two heights after them. A segment from
+the origin supplies openings that its check does not read. -/
 def setsRead (rules : BoundaryRules) (origin : GenerationOrigin) (originKeys : List Hash)
     (segments : List Segment) (members : List Member) : Prop :=
   ∃ seg ∈ segments, members = seg.openings.current ∨ members = seg.openings.next ∨

@@ -296,7 +296,8 @@ def ExecutionLive (rules : LandRules) (valid : ExecutionValid) (env : L1Env) (in
       (next.segment record) ∧ next.stateRoot ≠ 0
 
 /-- L1 liveness, discharged by L1 and the lander: the reference block is past and readable,
-its state holds the generation's origin record, and the transaction carries 1 to 6 blobs. -/
+its state holds the generation's origin record, the transaction carries 1 to 6 blobs, and the
+SignalService permits the checkpoint write. -/
 def L1Live (guest : GuestRules) (env : L1Env) (inbox : Inbox) (generation reference : Nat) :
     Prop :=
   reference < env.blockNumber ∧ env.blockHash reference ≠ 0 ∧

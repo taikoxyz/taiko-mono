@@ -32,9 +32,10 @@ The proof guests and the execution client live in other repositories and do not 
 Not every case can run everywhere:
 
 - The staking contract never sees an invalid `extraData`, because the block is invalid before the
-  call. It cannot hold a record with an invalid key, and a test cannot register a key without its
-  private key. The Solidity test skips those cases by id with the reason, so it runs 3 of the 9
-  `records` and 9 of the 23 `snapshots`. Rust runs them all.
+  call. It cannot hold a record with an invalid key or with a bit of word 2 set at or above bit 72,
+  and a test cannot register a key without its private key. The Solidity test skips those cases by
+  id with the reason, so it runs 3 of the 9 `records` and 9 of the 23 `snapshots`. Rust runs them
+  all.
 - The mapping of `miss_bitmap.json` `unknown-flag-misses` runs in Rust, but the node never decodes
   such a commit. Stock CometBFT refuses a commit with flag 0, and so do the client's decoders.
 

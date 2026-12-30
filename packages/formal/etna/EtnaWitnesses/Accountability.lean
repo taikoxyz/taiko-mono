@@ -42,8 +42,8 @@ private def above (below hash : Hash) : SegmentBlock :=
   ⟨hash, 642, ⟨42, some below, setHash initial, setHash candidate⟩,
     { fresh with snapshot := { fresh.snapshot with heightWord := 42 } },
     some (commitAt a 42 0 hash)⟩
-/-- Two runs that fork at 41 and carry two commits above the fork each. The right run's commit at 41
-is in round 1. -/
+/-- Two runs that fork at 41 and carry two commits each, at the fork and above it. The right run's
+commit at 41 is in round 1. -/
 private def longLeft : List SegmentBlock := [left, above 741 751]
 private def longRight : List SegmentBlock :=
   [{ right with commit := some (commitAt a 41 1 742) }, above 742 752]

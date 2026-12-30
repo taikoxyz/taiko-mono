@@ -40,9 +40,10 @@ private theorem step_leaves_new {adapters : Adapters} {resolveRoot : Nat → Opt
       · simp [Contracts.setStatus, same, fresh] at moved
     next => contradiction
 
-/-- Each message that a sequence of calls leaves RETRIABLE or DONE was processed by a call
-whose proof `verifySignalReceived` accepted against the root resolution that call ran under.
-Later changes to the roots, including voided checkpoints, do not revisit it. -/
+/-- Each message that was NEW before a sequence of calls and that the calls leave RETRIABLE or DONE
+was processed by one of them, whose proof `verifySignalReceived` accepted against the root
+resolution that call ran under. Later changes to the roots, including voided checkpoints, do not
+revisit it. -/
 theorem consumed_message_was_verified (adapters : Adapters) (s : Contracts)
     (calls : List ((Nat → Option Hash) × Call)) (message : Hash) (fresh : s.status message = .new)
     (consumed : (run adapters s calls).status message = .retriable ∨

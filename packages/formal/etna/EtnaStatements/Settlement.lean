@@ -4,15 +4,15 @@ namespace Etna.Design.Statements
 open L2StakingProtocol Land Funds SignalService Settlement
 
 /-- Settlement. While every landing the Inbox holds is certified, every checkpoint that it holds
-above S, and every SignalService checkpoint that a landing saved, was signed by the committee that
-4.3 prescribes. A chain of certified landings of its generation g leads to it from the record held
-at g's start height, which slot 258 gives. That record is the start write's at S or itself one of
-these checkpoints, so the landings lead back to the start's hash, and a recovery adds no root. That
-(S, the start's hash) is the right block is the start write's own authenticity (START-10-5,
-LAND-6.1-8a). Its block carries a commit of more than two-thirds of
-the voting power of the set that signs its height under g's chain_id, and each landed block since
-g's start is an ancestor of a block with such a commit. The sets follow from g's fallback keys and
-the landed blocks' own post-states alone, across landings, recoveries and rollbacks.
+above S, and every SignalService checkpoint that a landing saved and that it still holds, was signed
+by the committee that 4.3 prescribes. A chain of certified landings of its generation g leads to it
+from the record held at g's start height, which slot 258 gives. That record is the start write's at
+S or itself one of these checkpoints, so the landings lead back to the start's hash, and a recovery
+adds no root. That (S, the start's hash) is the right block is the start write's own authenticity
+(START-10-5, LAND-6.1-8a). Its block carries a commit of more than two-thirds of the voting power of
+the set that signs its height under g's chain_id, and each landed block since g's start is an
+ancestor of a block with such a commit. The sets follow from g's fallback keys and the landed
+blocks' own post-states alone, across landings, recoveries and rollbacks.
 
 Premises, each about the landings of this history alone: every landing is certified
 (`LandsCertified`) and its reference block is on this L1 chain, both in `History`; and, for the

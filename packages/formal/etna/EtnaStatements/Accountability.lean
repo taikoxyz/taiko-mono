@@ -4,9 +4,9 @@ namespace Etna.Design.Statements
 open PerBlockCommittee PerBlockGuest LandingSegment Accountability
 open L2Staking (Bond bondForKey runCalls paidOut)
 
-/-- Two commits that pass the guest's check for one member list at one height and round, for
-different block ids, share signing members that hold more than a third of its voting power.
-Each of them has two counted precommits, one in each commit: the vote pair STAKE-4.1-32
+/-- Two commits that pass the guest's check for one member list at one height and round under one
+chain id, for different block ids, share signing members that hold more than a third of its voting
+power. Each of them has two counted precommits, one in each commit: the vote pair STAKE-4.1-32
 accepts. -/
 def SameRoundDoubleSign : Prop :=
   ∀ {rules : Rules} {verify : VerifyVote} {chainId : String} {height : Nat}
@@ -21,15 +21,15 @@ def SameRoundDoubleSign : Prop :=
 
 /-- Conflicting landings implicate a third of one signing set (section 1, "Finality"). Take two runs
 of consecutive accepted landings from the generation origin, under the premises of
-`landed_run_covered`, that land different blocks, by Comet hash, at some height. Both runs open one
-key list, `originKeys`, for the origin's fallback key hash. At the lowest such height `fork`, both
-runs give the same signing set, `members`, up to the order of its list. Each run lands a block at or
-above its fork block whose commit for `members` covers it. Take any such commit of each run. The
-members with counted precommits in both hold more than a third of the set's power. When the two
-commits share a height and round, each such member signed a same-round pair, the vote pair
-STAKE-4.1-32 slashes. When they differ in height or round, this is the cross-height or cross-round
-case: the two commits attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.
--/
+`landed_run_covered`, that land different blocks, by Comet hash, at some height. The hash premise is
+about the sets of both runs together. Both runs open one key list, `originKeys`, for the origin's
+fallback key hash. At the lowest such height `fork`, both runs give the same signing set, `members`,
+up to the order of its list. Each run lands a block at or above its fork block whose commit for
+`members` covers it. Take any such commit of each run. The members with counted precommits in both
+hold more than a third of the set's power. When the two commits share a height and round, each such
+member signed a same-round pair, the vote pair STAKE-4.1-32 slashes. When they differ in height or
+round, this is the cross-height or cross-round case: the two commits attribute the common signers,
+but STAKE-4.1-32 slashes only a same-round pair. -/
 def ConflictingLandingsImplicateThird : Prop :=
   ∀ {rules : BoundaryRules} {verify : VerifyVote} {chainId : String} {origin : GenerationOrigin}
       {originKeys : List Hash} {firstStart secondStart : Segment}
@@ -68,14 +68,14 @@ def ConflictingLandingsImplicateThird : Prop :=
             ∃ a ∈ firstCommit.votes, ∃ b ∈ secondCommit.votes,
               DoubleSign verify chainId member.key a b)
 
-/-- Candidate signers remain accountable even when the decision uses a retained snapshot.
-On one ledger history (`LedgerAt`), each member held its seat at the last full store. It can
-sign through exit + 129 at the latest. Before the signing height plus the unsettled limit
-and evidence window, withdrawal cannot have succeeded. Valid evidence takes any principal left, if
-the token makes the payments of that slash (`TakesAll`). Registration and back-pressure have their
-stated premises (STAKE-4.1-28a). `calls` continue that history, so the result does not cross a
-governance recovery below `decided`. Such a recovery voids a registration above its checkpoint, and
-on the new ledger the bond can exit earlier (RECOV-8-59, LIMIT-12-25). -/
+/-- Candidate signers remain accountable even when the decision uses a retained snapshot. On one
+ledger history (`LedgerAt`), each member held its seat at the last full store. It can sign through
+exit + 129 at the latest. Before the signing height plus the unsettled limit and evidence window,
+withdrawal cannot have succeeded. Valid evidence takes any principal left, if the call is not
+reentrant and the token makes the payments of that slash (`TakesAll`). Registration and
+back-pressure have their stated premises (STAKE-4.1-28a). `calls` continue that history, so the
+result does not cross a governance recovery below `decided`. Such a recovery voids a registration
+above its checkpoint, and on the new ledger the bond can exit earlier (RECOV-8-59, LIMIT-12-25). -/
 def CandidateDoubleSignSlashable : Prop :=
   ∀ {adapters : L2Staking.Adapters} {address : Hash → Nat} {rules : Rules}
       {origin : GenerationOrigin} {originKeys : List Hash} {inputAt : Nat → Option DecisionInput}
@@ -128,9 +128,9 @@ block start, on either side of the fork.
 `started` is any ledger whose snapshot words the landed deciding block carries, because two ledgers
 can leave the same words and hold different principal. That the chain's own ledger left those words
 is a premise about execution. Registration and the encoding of the reports have their stated
-premises (`CanonicalRegistration`, `ReportsVotes`), the token makes the payments of the slash
-(`TakesAll`), and the commits' generation fits uint48. The slash needs the signer's address to be
-nonzero and the commits' generation not to be past the ledger's. As in
+premises (`CanonicalRegistration`, `ReportsVotes`), the report is not reentrant, the token makes the
+payments of the slash (`TakesAll`), and the commits' generation fits uint48. The slash needs the
+signer's address to be nonzero and the commits' generation not to be past the ledger's. As in
 `candidate_double_sign_slashable`, a governance recovery below the deciding block ends the ledger's
 history and is not covered. -/
 def ConflictingLandingsSlashable : Prop :=

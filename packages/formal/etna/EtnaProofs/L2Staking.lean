@@ -68,7 +68,8 @@ theorem transaction_preserves_snapshot {s : State} {adapters : Adapters} {ctx : 
       exact ⟨rfl, rfl⟩
     · cases applied
 
-/-- A key off the allowlist cannot register or regain a seat by topping up (STAKE-4.1-14a). -/
+/-- While a registrar is set, a key off the allowlist cannot register or regain a seat by topping up
+(STAKE-4.1-14a). -/
 theorem unlisted_key_cannot_take_seat {s : State} {adapters : Adapters} {ctx : Context}
     {key : Key} (enabled : s.config.registrar ≠ 0) (denied : keyAllowed s key.ckAddr = false) :
     (∀ amount pop, execute s adapters ctx (.register key amount pop) = none) ∧
@@ -1113,8 +1114,8 @@ private theorem release_fold {adapters : Adapters} (s : State) (core : Core adap
       exact nextMisses occupant live
     · exact foldMisses seat occupant (by omega) (nextSeats _ _ live)
 
-/-- Every member a snapshot records is a seated bond's key with that bond's power, and its power
-fits its field. -/
+/-- Every power that a snapshot records is floor(stake / vpUnit) for some stake of at least the
+lower of the deployment minimum and vpUnit, and it fits its field. -/
 private def SnapshotOK (s : State) : Prop :=
   ∀ member, some member ∈ s.snapshot.seats →
     (∃ stake, min s.config.minStake s.config.vpUnit ≤ stake ∧
@@ -1628,7 +1629,7 @@ private theorem counted_seats (bitmap : Nat) (s : State) : ∀ n seat,
       · rw [ite_eq_right below, ite_eq_right (by omega)]
 
 /-- Penalizing the first `n` seats of a sound ledger lowers a bond's stake only by one miss penalty,
-for the seat it holds. Later seats and the bonds of the first `n` seats' other occupants stay. -/
+for the seat it holds. Later seats and the bonds that hold none of the first `n` seats stay. -/
 private theorem penalized_bonds {adapters : Adapters} {s : State} (core : Core adapters s)
     (transfers : List Transfer) : ∀ n,
     let t := ((List.range n).foldl penalize (s, transfers)).1

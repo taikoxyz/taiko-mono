@@ -51,7 +51,7 @@ def jStrs (items : List String) : JVal := jRow (items.map jStr)
 def setBits (width n : Nat) : List Nat := (List.range width).filter n.testBit
 
 /-- Stops the generator with `message` unless `ok`: a file is written only when the model agrees
-with the generator's own reading of every case. -/
+with the generator's own reading of the cases that it checks. -/
 def ensure (ok : Bool) (message : String) : Except String Unit :=
   if ok then pure () else throw message
 
