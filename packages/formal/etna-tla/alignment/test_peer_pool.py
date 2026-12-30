@@ -20,7 +20,52 @@ def history(key):
               for e, mask in [(2, 0), (3, 1), (4, 3)]))
 
 
+def staged(key):
+    before, selected, *retries = history(key)
+    fields = (selected.receipt, selected.nonce, selected.tip)
+    return (peer.HeadRow(*before, 0, 0, 0, 0),
+            *(peer.HeadRow(*before._replace(event=5), n, *fields) for n in range(1, key[2] + 1)),
+            *(peer.HeadRow(*r, key[2], *fields) for r in [selected, *retries]))
+
+
 class PeerPoolTest(unittest.TestCase):
+    def test_one_execution_observation_per_block_before_selection(self):
+        logs = peer.head_index(map(staged, peer.GRID))
+        self.assertEqual(sum(map(len, logs.values())), 72)
+        rows = logs[0, 2, 3]
+        for bad in (rows[1:], rows[:2] + rows[3:], rows[:1] + rows[2:4] + rows[1:2] + rows[4:],
+                    rows[:3] + rows[2:], rows[:4] + rows[5:], rows[:-1],
+                    peer.changed(rows, 2, route=4), peer.changed(rows, 2, event=2)):
+            with self.assertRaises(SystemExit):
+                peer.head_index([bad], {(0, 2, 3)})
+
+    def test_drop_only_the_extra_execution_rows_when_comparing_with_direct_import(self):
+        direct = {key: history(key) for key in peer.GRID}
+        split = {key: staged(key) for key in peer.GRID}
+        peer.match_direct(direct, split)
+        with self.assertRaisesRegex(SystemExit, "different schedules"):
+            peer.match_direct(direct, {})
+        for key, rows in split.items():
+            for i in [0, -3, -2, -1]:
+                with self.assertRaisesRegex(SystemExit, "direct"):
+                    peer.match_direct(direct, {**split, key: peer.changed(rows, i, held=1 + rows[i].held)})
+
+    def test_head_controls_cover_stored_receipt_and_unselected_parent(self):
+        logs = peer.head_index(map(staged, peer.NATIVE), peer.NATIVE)
+        bad = list(peer.head_controls(logs))
+        rejected = set(bad)
+        self.assertEqual(len(bad), len(rejected))
+        self.assertTrue(rejected.isdisjoint(logs.values()))
+        for rows in logs.values():
+            for i, row in enumerate(rows):
+                self.assertIn(rows[:i] + rows[i+1:], rejected)
+                for field in peer.HeadRow._fields[4:]:
+                    self.assertIn(peer.changed(rows, i, **{field: getattr(row, field) ^ 1}), rejected)
+            for i, row in enumerate(rows):
+                if row.event == 5:
+                    early = rows[-3]._replace(event=5, blocks=row.stored, stored=row.stored)
+                    self.assertIn(rows[:i] + (early,) + rows[i+1:], rejected)
+
     def test_two_disjoint_directions_share_six_rust_landings(self):
         grid = {(p, r, d) for p in (0, 2) for r in (2, 3, 4) for d in (1, 3)}
         self.assertEqual(peer.GRID, grid)
@@ -91,9 +136,12 @@ class PeerPoolTest(unittest.TestCase):
         inherited = {"ETNA_IMPORT_INPUTS": "[]", "ETNA_RESUBMIT_INPUTS": "[]",
                      "ETNA_POOL_FIXTURES": "unrelated"}
         for model, keys in [(None, peer.NATIVE), (source, peer.DRIVEN)]:
-            text = "\n".join("ETNA " + json.dumps(source[k]) for k in keys)
+            direct = "\n".join("ETNA " + json.dumps(source[k]) for k in keys)
+            split = "\n".join("ETNA_HEAD " + json.dumps(staged(k)) for k in keys)
+            text = direct + "\n" + split
             with patch.dict(os.environ, inherited), patch.object(peer, "run", return_value=text) as run:
-                logs = peer.observe(directory, Path("captures"), model)
+                logs, selected = peer.observe(directory, Path("captures"), model)
+                self.assertEqual(selected, {k: staged(k) for k in keys})
                 self.assertEqual(logs, {k: source[k] for k in keys})
                 env = run.call_args.kwargs["env"]
                 self.assertNotIn("ETNA_RESUBMIT_INPUTS", env)
@@ -102,7 +150,9 @@ class PeerPoolTest(unittest.TestCase):
                     self.assertNotIn("ETNA_IMPORT_INPUTS", env)
                 else:
                     self.assertEqual(json.loads(env["ETNA_IMPORT_INPUTS"]), sorted(map(list, keys)))
-            for bad in [text.replace("0", "false", 1), text + "\n" + text, "ETNA []", "ETNA [null]"]:
+            for bad in [text.replace("0", "false", 1), text + "\n" + text, "ETNA []", "ETNA [null]",
+                        direct, split, text + "\n" + split, text + "\nETNA_HEAD [null]",
+                        direct + "\n" + split.replace("0", "false", 1)]:
                 with patch.object(peer, "run", return_value=bad), self.assertRaises(SystemExit):
                     peer.observe(directory, Path("captures"), model)
         with patch.object(peer, "run") as run, self.assertRaises(SystemExit):

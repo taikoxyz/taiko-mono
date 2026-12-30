@@ -114,7 +114,9 @@ the same nonce. With [two pools](TLA.md#which-hash-wins-when-two-pools-disagree)
 the original can still land after the sender broadcasts a higher bid.
 Only the mined version costs a fee. [Import the winning publication](TLA.md#what-does-the-other-pool-keep-after-import)
 into a local geth chain and compare the peer's committed and pending
-nonces before and after the import.
+nonces before and after the import. In [a second run](TLA.md#can-a-stored-receipt-precede-head-selection),
+the peer can already read a successful receipt by block hash while
+its canonical checkpoint and pool still match the parent.
 
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),

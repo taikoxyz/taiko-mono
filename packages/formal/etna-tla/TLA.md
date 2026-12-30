@@ -1313,6 +1313,54 @@ blocks, with no finality claim. This checks local import and pool
 behavior. It leaves network propagation, reorgs and proof verification
 open.
 
+#### Can a stored receipt precede head selection?
+
+Yes. Run the [same command](#what-does-the-other-pool-keep-after-import)
+and compare the `ETNA` and `ETNA_HEAD` rows for `[2,2,3]`.
+The first run calls `InsertChain` on the entire segment. The second
+starts on a fresh chain. It calls `InsertBlockWithoutSetHead` for the
+landing and then for each empty descendant. Only after executing all
+three does it call `SetCanonical` once on the last block.
+
+| Observation                                      | Blocks available by hash | Checkpoint by hash | Checkpoint at head | Committed nonce | Held | Receipt at head |
+| ------------------------------------------------ | -----------------------: | -----------------: | -----------------: | --------------: | ---: | --------------: |
+| Before execution                                 |                        0 |                  — |                  2 |               0 |    2 |               0 |
+| Execute the landing                              |                        1 |                  4 |                  2 |               0 |    2 |               0 |
+| Execute the first descendant                     |                        2 |                  4 |                  2 |               0 |    2 |               0 |
+| Execute the second descendant                    |                        3 |                  4 |                  2 |               0 |    2 |               0 |
+| Select the last block and observe the pool reset |                        3 |                  4 |                  4 |               1 |    0 |               1 |
+
+Each new event 5 falls between events 1 and 2. The first twelve fields
+keep the canonical view and the pool observation. Four additional
+fields describe the candidate chain. Read them as the number of stored
+blocks, the receipt version in the first block, the sender nonce delta
+and the checkpoint height at the last stored block. Before execution
+the four fields are zero placeholders. After the first execution the
+receipt by hash already identifies the original transaction, and the
+nonce delta at the candidate is one.
+
+A stored receipt by **block hash** is different from a receipt lookup
+by **transaction hash**. The Go fixture checks the canonical transaction
+index for both hashes at every observation. It finds neither transaction
+before selection. Afterwards only the winner resolves, and
+`GetCanonicalReceipt` must identify the landing at the same height.
+The [transaction manager](https://github.com/base/base/blob/5f281faa8d799ed07b08ef8a25517c40c71dce85/crates/utilities/tx-manager/src/manager.rs#L1754-L1830)
+also checks the receipt's block hash against the block at that height.
+The split run exercises the geth lookups locally. The separate Anvil run
+executes the manager.
+
+The [model](alignment/PeerHeadTrace.tla) observes the existing
+`PrepareImport` steps. Its peer retains the parent checkpoint until
+`ImportHead`. The [driver](alignment/peer_pool.py) compares the extended
+histories in both directions. Remove the execution rows and the four
+extra fields. All remaining observations must match direct import,
+including the two rejected resubmissions.
+
+The fixture calls the local chain methods used by geth for payload
+execution and head selection. It supplies the selection itself. This
+test leaves Engine API transport, consensus and finality outside the
+comparison.
+
 #### When the new key list is missing
 
 Run `python3 check.py "$TLA2TOOLS_JAR" --scenario FallbackKeys --traces`

@@ -49,6 +49,7 @@ BASELINES = {
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "CollectionTrace": (runner_loop.CollectionRow, runner_loop.collection_index),
     "ReferenceTrace": (reference.Row, reference.group),
+    "PeerHeadTrace": (peer_pool.HeadRow, peer_pool.head_index),
     "PeerPoolTrace": (peer_pool.Row, peer_pool.index),
     "ResubmitTrace": (resubmit.Row, resubmit.index),
     "ThreeLanderTrace": (three_landers.Row, three_landers.index),
@@ -88,6 +89,15 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "PeerHeadTrace": ("Backpressure", "HeadOrder", (
+        ("publish the candidate checkpoint at execution", "ELSE headTip", "ELSE Frontier'-40"),
+        ("keep the parent checkpoint after selection", r"prepared' = 0 \/ blocks' > 0", "prepared' = 0"),
+        ("skip a candidate observation", "IF prepared' > prepared", "IF prepared' = prepared+2"),
+        ("return only the landing block by hash", "<<prepared,receipt", "<<1,receipt"),
+        ("read the other receipt by hash", "prepared,receipt,nonce", "prepared,3-receipt,nonce"),
+        ("read the head nonce on the candidate", "receipt,nonce,Frontier", "receipt,PeerNonce,Frontier"),
+        ("serve the parent tip for the candidate", "receipt,nonce,Frontier-40", "receipt,nonce,prefix"),
+    )),
     "PeerPoolTrace": ("Backpressure", "PeerImportOrder", (
         ("observe the mining pool instead", "held' = peerPool'", "held' = pool'"),
         ("count the pending nonce as committed", "IF blocks = 0 THEN 0 ELSE nonce",
@@ -549,6 +559,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "PeerHeadTrace": "WF_headVars(HeadNext)",
     "PeerPoolTrace": "WF_peerVars(PeerNext)",
     "ResubmitTrace": "WF_retryVars(RetryNext)",
     "PersistenceTrace": "WF_diskVars(TraceNext)",
@@ -567,6 +578,9 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "PeerHeadTrace":
+        yield "stop after one candidate", r"/\ PeerStep", r"/\ PeerStep /\ prepared' <= 1"
+        yield "never select the candidate", r"/\ PeerStep", r"/\ PeerStep /\ blocks' = 0"
     if module == "PeerPoolTrace":
         yield "never build descendants", "prepared < depth", "prepared = 0"
         yield "never import a batch", "prepared = depth", r"prepared = depth /\ depth = 1"

@@ -21,7 +21,8 @@ TRACE_SUPPORT = (
     HERE / "CutoverTrace.tla", HERE / "ShutdownSample.tla", HERE / "RejoinTrace.tla",
     HERE / "WaitInputs.tla", HERE / "LateInputs.tla", HERE / "SuccessorSteps.tla",
     HERE / "RosterSteps.tla", HERE / "AheadSteps.tla", HERE / "CatchUpSteps.tla",
-    HERE / "ResubmitTrace.tla", HERE / "PressureSteps.tla", HERE / "LanderStep.tla", HERE / "PenaltyTrace.tla",
+    HERE / "PeerPoolTrace.tla", HERE / "ResubmitTrace.tla", HERE / "PressureSteps.tla",
+    HERE / "LanderStep.tla", HERE / "PenaltyTrace.tla",
 )
 ROOT = HERE.parents[3]
 PROTOCOL = ROOT / "packages/protocol"
@@ -36,6 +37,7 @@ PROGRESS = {
     "ThreeLanderTrace": "ThreeProgress",
     "ResubmitTrace": "ResubmitProgress",
     "PeerPoolTrace": "PeerImportProgress",
+    "PeerHeadTrace": "HeadProgress",
     "ProofSuccessTrace": "SuccessProgress",
     "HostRestartTrace": "HostProgress",
     "SameBlockTrace": "BlockProgress",

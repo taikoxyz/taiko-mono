@@ -16,10 +16,11 @@ PeerInit ==
 PeerNonce == IF blocks = 0 THEN 0 ELSE nonce
 PendingNonce == PeerNonce + (IF held = 0 THEN 0 ELSE 1)
 RejectMask == (IF 1 \in rejected THEN 1 ELSE 0) + (IF 2 \in rejected THEN 2 ELSE 0)
-ObservePeer(e) ==
-    samples' = Append(samples, PeerInput \o
+PeerRead(e,tip) ==
+    PeerInput \o
        <<e,blocks',held',IF blocks' = 0 THEN 0 ELSE receipt',PeerNonce',PendingNonce',
-         IF blocks' = 0 THEN 0 ELSE paid',Frontier'-40,RejectMask'>>)
+         IF blocks' = 0 THEN 0 ELSE paid',tip,RejectMask'>>
+ObservePeer(e) == samples' = Append(samples, PeerRead(e,Frontier'-40))
 
 SelectLanding ==
     /\ phase \notin {"mine","idle"} /\ RetryAction
@@ -52,9 +53,12 @@ RepeatSend ==
           /\ held' = IF v \in rejected' THEN held ELSE v
           /\ ObservePeer(2+v)
 
-PeerNext ==
+PeerStep ==
     /\ UNCHANGED depth
     /\ SelectLanding \/ PrepareImport \/ ImportHead \/ RepeatSend
+
+PeerNext ==
+    /\ PeerStep
     /\ Exporting \/ \E log \in Logs :
           Len(samples') <= Len(log) /\ samples' = SubSeq(log,1,Len(samples'))
 

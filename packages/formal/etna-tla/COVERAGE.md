@@ -388,6 +388,13 @@ The fixture checks the peer transaction before import and both
 same-nonce submissions after import. The development chain has a synthetic
 history and uses the lander's signed transactions and pre-landing accounts.
 
+[Head selection](TLA.md#can-a-stored-receipt-precede-head-selection) reuses
+the same twelve schedules on fresh chains. It observes each execution
+before the head update. Each direction contributes 6 histories with
+36 observations per revision. TLC rejects 480 altered histories, including
+one premature head change for each of the 12 execution steps in the
+Go-selected half.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -514,6 +521,7 @@ A syntax error, a timeout or a different violation fails the check.
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
 | ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
+| PeerHeadTrace        |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace        |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
 | ThreeLanderTrace     |      19 | Emit the original parent after an overlap    | `ThreeOrder`       |
@@ -535,14 +543,14 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 304 changes exercise 36 projections. The 38 baseline runs include
+These 311 changes exercise 37 projections. The 39 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-Forty-seven additional checks target progress. Fifteen remove weak fairness
-across thirteen trace modules, including both replay policies. Thirty-two keep
+Fifty additional checks target progress. Sixteen remove weak fairness
+across fourteen trace modules, including both replay policies. Thirty-four keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -562,6 +570,8 @@ the second version, selecting the relayed version, tracking the first
 hash, mining the original after a second send or completing the idle poll.
 Three import probes stop the construction of descendants, the import of
 a three-block batch or the second stale submission.
+Two head selection probes stop execution after the first block or
+prevent the peer from selecting the executed candidate.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

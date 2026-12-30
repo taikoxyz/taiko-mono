@@ -60,10 +60,13 @@ func TestPeerPool(t *testing.T) {
 	}
 	for _, s := range cases {
 		t.Run(fmt.Sprintf("prefix%d_route%d_depth%d", s.prefix, s.route, s.depth), func(t *testing.T) {
-			rows := replay(t, filepath.Join(root, fmt.Sprintf("%d-%d", s.prefix, s.route)), s)
-			data, err := json.Marshal(rows)
+			dir := filepath.Join(root, fmt.Sprintf("%d-%d", s.prefix, s.route))
+			direct, err := json.Marshal(replay(t, dir, s, false))
 			must(t, err)
-			fmt.Println("ETNA " + string(data))
+			staged, err := json.Marshal(replay(t, dir, s, true))
+			must(t, err)
+			fmt.Println("ETNA " + string(direct))
+			fmt.Println("ETNA_HEAD " + string(staged))
 		})
 	}
 }
@@ -165,7 +168,7 @@ type peer struct {
 	account types.Account
 }
 
-func replay(t *testing.T, dir string, s schedule) []row {
+func replay(t *testing.T, dir string, s schedule, staged bool) [][]uint64 {
 	m, genesis, txs := readCapture(t, dir, s)
 	winner := txs[slices.Index(m.Hashes, m.Receipt.TxHash)]
 	pending := txs[slices.Index(m.Hashes, m.PeerHash)]
@@ -176,7 +179,7 @@ func replay(t *testing.T, dir string, s schedule) []row {
 	chain, err := core.NewBlockChain(db, genesis, engine, nil)
 	must(t, err)
 	defer chain.Stop()
-	// Generate on separate storage so that only InsertChain can advance the peer.
+	// Generate on separate storage so building the segment cannot advance the peer.
 	source, prior, _ := core.GenerateChainWithGenesis(genesis, engine, int(m.Before), func(i int, b *core.BlockGen) {
 		b.SetPoS()
 		b.SetParentBeaconRoot(common.Hash{byte(i + 1)})
@@ -201,14 +204,43 @@ func replay(t *testing.T, dir string, s schedule) []row {
 	must(t, err)
 	defer pool.Close()
 	// New starts the head subscription asynchronously. Wait at the common
-	// parent so that InsertChain cannot outrun the first subscription.
+	// parent so that head selection cannot outrun the first subscription.
 	must(t, pool.Sync())
 	p := peer{m, s, chain, pool, genesis.Alloc[m.Address]}
 	must(t, pool.Add([]*types.Transaction{pending}, true)[0])
-	rows := []row{p.sample(t, 1, 0)}
-	_, err = chain.InsertChain(segment)
-	must(t, err)
-	if chain.CurrentBlock().Hash() != segment[len(segment)-1].Hash() {
+	var rows [][]uint64
+	var executed uint64
+	observe := func(event, rejected uint64) {
+		canonical := p.sample(t, event, rejected)
+		values := canonical[:]
+		if staged {
+			stored := p.stored(t, segment)
+			if stored[0] != executed {
+				t.Fatalf("read back %d blocks after executing %d", stored[0], executed)
+			}
+			values = append(values, stored[:]...)
+		}
+		rows = append(rows, values)
+	}
+	observe(1, 0)
+	last := segment[len(segment)-1]
+	if staged {
+		for _, block := range segment {
+			_, err := chain.InsertBlockWithoutSetHead(t.Context(), block, false)
+			must(t, err)
+			executed++
+			observe(5, 0)
+		}
+		selected, err := chain.SetCanonical(last)
+		must(t, err)
+		if selected != last.Hash() {
+			t.Fatal("selected the wrong block")
+		}
+	} else {
+		_, err = chain.InsertChain(segment)
+		must(t, err)
+	}
+	if chain.CurrentBlock().Hash() != last.Hash() {
 		t.Fatal("wrong imported tip")
 	}
 	// After import, rely only on the head notification to reset the pool.
@@ -219,7 +251,7 @@ func replay(t *testing.T, dir string, s schedule) []row {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	rows = append(rows, p.sample(t, 2, 0))
+	observe(2, 0)
 	var rejected uint64
 	for i, v := range txs {
 		err := pool.Add([]*types.Transaction{v}, true)[0]
@@ -227,7 +259,7 @@ func replay(t *testing.T, dir string, s schedule) []row {
 			t.Fatalf("version %d: expected stale nonce, got %v", i+1, err)
 		}
 		rejected |= 1 << i
-		rows = append(rows, p.sample(t, uint64(i+3), rejected))
+		observe(uint64(i+3), rejected)
 	}
 	return rows
 }
@@ -260,15 +292,100 @@ func (p *peer) held(t *testing.T) uint64 {
 func (p *peer) sample(t *testing.T, event, rejected uint64) row {
 	head := p.chain.CurrentBlock()
 	blocks := head.Number.Uint64() - p.Before
+	landing := p.chain.GetBlockByNumber(p.Before + 1)
+	p.canonicalReceipt(t, landing)
+	state := p.inspect(t, head, landing)
+	held := p.held(t)
+	next := p.pool.PoolNonce(p.Address)
+	if p.pool.Nonce(p.Address) != state.nonce || next != p.account.Nonce+1 {
+		t.Fatal("pool nonce disagrees with canonical state or pending transaction")
+	}
+	if event == 1 || event == 5 {
+		if blocks != 0 || held == 0 || state.version != 0 {
+			t.Fatal("canonical state changed before head selection")
+		}
+	} else if blocks != p.depth || held != 0 || state.version == 0 {
+		t.Fatalf("wrong peer state at event %d", event)
+	}
+	return row{p.prefix, p.route, p.depth, event, blocks, held, state.version,
+		state.nonce - p.account.Nonce, next - p.account.Nonce, state.paid, state.tip, rejected}
+}
+
+// The receipt RPC starts with the transaction hash. Compare this lookup
+// with the landing at the canonical height, even while a stored candidate
+// already has a receipt available by block hash.
+func (p *peer) canonicalReceipt(t *testing.T, landing *types.Block) {
+	t.Helper()
+	for _, hash := range p.Hashes {
+		lookup, tx := p.chain.GetCanonicalTransaction(hash)
+		if landing == nil || hash != p.Receipt.TxHash {
+			if lookup != nil || tx != nil {
+				t.Fatal("unexpected transaction in the canonical index")
+			}
+			continue
+		}
+		if lookup == nil || tx == nil || tx.Hash() != hash || lookup.BlockHash != landing.Hash() ||
+			lookup.BlockIndex != landing.NumberU64() || lookup.Index != 0 {
+			t.Fatal("wrong canonical transaction location")
+		}
+		r, err := p.chain.GetCanonicalReceipt(tx, lookup.BlockHash, lookup.BlockIndex, lookup.Index)
+		must(t, err)
+		if r == nil || r.TxHash != hash || r.Status != types.ReceiptStatusSuccessful ||
+			r.BlockHash != landing.Hash() || r.BlockNumber == nil || r.BlockNumber.Cmp(landing.Number()) != 0 ||
+			r.TransactionIndex != 0 || r.GasUsed != p.Receipt.GasUsed || r.BlobGasUsed != p.Receipt.BlobGasUsed {
+			t.Fatal("wrong receipt from canonical transaction lookup")
+		}
+	}
+}
+
+// Discover the executed prefix by hash, independently of canonical number lookups.
+// The first block carries the landing. Any later blocks must be empty.
+func (p *peer) stored(t *testing.T, segment types.Blocks) [4]uint64 {
+	head := p.chain.CurrentBlock().Hash()
+	var first, last *types.Block
+	var count uint64
+	for _, want := range segment {
+		block := p.chain.GetBlockByHash(want.Hash())
+		canonical := p.chain.GetBlockByNumber(want.NumberU64())
+		if head == segment[0].ParentHash() {
+			if canonical != nil {
+				t.Fatal("candidate was canonical before selection")
+			}
+		} else if canonical == nil || canonical.Hash() != want.Hash() {
+			t.Fatal("canonical chain skipped a candidate")
+		}
+		if block == nil {
+			continue
+		}
+		if block.Hash() != want.Hash() || block.NumberU64() != p.Before+count+1 {
+			t.Fatal("wrong candidate or gap in executed segment")
+		}
+		if first == nil {
+			first = block
+		} else if len(block.Transactions()) != 0 || len(p.chain.GetReceiptsByHash(block.Hash())) != 0 {
+			t.Fatal("nonempty successor")
+		}
+		last = block
+		count++
+	}
+	if last == nil {
+		return [4]uint64{}
+	}
+	state := p.inspect(t, last.Header(), first)
+	return [4]uint64{count, state.version, state.nonce - p.account.Nonce, state.tip}
+}
+
+type execution struct{ version, nonce, paid, tip uint64 }
+
+// Apply identical receipt, balance and contract checks to both views.
+func (p *peer) inspect(t *testing.T, head *types.Header, landing *types.Block) execution {
 	state, err := p.chain.StateAt(head.Root)
 	must(t, err)
-	held := p.held(t)
 	nonce := state.GetNonce(p.Address)
-	next := p.pool.PoolNonce(p.Address)
 	spent := new(big.Int).Sub(p.account.Balance, state.GetBalance(p.Address).ToBig())
-	version, fee := p.receipt(t)
-	if p.pool.Nonce(p.Address) != nonce || next != p.account.Nonce+1 || spent.Cmp(fee) != 0 {
-		t.Fatal("pool nonce, state nonce or landing fee mismatch")
+	version, fee := p.receipt(t, landing)
+	if spent.Cmp(fee) != 0 {
+		t.Fatal("landing fee mismatch")
 	}
 	env := vm.NewEVM(core.NewEVMBlockContext(head, p.chain, &head.Coinbase), state, p.chain.Config(), vm.Config{})
 	result, _, err := env.StaticCall(common.Address{}, p.Inbox, crypto.Keccak256([]byte("lastCheckpoint()"))[:4], 2_000_000)
@@ -277,19 +394,18 @@ func (p *peer) sample(t *testing.T, event, rejected uint64) row {
 		t.Fatal("invalid checkpoint result")
 	}
 	tip := new(big.Int).SetBytes(result[:32]).Uint64()
-	if event == 1 {
-		if blocks != 0 || held == 0 || version != 0 || nonce != p.account.Nonce ||
-			tip != p.prefix || common.BytesToHash(result[32:]) != *p.PriorCheckpoint {
-			t.Fatal("wrong peer state before import")
+	hash := common.BytesToHash(result[32:])
+	if landing == nil {
+		if nonce != p.account.Nonce || tip != p.prefix || hash != *p.PriorCheckpoint {
+			t.Fatal("wrong state at common parent")
 		}
-	} else if blocks != p.depth || held != 0 || version == 0 || nonce != p.account.Nonce+1 || tip != 4 || common.BytesToHash(result[32:]) != p.Checkpoint {
-		t.Fatalf("wrong peer state at event %d", event)
+	} else if version == 0 || nonce != p.account.Nonce+1 || tip != 4 || hash != p.Checkpoint {
+		t.Fatal("wrong state after landing")
 	}
-	return row{p.prefix, p.route, p.depth, event, blocks, held, version, nonce - p.account.Nonce, next - p.account.Nonce, uint64(spent.Sign()), tip, rejected}
+	return execution{version, nonce, uint64(spent.Sign()), tip}
 }
 
-func (p *peer) receipt(t *testing.T) (uint64, *big.Int) {
-	block := p.chain.GetBlockByNumber(p.Before + 1)
+func (p *peer) receipt(t *testing.T, block *types.Block) (uint64, *big.Int) {
 	if block == nil {
 		return 0, new(big.Int)
 	}
