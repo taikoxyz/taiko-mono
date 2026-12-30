@@ -444,7 +444,8 @@ def applyCall (adapters : Adapters) (s : State) (call : Nat × Call) : State :=
 def runCalls (adapters : Adapters) (s : State) (calls : List (Nat × Call)) : State :=
   calls.foldl (applyCall adapters) s
 
-/-- The token transfers of a run of calls, in order. -/
+/-- The token transfers of a run of calls. A block start lists the penalty of each seat. The contract
+pays their sum in one transfer. -/
 def runTransfers (adapters : Adapters) : State → List (Nat × Call) → List Transfer
   | _, [] => []
   | s, call :: rest =>

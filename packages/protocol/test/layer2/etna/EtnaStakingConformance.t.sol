@@ -228,6 +228,7 @@ contract EtnaStakingConformanceTest is EtnaStakingTestBase, EtnaConformanceReade
             staking.setKeyAllowed(ckAddr, true);
         }
         if (registrar == address(0)) _upgradeRegistrar(registrar);
+        _handOver(_address(_j, ".", "owner"));
         assertEq(staking.keyAllowed(ckAddr), prior, _id);
 
         bytes memory data = _bytes(_j, _p, "calldata");
@@ -328,11 +329,7 @@ contract EtnaStakingConformanceTest is EtnaStakingTestBase, EtnaConformanceReade
         cfg.vpUnit = LibEtnaVectors.uintAt(_j, ".vpUnit");
         uint256 minStake = LibEtnaVectors.uintAt(_j, ".minStake");
         staking = _deploy(cfg, minStake);
-        address owner = address(uint160(LibEtnaVectors.uintAt(_j, ".owner")));
-        vm.prank(STAKING_OWNER);
-        staking.transferOwnership(owner);
-        vm.prank(owner);
-        staking.acceptOwnership();
+        _handOver(address(uint160(LibEtnaVectors.uintAt(_j, ".owner"))));
 
         assertEq(LibEtnaVectors.lengthAt(_j, ".seats"), 4, "seats");
         uint256[2][4] memory seats;
@@ -351,6 +348,14 @@ contract EtnaStakingConformanceTest is EtnaStakingTestBase, EtnaConformanceReade
         for (uint8 seat; seat < 4; ++seat) {
             _assertBondInSeat(seat, true, seats[seat][0], "initial seat");
         }
+    }
+
+    /// @dev Makes `_owner` the owner of `staking`.
+    function _handOver(address _owner) private {
+        vm.prank(STAKING_OWNER);
+        staking.transferOwnership(_owner);
+        vm.prank(_owner);
+        staking.acceptOwnership();
     }
 
     /// @dev Calls `staking` and checks the case's `accepted` and exact `events`.

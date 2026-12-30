@@ -1,5 +1,6 @@
 {
   "schema": "etna-current-key-allowed-1",
+  "owner": "0x0000000000000000000000000000000000000014",
   "vectors": [
     {
       "id": "disabled",

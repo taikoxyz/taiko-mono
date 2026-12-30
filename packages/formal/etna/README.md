@@ -356,10 +356,11 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
     record with the landing's statement, and that segment's execution is valid (`LandsCertified`).
     The soundness of both proof systems, their guests and the statement encoding discharges it.
   - Before the start write the Inbox holds no generation, checkpoint or landing record. The model
-    starts there, and no check in `setEtnaGenesis` or `land` replaces the premise. It depends on how
-    the proxy was created (START-10-1, START-10-5d). A [regression](EtnaWitnesses/Land.lean) plants
-    all three under the right owner and settings: the start write then fails, and `land` builds on
-    the planted start.
+    starts there, and no check in `setEtnaGenesis` or `land` replaces the premise. The Inbox
+    proxy must be created without them (START-10-1). On a switching network the DAO checks this
+    through the proxy's storage root before it schedules Etna (START-10-5d). A
+    [regression](EtnaWitnesses/Land.lean) plants all three under the right owner and settings: the
+    start write then fails, and `land` builds on the planted start.
   - The start write's S and hash are correct. On a new network the DAO's initialization writes the
     genesis hash (START-10-5). On a switching network `setEtnaGenesis` takes the Unzen Inbox's last
     finalized hash at the height that the multisig names (LAND-6.1-8a).

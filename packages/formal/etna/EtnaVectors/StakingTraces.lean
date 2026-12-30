@@ -91,17 +91,38 @@ private def randomAmount (s : State) : Random Nat := do
   | 4 => return s.config.vpUnit * powerLimit + (← below 3)
   | _ => return s.minStake * (1 + (← below 4)) + (← below 12345)
 
-private def randomVote (kind height round : Nat) : Random (List (Nat × Nat) × (Nat → Vote)) := do
-  let kind ← mostly 25 kind (pick [1, 2])
-  let height ← mostly 25 height (pure (height + 1))
-  let round ← mostly 25 round (below 2)
-  -- Hashes are one more than their value, and 0 is an absent hash.
-  let hash ← pick [0, 1, 12, 12, 12, 13]
-  let total ← pick [0, 1, 1, 1, 2]
-  let parts ← pick [0, 22, 22, 22, 23]
-  let optional (n : Nat) : Option Nat := if n = 0 then none else some (n - 1)
-  return ([(1, kind), (8, height), (4, round), (1, hash), (1, total), (1, parts)],
-    fun time ↦ ⟨kind, height, round, ⟨optional hash, total, optional parts⟩, time, time + 1⟩)
+/-- The values that the block hash, the part count and the parts hash of a vote take. A hash is one
+more than its value, and 0 is an absent hash. -/
+private def blockIds : List (List Nat) := [[0, 1, 12, 13], [0, 1, 2], [0, 22, 23]]
+
+/-- The bytes of a vote for the block id `id`, and the vote. -/
+private def voteOf (kind height round : Nat) (id : List Nat) (time : Nat) :
+    List (Nat × Nat) × Vote :=
+  let part (i : Nat) := id.getD i 0
+  let hash (i : Nat) := if part i = 0 then none else some (part i - 1)
+  ([(1, kind), (8, height), (4, round), (1, part 0), (1, part 1), (1, part 2)],
+    ⟨kind, height, round, ⟨hash 0, part 1, hash 2⟩, time, time + 1⟩)
+
+/-- A report of two votes by `signer`. One time in three it is valid if `signer` has a bond with
+principal. Otherwise `flaw` breaks one more condition, and only that one. Two block ids that differ
+do so in one part. -/
+private def randomEvidence (s : State) (signer : Nat) : Random (List (Nat × Nat) × Action) := do
+  let flaw ← below 15
+  let generation ← if flaw = 0 then pure (s.generation + 1) else below (s.generation + 1)
+  let covered := if flaw = 1 then generation + 1 else generation
+  let other := if flaw = 2 then signer % keyCount + 1 else signer
+  let kind ← if flaw = 3 then pick [0, 3] else pick [1, 2]
+  let height ← if flaw = 4 then pick [0, 2^63] else pick [40, 40, 1, 2^63 - 1]
+  let round ← if flaw = 5 then pure (2^31) else pick [0, 1, 2^31 - 1]
+  let id ← blockIds.mapM pick
+  let i ← below 3
+  let changed ← pick ((blockIds.getD i []).filter (· ≠ id.getD i 0))
+  let (first, a) := voteOf kind height round id 5
+  let (second, b) := voteOf (if flaw = 6 then 3 - kind else kind)
+    (if flaw = 7 then height ^^^ 2 else height) (if flaw = 8 then round ^^^ 2 else round)
+    (if flaw = 9 then id else id.set i changed) 7
+  return ([(1, generation), (1, covered), (1, signer)] ++ first ++ [(1, other)] ++ second,
+    .slashDoubleSign generation a b (signed signer covered) (signed other covered))
 
 /-- The first height at which a bond with its exit set can be withdrawn. -/
 private def withdrawalHeight (s : State) (id : Nat) : Option Nat := do
@@ -143,20 +164,11 @@ private def transaction (s : State) (height : Nat) : Random Step := do
     let recipient ← mostly 12 owner (pure 0)
     return make 4 caller [(1, id), (1, recipient)] (.withdraw id recipient)
   | 16 | 17 | 18 =>
-    let generation ← mostly 6 (← below (s.generation + 1)) (pure (s.generation + 1))
-    -- Most evidence is against a bond that still holds principal and breaks at most one condition.
-    let staked := s.bonds.toList.filter (0 < ·.effStake)
-    let signer ← mostly 6 (← pick (staked.map (·.key.ckAddr))) someKey
-    let other ← mostly 12 signer someKey
-    let covered ← mostly 12 generation (pure (generation + 1))
-    let kind ← mostly 10 (← pick [1, 2]) (pure 3)
-    let height ← mostly 2 40 (pick [0, 1, 2^63 - 1, 2^63])
-    let round ← mostly 3 (← below 2) (pick [2^31 - 1, 2^31])
-    let (first, a) ← randomVote kind height round
-    let (second, b) ← randomVote kind height round
-    return make 5 (← anyone)
-      ([(1, generation), (1, covered), (1, signer)] ++ first ++ [(1, other)] ++ second)
-      (.slashDoubleSign generation (a 5) (b 7) (signed signer covered) (signed other covered))
+    -- Most evidence is against a bond that still holds principal, while there is one.
+    let staked := (s.bonds.toList.filter (0 < ·.effStake)).map (·.key.ckAddr)
+    let signer ← if staked.isEmpty then someKey else mostly 8 (← pick staked) someKey
+    let (arguments, action) ← randomEvidence s signer
+    return make 5 (← anyone) arguments action
   | 19 =>
     let caller ← mostly 10 dao anyone
     let validUntil := timestamp height - 1 + (← pick [0, 1, 6, 6])

@@ -107,9 +107,9 @@ The selector and topic can be checked with `cast sig 'setMinStake(uint256)'` and
 ## `key_allowed.json`
 
 Schema `etna-current-key-allowed-1`. Each case starts with the flag `prior` for `ckAddr`.
-Only a nonzero registrar can call `setKeyAllowed`. Each successful call emits
-`KeyAllowedSet`, even when the value stays the same. The second topic holds the address
-padded to 32 bytes. The data word holds the new flag. A rejected call preserves the flag
+Only a nonzero registrar can call `setKeyAllowed`. `owner` owns the contract, which does not
+allow the call. Each successful call emits `KeyAllowedSet`, even when the value stays the
+same. The second topic holds the address padded to 32 bytes. The data word holds the new flag. A rejected call preserves the flag
 and emits no event. Check the selector with `cast sig 'setKeyAllowed(address,bool)'`
 and the first topic with `cast keccak 'KeyAllowedSet(address,bool)'`.
 
@@ -126,6 +126,7 @@ a sample; no deployment uses it.
 
 Schema `etna-current-staking-traces-1`, from `L2Staking.callResult`: 24 random runs of the
 staking ledger with 160 calls each. The calls aim at the limits of the rules, and many are rejected.
+The votes and signatures of a double-sign report are valid or break exactly one condition.
 The generator fails unless the runs accept and reject each operation at least once. The seeds in
 `EtnaVectors/StakingTraces.lean` are fixed. Raise `runs` or change the seeds there for a longer
 local search.

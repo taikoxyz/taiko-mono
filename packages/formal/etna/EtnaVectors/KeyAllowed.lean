@@ -6,9 +6,11 @@ open Design Design.L2Staking
 
 private def adapters : Adapters := ⟨fun _ _ _ ↦ true, fun _ _ _ ↦ none, fun _ ↦ true⟩
 
+private def owner : Nat := 20
+
 private def caseOf (name : String) (registrar caller key : Nat) (prior allowed : Bool) :
     Except String JVal := do
-  let config : Config := ⟨1, 10^18, 10^18, 3, 9, 100, 302529, 100, 21, 20, 1000, registrar⟩
+  let config : Config := ⟨1, 10^18, 10^18, 3, 9, 100, 302529, 100, 21, owner, 1000, registrar⟩
   let before := { State.empty config with allowedKeys := if prior then [key] else [] }
   let result := execute before adapters ⟨128, 228, caller, false⟩ (.setKeyAllowed key allowed)
   let event := result.bind Result.keyAllowedSet
@@ -33,12 +35,13 @@ private def caseOf (name : String) (registrar caller key : Nat) (prior allowed :
 def file : Except String String := do
   let cases ← [
     caseOf "disabled" 0 0 1 true false,
-    caseOf "disabled-owner" 0 20 1 true false,
-    caseOf "owner-not-registrar" 7 20 1 false true,
+    caseOf "disabled-owner" 0 owner 1 true false,
+    caseOf "owner-not-registrar" 7 owner 1 false true,
     caseOf "allow" 7 7 (2^160 - 1) false true,
     caseOf "repeat" 7 7 1 true true,
     caseOf "remove" 7 7 1 true false
   ].mapM id
-  pure (jObj [("schema", jStr "etna-current-key-allowed-1"), ("vectors", jArr cases)] 0 ++ "\n")
+  pure (jObj [("schema", jStr "etna-current-key-allowed-1"), ("owner", jUint 20 owner),
+    ("vectors", jArr cases)] 0 ++ "\n")
 
 end Etna.Vectors.KeyAllowed
