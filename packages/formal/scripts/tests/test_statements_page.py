@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import sys
+from textwrap import dedent
 import unittest
 
 ROOT = Path.cwd()
@@ -15,12 +16,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import statements_page  # noqa: E402
 
 
+def plain(text):
+    """`text` without spaces and Markdown, to compare a source with what a card shows of it."""
+    return re.sub(r'\]\([^)]*\)|^ *(?:-|\d\.) |[\s`*_\\|·\[\]]', '', text, flags=re.M)
+
+
 class Cards(HTMLParser):
-    """Ids, link targets, Lean code by card, and (target, text) of the links in code."""
+    """Ids, link targets, the text, code spans and Lean code by card, and (target, text) of the links in code."""
 
     def __init__(self, page):
         super().__init__()
         self.ids, self.links, self.code, self.code_links = [], [], {}, []
+        self.text, self.spans, self.in_span = {'': ''}, {'': []}, False
         self.card, self.link, self.in_code = '', None, False
         self.feed(page)
 
@@ -30,6 +37,10 @@ class Cards(HTMLParser):
             self.ids.append(attrs['id'])
         if tag in ('article', 'section'):
             self.card = attrs['id']
+            self.text[self.card], self.spans[self.card] = '', []
+        if tag == 'code':
+            self.in_span = True
+            self.spans[self.card].append('')
         if tag == 'pre':
             self.in_code, self.code[self.card] = True, ''
         if tag == 'a':
@@ -37,6 +48,9 @@ class Cards(HTMLParser):
             self.link = [attrs.get('data-f') or attrs['href'][1:], '']
 
     def handle_data(self, data):
+        self.text[self.card] += data
+        if self.in_span:
+            self.spans[self.card][-1] += data
         if self.in_code:
             self.code[self.card] += data
         if self.link:
@@ -47,6 +61,8 @@ class Cards(HTMLParser):
             if self.in_code:
                 self.code_links.append(self.link)
             self.link = None
+        if tag == 'code':
+            self.in_span = False
         if tag == 'pre':
             self.in_code = False
 
@@ -77,20 +93,57 @@ class StatementsPageTests(unittest.TestCase):
         self.assertEqual([target for target, text in self.cards.code_links
                           if target.split('.')[-1] != text.split('.')[-1]], [])
 
-    def test_lean_code_is_shown_as_written(self):
-        sources = '\n'.join(path.read_text() for _, path in statements_page.lean_files(ROOT))
-        shown = {card: code for card, code in self.cards.code.items() if card not in self.package.rules}
+    def test_lean_cards_show_the_docstring_and_code_of_their_declaration(self):
+        line = re.compile(r'^(?:(end\b)|(?:namespace|section|mutual)\b *(\S*)|(?:/--((?:(?!-/).)*)-/\s+)?'
+                          rf'((?:@\[\w+\] )?(?:{statements_page.KINDS}) (\S+)))', re.S | re.M)
+        written, scope = {}, []
+        for _, path in statements_page.lean_files(ROOT):
+            text = path.read_text()
+            for match in line.finditer(text):
+                end, opened, doc, code, name = match.groups()
+                if end:
+                    scope.pop()
+                elif code:
+                    full = '.'.join([*filter(None, scope), name])
+                    written[self.package.ident(full)] = doc or '', text[match.start(4):]
+                else:
+                    scope.append(opened)
+        names = set(map(self.package.ident, self.package.decls))
+        shown = {card: code for card, code in self.cards.code.items() if card in names}
         self.assertGreaterEqual(len(shown), len(self.package.theorems))
-        self.assertEqual([card for card, code in shown.items() if code not in sources], [])
+        for card, code in shown.items():
+            doc, source = written[card]
+            self.assertTrue(source.startswith(code), card)
+            self.assertIn(plain(doc) + plain(code), plain(self.cards.text[card]), card)
 
     @unittest.skipUnless(ROOT.name == 'etna', 'only the Etna package has a specification')
-    def test_rules_quote_the_code_of_the_specification(self):
-        check, code, written = self.package.check, re.compile('`[^`]+`'), {}
-        for line in check.pinned(self.package.config, check.SPEC).splitlines():
+    def test_rule_cards_show_the_specification_and_the_evidence(self):
+        check, config, written = self.package.check, self.package.config, {}
+        spec = check.pinned(config, check.SPEC)
+        for line in spec.splitlines():
             _, *parts = check.INLINE_MARKER.split(line.replace(r'\|', '|'))  # `\|` is a pipe in a table
-            written |= zip(parts[::2], map(code.findall, parts[1::2]))
-        shown = {rule: code.findall(text) for rule, (is_code, text) in self.package.texts.items() if not is_code}
-        self.assertEqual(shown, written)
+            written |= zip(parts[::2], parts[1::2])
+        for block in re.findall(r'^ *```\w*\n(.*?)^ *```', spec, re.S | re.M):
+            _, *parts = check.CODE_MARKER.split(block)
+            written |= {rule: f'`{dedent(text.strip(chr(10)).split(chr(10) * 2)[0])}`'
+                        for rule, text in zip(parts[::2], parts[1::2])}
+        self.assertEqual(set(written), set(self.package.rules))
+        for rule, text in written.items():
+            row, evidence = self.package.rules[rule], config['evidence'].get(rule)
+            label = (statements_page.STATUS[evidence['status'] if evidence else 'deferred'] if row['type'] == 'rule'
+                     else row['type'].capitalize() + ', does not bind')
+            proved = ('What is proved' + evidence['reason'] + 'Theorems'
+                      + ''.join(name.split('.')[-1] for name in evidence['theorems'])) if evidence else ''
+            self.assertEqual(plain(self.cards.text[rule]),
+                             ''.join(map(plain, (rule, row['title'], label, text, proved))), rule)
+            self.assertEqual(self.cards.spans[rule], re.findall('`([^`]+)`', row['title'] + text + proved), rule)
+        assumed = {key: plain(key + text) for key, text in config['boundaries'].items()}
+        for key, text in config['boundaries'].items():
+            self.assertIn(plain(key + 'Assumption' + text), plain(self.cards.text[f'etna-assumption-{key}']), key)
+        for claim in config['claims'].values():
+            basis = plain('Proved by' + statements_page.short(claim['theorem']) + 'Assumptions')
+            self.assertIn(basis + ''.join(map(assumed.get, claim['assumptions'])) + plain('Spec rules'),
+                          plain(self.cards.text[self.package.ident(claim['statement'])]), claim['statement'])
 
     def test_a_statement_ends_where_its_proof_starts(self):
         for statement in ('theorem t (h : a (b := 1)) : { x with y := 2 } = z',

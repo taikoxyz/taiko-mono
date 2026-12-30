@@ -56,8 +56,8 @@ theorem land_spec {rules : LandRules} {env : L1Env} {inbox next : Inbox} {input 
     exact ite_eq_left checks
 
 /-- An accepted transaction can use the same input, cuts, blobs and proof after a competing
-landing, provided its reference and origin remain valid, the new frontier matches its cut and the
-SignalService still permits the checkpoint write. -/
+landing, provided the generation, the parent's record and the reference block's hash are the same,
+the new frontier matches its cut and the SignalService permits the checkpoint write. -/
 theorem land_reuses_proof_at_cut {rules : LandRules} {preparedEnv env : L1Env}
     {base prepared inbox : Inbox} {input : LandInput} {leaves : List Hash} {proof : List UInt8}
     {tip : Checkpoint}

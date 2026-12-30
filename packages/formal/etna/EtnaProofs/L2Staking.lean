@@ -55,7 +55,7 @@ theorem successful_block_start_snapshot {s : State} {height caller generation mi
     · cases ok
   · cases ok
 
-/-- A successful transaction changes the live ledger while retaining the block-start view. -/
+/-- A successful transaction keeps the snapshot and the generation of the block start. -/
 theorem transaction_preserves_snapshot {s : State} {adapters : Adapters} {ctx : Context}
     {action : Action} {result : Result} (ok : execute s adapters ctx action = some result) :
     result.state.snapshot = s.snapshot ∧ result.state.generation = s.generation := by

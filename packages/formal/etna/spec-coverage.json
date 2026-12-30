@@ -136,7 +136,7 @@
     },
     "BATCH-6.3-10": {
       "status": "partial",
-      "reason": "The same submitted input, leaves, blobs and proof succeed at an eligible overlapping frontier and the execution settles only the new suffix. The result assumes an unchanged generation and origin record, a readable reference, the same blobs, a matching cut, a certified segment and a successful checkpoint write.",
+      "reason": "The same submitted input, leaves, blobs and proof succeed at an eligible overlapping frontier and the execution settles only the new suffix. The result assumes an unchanged generation and origin record, the same reference block hash, still readable, the same blobs, a matching cut, a certified segment and a successful checkpoint write.",
       "theorems": [
         "Etna.Design.Funds.overlap_settles_suffix",
         "Etna.Design.Land.land_reuses_proof_at_cut"
@@ -593,7 +593,7 @@
     },
     "PROOF-6.2-17": {
       "status": "partial",
-      "reason": "A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Every block of an accepted landing, and of consecutive accepted landings from the origin with the 4.3 sets, is an ancestor through last-block hashes of a block whose commit passes that check for its own set, which signs every height between. Signature verification and committee authentication are supplied interfaces. Every checkpoint the Inbox holds above S, and every one a landing saved in the SignalService, has such a commit of its own 4.3 set under its generation’s chain_id, under the premises of PROOF-6.2-9 and PROOF-6.2-12.",
+      "reason": "A required decoded commit needs distinct members backed by matching precommits and more than two-thirds of the supplied power. Two commits that pass that check for one signing set share signing members with more than one third of its power. Every block of an accepted landing, and of consecutive accepted landings from the origin with the 4.3 sets, is an ancestor through last-block hashes of a block whose commit passes that check for its own set, which signs every height between. Signature verification and committee authentication are supplied interfaces. Every checkpoint the Inbox holds above S, and every one that a landing saved in the SignalService and that is still there, has such a commit of its own 4.3 set under its generation’s chain_id, under the premises of PROOF-6.2-9 and PROOF-6.2-12.",
       "theorems": [
         "Etna.Design.LandingSegment.accepted_landing_covered",
         "Etna.Design.LandingSegment.landed_run_covered",
@@ -625,7 +625,7 @@
     },
     "PROOF-6.2-9": {
       "status": "partial",
-      "reason": "A certified landing is one whose verified statement, cutHash included, is that of a segment the guest accepts from p’s record with valid execution. When every landing is certified and its reference block is on the Inbox’s L1 chain, every record and saved checkpoint above S ends a chain of them. That each sub-proof authenticates the whole statement is part of that premise, not proved.",
+      "reason": "A certified landing is one whose verified statement, cutHash included, is that of a segment the guest accepts from p’s record with valid execution. When every landing is certified and its reference block is on the Inbox’s L1 chain, every record above S, and every landing’s checkpoint that the SignalService still holds, ends a chain of them. That each sub-proof authenticates the whole statement is part of that premise, not proved.",
       "theorems": ["Etna.Design.Settlement.landed_checkpoints_signed"]
     },
     "RECOV-8-21": {
@@ -808,7 +808,7 @@
     },
     "STAKE-4.1-21": {
       "status": "partial",
-      "reason": "On one ledger history through the decision at d, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included, when the token makes the payments that the call orders. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.",
+      "reason": "On one ledger history through the decision at d, a candidate member’s bond stays registered to its key and unwithdrawn through every modeled call up to a report below d + 2 + U + EW, and while it holds principal, slashDoubleSign with evidence that passes doubleSign takes all of its effStake, later top-ups included, in a call that is not reentrant, when the token makes the payments that the call orders. That missed-signature penalties and forfeiture draw on the same principal is not part of this result.",
       "theorems": ["Etna.Design.Accountability.candidate_double_sign_slashable"]
     },
     "STAKE-4.1-23a": {
@@ -954,7 +954,7 @@
     },
     "START-10-5b": {
       "status": "partial",
-      "reason": "The start write leaves S’s slot 257 record with the start’s hash, Comet hash 0, generation 0 and parent S. Under the premises of PROOF-6.2-9, every later record and saved checkpoint ends a chain of certified landings that leads back to that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.",
+      "reason": "The start write leaves S’s slot 257 record with the start’s hash, Comet hash 0, generation 0 and parent S. Under the premises of PROOF-6.2-9, every later record, and every landing’s checkpoint that the SignalService still holds, ends a chain of certified landings that leads back to that record. The start’s stateRoot, its SignalService checkpoint and the authenticity of S and the hash are not modeled.",
       "theorems": ["Etna.Design.Settlement.landed_checkpoints_signed"]
     },
     "STOR-B-21": {

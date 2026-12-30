@@ -363,7 +363,7 @@ example : rolled.inbox.checkpoint = 105 ∧ rolled.inbox.generation = some 1 ∧
     rolled.inbox.generationStartHeight = some 106 ∧ rolled.inbox.recoveryNonce = 2 := by
   decide +kernel
 
--- The made-up root answers before the rollback only. The checkpoints of 105 and of S stay.
+-- Right after the rollback the made-up root answers no more. The checkpoints of 105 and of S stay.
 example : l1StateRoot unzen liedAgain.inbox 106 = some 506 ∧
     l1StateRoot unzen rolled.inbox 106 = none ∧ l1StateRoot unzen rolled.inbox 107 = none ∧
     l1StateRoot unzen rolled.inbox 105 = some 505 ∧
@@ -396,7 +396,8 @@ example : ∃ generation, rolled.inbox.generation = some generation ∧
   history_recovers_at_checkpoint rolled_history
 
 -- Message 7, proven before the failure, still completes on a retry. Message 8 must be proven
--- again, and nothing holds the root it was proven against. Message 9's payment is lost.
+-- again, and right after the rollback nothing holds the root it was proven against. Message 9's
+-- payment is lost.
 example : rolled.bridge.status 7 = .retriable ∧ rolled.bridge.status 8 = .new ∧
     rolled.bridge.status 9 = .done := by decide +kernel
 example : (Bridge.step adapters (l1StateRoot unzen landedE.inbox) landedE.bridge
