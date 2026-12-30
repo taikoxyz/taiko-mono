@@ -7,9 +7,11 @@ import sys
 
 from check import REVISION, ROOT
 
-# Inputs staged by check.forge and client.stage, plus the rules and tool versions. Installed
+# Inputs staged by the contract, client and peer pool tests, plus rules and tool versions. Installed
 # dependencies and uncommitted working tree changes are outside this comparison.
 INPUTS = (
+    "go.mod",
+    "go.sum",
     "packages/protocol/docs/etna",
     "packages/protocol/contracts",
     "packages/protocol/test",

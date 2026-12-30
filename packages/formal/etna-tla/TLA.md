@@ -124,7 +124,7 @@ run checks whether every path allowed by `Spec` satisfies that obligation.
 ### Check the implementation revision
 
 The alignment runners use the [same commit](alignment/check.py) for
-the contracts, Rust app and Go launcher. The [binary switch](#does-changing-the-client-binary-release-a-scheduled-pause)
+the contracts, Rust app, Go launcher and geth module. The [binary switch](#does-changing-the-client-binary-release-a-scheduled-pause)
 also stages an earlier CLI. Before advancing the model, compare that
 pin with the intended client revision. For example, from
 this directory with the upstream repository configured as `origin`,
@@ -138,7 +138,8 @@ python3 alignment/drift.py FETCH_HEAD
 the target contains the pin and the tracked inputs have the same content.
 Exit 1 lists changed paths in the Rust client tree (including the launcher),
 Etna protocol docs, contracts, tests, Foundry settings and version,
-protocol package manifest or Etna vectors. Exit 2 indicates a missing, older, divergent or
+protocol package manifest, Etna vectors or the root `go.mod` and `go.sum`
+used for peer import. Exit 2 indicates a missing, older, divergent or
 unreadable revision. This manual check excludes uncommitted changes and
 installed dependencies. It cannot establish behavioral equivalence.
 See [the revision table](COVERAGE.md#which-revisions-do-these-results-cover)
@@ -1243,6 +1244,74 @@ chain ID, nonce and balance. The runner reads checkpoints directly from
 the mining node. Only the transaction manager changes endpoints. The
 other node stays paused through finalization. The test does not model
 block import there, public gossip, fee ceilings or production timing.
+
+#### What does the other pool keep after import?
+
+Before import, a pending transaction reserves the next nonce. After
+import, the chain has consumed it. Both views can report the **same
+pending nonce** even though the pool is now empty.
+
+Run the [comparison](alignment/peer_pool.py) with the same prerequisites
+as [the two-pool test](#does-a-fee-bump-broadcast-a-second-transaction)
+and a local Go toolchain with the pinned root module dependencies cached.
+
+```sh
+python3 alignment/peer_pool.py "$TLA2TOOLS_JAR" --traces
+```
+
+Look for `peer::native` with input `[2,2,1]`. The higher bid is in the
+peer's pool. The original wins on the other node. The last eight fields
+of the four observations show why looking at the pending nonce alone
+would miss the change.
+
+| Event             | Blocks imported | Held | Receipt | Committed nonce | Pending nonce | Paid | Tip | Rejected |
+| ----------------- | --------------: | ---: | ------: | --------------: | ------------: | ---: | --: | -------: |
+| Before import     |               0 |    2 |       0 |               0 |             1 |    0 |   2 |        0 |
+| After import      |               1 |    0 |       1 |               1 |             1 |    1 |   4 |        0 |
+| Repeat original   |               1 |    0 |       1 |               1 |             1 |    1 |   4 |        1 |
+| Repeat higher bid |               1 |    0 |       1 |               1 |             1 |    1 |   4 |        3 |
+
+Each row starts with `prefix route depth event`. Events 1 to 4 follow
+the table. Hide the first three inputs. Only four distinct final
+rows remain across the twelve histories. Even keeping events 2 to 4
+cannot distinguish more than four. The peer's transaction and tip
+before import bring the count back to twelve.
+
+Nonces are deltas from the parent. `held` and `receipt` use
+1 for the original, 2 for the higher bid and 0 for neither.
+`rejected` accumulates bit 1 for the original and bit 2 for the higher
+bid. Each requires `ErrNonceTooLow`. The assertions behind `paid`
+compare the sender's exact debit with execution and blob charges at
+the importing chain's prices.
+
+The [model](alignment/PeerPoolTrace.tla) reuses the two-pool selection
+and mining actions. The [Rust fixture](alignment/resubmit.rs) captures
+the pre-landing accounts, both signed blob transactions, the peer's
+pending hash and the actual receipt in a temporary directory. It
+skips refused fee estimates for this comparison. Events 10 and 6 of
+the landing trace identify the peer's transaction and the winner.
+The [Go fixture](alignment/testdata/peer_pool_test.go) puts the peer's
+version into the pinned geth blob pool and imports a block containing
+the winner, alone or with two empty descendants. The fixture calls
+`Sync` once at the common parent before queuing the transaction to
+ensure the pool has subscribed to head changes. After import it waits
+for the notification to update the pool. It checks the sender balance,
+nonce and checkpoint hash at the parent. After import it compares the
+receipt, event payloads including `Landed`, gas use, blob gas use and
+new checkpoint with the capture. The two repeat submissions come from
+the test, outside the transaction manager.
+
+The Go module comes from the same revision as the lander. Its
+`taiko-geth` dependency runs an isolated development chain. The
+fixture reconstructs the parent height, timestamp and contract state
+with a synthetic history. The new headers, block hashes and fee
+prices can differ from Anvil's. The Inbox reads the reference hash
+from this new history, so the verifier statement can change even
+when the signed transaction stays the same. The mock verifier accepts
+that statement without comparing its hash. Depth three describes a batch of
+blocks, with no finality claim. This checks local import and pool
+behavior. It leaves network propagation, reorgs and proof verification
+open.
 
 #### When the new key list is missing
 

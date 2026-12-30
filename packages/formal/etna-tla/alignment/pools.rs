@@ -1,4 +1,6 @@
 //! Route the transaction manager between two disposable pools on the same L1 parent.
+use std::path::Path;
+
 use alloy::{
     rpc::{client::RpcClient, json_rpc::RequestPacket},
     transports::TransportFut,
@@ -39,17 +41,21 @@ fn captures_second_send() {
     let mut tap = Tap::default();
     tap.request("eth_sendRawTransaction", r#"["0x01"]"#);
     tap.request("eth_estimateGas", r#"["0x02"]"#);
-    assert!(tap.replacement.is_none());
+    assert_eq!(tap.broadcasts, [Some(Bytes::from_static(&[1])), None]);
     tap.request("eth_sendRawTransaction", r#"["0x0304"]"#);
     tap.request("eth_sendRawTransaction", r#"["0x05"]"#);
-    assert_eq!(tap.replacement, Some(json!(["0x0304"])));
+    assert_eq!(tap.broadcasts, [Some(Bytes::from_static(&[1])), Some(Bytes::from_static(&[3, 4]))]);
+    let mut malformed = Tap::default();
+    malformed.request("eth_sendRawTransaction", r#"["0x01","0x02"]"#);
+    malformed.request("eth_sendRawTransaction", "[]");
+    assert_eq!(malformed.broadcasts, [None, None]);
 }
 
 #[derive(Default)]
 struct Tap {
     peer: bool,
     sends: u64,
-    replacement: Option<Value>,
+    broadcasts: [Option<Bytes>; 2],
     watch: Option<[B256; 2]>,
     polled: u64,
 }
@@ -57,10 +63,10 @@ struct Tap {
 impl Tap {
     fn request(&mut self, method: &str, params: &str) {
         if method == "eth_sendRawTransaction" {
-            self.sends += 1;
-            if self.sends == 2 {
-                self.replacement = serde_json::from_str(params).ok();
+            if let Some(slot) = self.broadcasts.get_mut(self.sends as usize) {
+                *slot = serde_json::from_str::<[Bytes; 1]>(params).ok().map(|[raw]| raw);
             }
+            self.sends += 1;
         } else if method == "eth_getTransactionReceipt" &&
             !self.peer &&
             let Some(hashes) = self.watch &&
@@ -109,7 +115,12 @@ impl Pools {
         ProviderBuilder::default().connect_client(rpc)
     }
 
-    pub(super) async fn freeze(&mut self, route: u64, sender: Address) -> Result<()> {
+    pub(super) async fn freeze(
+        &mut self,
+        route: u64,
+        sender: Address,
+        capture: Option<&Path>,
+    ) -> Result<()> {
         let p = &self.main;
         anvil_request::<Value>(p, "evm_setAutomine", json!([false])).await?;
         let Some(other) = &self.peer else { return Ok(()) };
@@ -126,8 +137,22 @@ impl Pools {
                 p.get_balance(sender).await? == other.get_balance(sender).await?,
             "the two pools did not start on the same L1 parent"
         );
+        if let Some(dir) = capture {
+            std::fs::write(dir.join("before.gz"), &dump)?;
+        }
         self.parent = Some(parent);
         self.tap.lock().unwrap().peer = route == 3;
+        Ok(())
+    }
+
+    pub(super) fn write_sends(&self, dir: &Path) -> Result<()> {
+        let broadcasts = self.tap.lock().unwrap().broadcasts.clone();
+        for (i, raw) in broadcasts.into_iter().enumerate() {
+            std::fs::write(
+                dir.join(format!("send-{}.bin", i + 1)),
+                raw.context("missing broadcast")?,
+            )?;
+        }
         Ok(())
     }
 
@@ -182,9 +207,10 @@ impl Pools {
         if relay {
             // Re-broadcast the exact signed bytes directly. This is pool
             // propagation, outside both the manager and its counters.
-            let params =
-                self.tap.lock().unwrap().replacement.take().context("missing second send")?;
-            let hash: B256 = anvil_request(&self.main, "eth_sendRawTransaction", params).await?;
+            let raw =
+                self.tap.lock().unwrap().broadcasts[1].clone().context("missing second send")?;
+            let hash: B256 =
+                anvil_request(&self.main, "eth_sendRawTransaction", json!([raw])).await?;
             ensure!(hash == hashes[1], "peer propagation changed transaction hash");
         }
         let mut tap = self.tap.lock().unwrap();

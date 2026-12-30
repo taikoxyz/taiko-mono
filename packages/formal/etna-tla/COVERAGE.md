@@ -98,7 +98,7 @@ under a future ruleset.
 | §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)               | Repeat with delivery delays across successive full stores      |
 | §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py) and [message delivery through withdrawal](alignment/withdrawal.py)                  | Reconcile after a generation change discards the execution     |
 | §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)                 | Exercise Beacon retrieval and multiple blobs per publication   |
-| §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [3 submitters](alignment/three_landers.py), [one L1 block](alignment/same_block.py) and [two L1 pools](alignment/resubmit.py) | Follow a mined block into the lagging pool                     |
+| §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [3 submitters](alignment/three_landers.py), [one L1 block](alignment/same_block.py) and [two L1 pools](alignment/resubmit.py) | Follow a landing across a real L1 network                      |
 | §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Refusals](alignment/proof_service.py), [worker](alignment/proof_success.py) and [host restarts](alignment/host_restart.py)   | Restart with SGX and SP1 pending once the host accepts both    |
 | §8 Halt, recovery authority and generation switch   |     3 |    3 | [Retirement](alignment/retired.py), [interruptions](alignment/interrupted.py) and [cutover](alignment/cutover.py)             | Change the authority during installation                       |
 | §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Join with a pruned peer](alignment/pruned_join.py) and [pool with a gap](alignment/peer_gap.py)                              | Observe the full reactor handoff while sources lack a body     |
@@ -376,6 +376,18 @@ debit with the actual receipt. It supplies the decisions, proof bytes
 and mining order and uses a mock verifier. The other node stays at the
 common parent, so these runs stop short of testing block propagation.
 
+[Peer import](TLA.md#what-does-the-other-pool-keep-after-import) reuses the
+six split schedules without a refused fee estimate. Per revision, the
+Go fixture and TLC each supply six disjoint histories with 24 observations.
+TLC rejects 234 altered histories. The root `go.mod` and `go.sum` differ
+between `7de6b358ee` and `ced0cb0a23`. All three revisions resolve
+`taiko-geth` to `8a71a2ecb3b7` with the same module checksum.
+A local geth blob pool follows the
+import of a reconstructed landing block, alone or with two descendants.
+The fixture checks the peer transaction before import and both
+same-nonce submissions after import. The development chain has a synthetic
+history and uses the lander's signed transactions and pre-landing accounts.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -502,6 +514,7 @@ A syntax error, a timeout or a different violation fails the check.
 | InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
 | ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
 | ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
+| PeerPoolTrace        |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
 | ThreeLanderTrace     |      19 | Emit the original parent after an overlap    | `ThreeOrder`       |
 | ReferenceTrace       |      17 | Rebuild a usable job after a gas failure     | `ReferenceOrder`   |
@@ -522,14 +535,14 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 296 changes exercise 35 projections. The 37 baseline runs include
+These 304 changes exercise 36 projections. The 38 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-Forty-three additional checks target progress. Fourteen remove weak fairness
-across twelve trace modules, including both replay policies. Twenty-nine keep
+Forty-seven additional checks target progress. Fifteen remove weak fairness
+across thirteen trace modules, including both replay policies. Thirty-two keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -547,6 +560,8 @@ of the second block.
 Seven resubmission probes block a fee tick, a new broadcast, mining
 the second version, selecting the relayed version, tracking the first
 hash, mining the original after a second send or completing the idle poll.
+Three import probes stop the construction of descendants, the import of
+a three-block batch or the second stale submission.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

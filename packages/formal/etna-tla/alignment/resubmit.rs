@@ -1,5 +1,5 @@
 //! Keep one Runner send alive across rejected fee bumps, eviction and competing pools.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 use alloy_consensus::Transaction;
 use alloy_provider::RootProvider;
@@ -267,6 +267,7 @@ async fn scenario(
     f: &ContractFixture,
     case: [u64; 3],
     peer: Option<&RootProvider>,
+    capture: Option<&Path>,
 ) -> Result<Vec<Sample>> {
     let [prefix, rounds, route] = case;
     let p = &f.anvil.provider;
@@ -356,7 +357,7 @@ async fn scenario(
             "rival did not extend the origin"
         );
     }
-    trace.pools.freeze(route, sender).await?;
+    trace.pools.freeze(route, sender, capture).await?;
     release.send(()).map_err(|_| anyhow::anyhow!("dropped proof gate"))?;
     let (gas, ready) = before_mining(&mut step, async { Ok((&mut gate.first).await?) }).await?;
     ready.send(()).map_err(|_| anyhow::anyhow!("dropped estimate gate"))?;
@@ -411,6 +412,19 @@ async fn scenario(
         Some(&winner) == if route == 2 { trace.versions.first() } else { trace.versions.last() },
         "unexpected publication selected for mining"
     );
+    let captured = if let Some(dir) = capture {
+        let other = trace.pools.peer().context("no import peer")?;
+        let held = trace.pending(other).await?.context("empty import peer")?;
+        trace.pools.write_sends(dir)?;
+        let parent = IEtnaInbox::new(f.inbox, other)
+            .lastCheckpoint()
+            .block(alloy_eips::BlockNumberOrTag::Latest.into())
+            .call()
+            .await?;
+        Some((dir, held.hash, parent.blockHash))
+    } else {
+        None
+    };
     mine_l1_blocks(p, 1).await?;
     let settled = tokio::select! {
         result = step => result?,
@@ -441,6 +455,19 @@ async fn scenario(
         "expected the sole pending transaction to land on the current checkpoint"
     );
     trace.sample(&gate, 6, None, 3).await?;
+    if let Some((dir, peer_hash, prior_checkpoint)) = captured {
+        let checkpoint = IEtnaInbox::new(f.inbox, p).lastCheckpoint().call().await?;
+        let receipt =
+            p.get_transaction_receipt(winner.hash).await?.context("missing capture receipt")?;
+        let meta = json!({
+            "schedule": case, "chainID": p.get_chain_id().await?, "address": sender, "inbox": f.inbox,
+            "priorCheckpoint": prior_checkpoint, "checkpoint": checkpoint.blockHash, "before": block - 1,
+            "balance": trace.balance, "nonce": nonce,
+            "hashes": trace.versions.iter().map(|v| v.hash).collect::<Vec<_>>(),
+            "peerHash": peer_hash, "receipt": receipt
+        });
+        std::fs::write(dir.join("meta.json"), serde_json::to_vec(&meta)?)?;
+    }
     let idle = tokio::select! {
         result = runner.step() => result?,
         _ = proofs.recv() => bail!("unexpected proof after landing"),
@@ -469,18 +496,31 @@ async fn scenario(
     Ok(trace.rows)
 }
 
-async fn replay(cases: &[[u64; 3]]) -> Result<()> {
+async fn replay(cases: &[[u64; 3]], capture: bool) -> Result<()> {
     println!("\nETNA-WORKSPACE {}", env!("CARGO_MANIFEST_DIR"));
     ensure!(!cases.is_empty(), "empty resubmission schedules");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("pool-fixtures");
+    if capture {
+        std::fs::create_dir(&root)?;
+    }
     for &case in cases {
         let [prefix, rounds, route] = case;
         ensure!(
             matches!(prefix, 0 | 2) && rounds <= 2 && route <= 4,
             "invalid resubmission schedule: {case:?}"
         );
+        let dir = if capture {
+            ensure!(route >= 2 && rounds == 0, "expected two pools and no refused estimates");
+            let path = root.join(format!("{prefix}-{route}"));
+            std::fs::create_dir(&path)?;
+            Some(path)
+        } else {
+            None
+        };
         let mut f = ContractFixture::deploy().await?;
         let peer = if route >= 2 { Some(f.anvil.start_peer().await?) } else { None };
-        let result = tokio::time::timeout(2 * WAIT, scenario(&f, case, peer.as_ref())).await;
+        let result =
+            tokio::time::timeout(2 * WAIT, scenario(&f, case, peer.as_ref(), dir.as_deref())).await;
         let l2 = f.l2.stop().await;
         let anvil = f.anvil.stop().await;
         let rows = result
@@ -496,29 +536,38 @@ async fn replay(cases: &[[u64; 3]]) -> Result<()> {
 #[tokio::test]
 #[ignore = "landing resubmission on a disposable L1"]
 async fn native() -> Result<()> {
-    replay(&[
-        [0, 0, 1],
-        [0, 0, 3],
-        [0, 1, 0],
-        [0, 1, 2],
-        [0, 1, 4],
-        [0, 2, 1],
-        [0, 2, 3],
-        [2, 0, 0],
-        [2, 0, 2],
-        [2, 0, 4],
-        [2, 1, 1],
-        [2, 1, 3],
-        [2, 2, 0],
-        [2, 2, 2],
-        [2, 2, 4],
-    ])
+    replay(
+        &[
+            [0, 0, 1],
+            [0, 0, 3],
+            [0, 1, 0],
+            [0, 1, 2],
+            [0, 1, 4],
+            [0, 2, 1],
+            [0, 2, 3],
+            [2, 0, 0],
+            [2, 0, 2],
+            [2, 0, 4],
+            [2, 1, 1],
+            [2, 1, 3],
+            [2, 2, 0],
+            [2, 2, 2],
+            [2, 2, 4],
+        ],
+        false,
+    )
     .await
+}
+
+#[tokio::test]
+#[ignore = "export disposable inputs for the geth peer pool test"]
+async fn capture() -> Result<()> {
+    replay(&[[0, 0, 2], [0, 0, 3], [0, 0, 4], [2, 0, 2], [2, 0, 3], [2, 0, 4]], true).await
 }
 
 #[tokio::test]
 #[ignore = "requires ETNA_RESUBMIT_INPUTS and disposable Anvil"]
 async fn driven() -> Result<()> {
     let cases: Vec<[u64; 3]> = serde_json::from_str(&std::env::var("ETNA_RESUBMIT_INPUTS")?)?;
-    replay(&cases).await
+    replay(&cases, false).await
 }

@@ -112,7 +112,9 @@ the original remains in the pool. If the miner removes the original,
 the next estimate succeeds and the sender broadcasts a new hash with
 the same nonce. With [two pools](TLA.md#which-hash-wins-when-two-pools-disagree),
 the original can still land after the sender broadcasts a higher bid.
-Only the mined version costs a fee.
+Only the mined version costs a fee. [Import the winning publication](TLA.md#what-does-the-other-pool-keep-after-import)
+into a local geth chain and compare the peer's committed and pending
+nonces before and after the import.
 
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),

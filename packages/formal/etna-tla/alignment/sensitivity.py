@@ -27,6 +27,7 @@ import proposer
 import pruned_join
 import pruned_peer
 import reference
+import peer_pool
 import resubmit
 import rejoin
 import remote_archive
@@ -48,6 +49,7 @@ BASELINES = {
     "RunnerLoopTrace": (runner_loop.Row, runner_loop.index),
     "CollectionTrace": (runner_loop.CollectionRow, runner_loop.collection_index),
     "ReferenceTrace": (reference.Row, reference.group),
+    "PeerPoolTrace": (peer_pool.Row, peer_pool.index),
     "ResubmitTrace": (resubmit.Row, resubmit.index),
     "ThreeLanderTrace": (three_landers.Row, three_landers.index),
     "ProofPairTrace": (proof_pair.Row, proof_pair.index),
@@ -86,6 +88,18 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "PeerPoolTrace": ("Backpressure", "PeerImportOrder", (
+        ("observe the mining pool instead", "held' = peerPool'", "held' = pool'"),
+        ("count the pending nonce as committed", "IF blocks = 0 THEN 0 ELSE nonce",
+         "IF blocks = 0 THEN 1 ELSE nonce"),
+        ("charge for a pending publication", "IF blocks' = 0 THEN 0 ELSE paid'",
+         "IF blocks' = 0 THEN 1 ELSE paid'"),
+        ("import only the landing block", "blocks' = prepared", "blocks' = 1"),
+        ("drop only the mined hash", "IF PeerNonce' > 0", "IF held = receipt"),
+        ("report the sibling receipt", "THEN 0 ELSE receipt'", "THEN 0 ELSE 3-receipt'"),
+        ("admit a stale fee bump", "IF PeerNonce > 0", r"IF PeerNonce > 0 /\ v = 1"),
+        ("forget the first rejection", "rejected \\cup {v}", "{v}"),
+    )),
     "ResubmitTrace": ("Backpressure", "ResubmitOrder", (
         ("treat pending as mined", "Frontier'-40,Preview'-40", "Preview'-40,Preview'-40"),
         ("skip the proof return check", "Sample(2,1,0)", "Sample(2,0,0)"),
@@ -535,6 +549,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "PeerPoolTrace": "WF_peerVars(PeerNext)",
     "ResubmitTrace": "WF_retryVars(RetryNext)",
     "PersistenceTrace": "WF_diskVars(TraceNext)",
     "PromotionTrace": "WF_promotionVars(PromotionNext)",
@@ -552,6 +567,10 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "PeerPoolTrace":
+        yield "never build descendants", "prepared < depth", "prepared = 0"
+        yield "never import a batch", "prepared = depth", r"prepared = depth /\ depth = 1"
+        yield "stop after the first stale send", "tried # {1,2}", "tried = {}"
     if module == "ResubmitTrace":
         yield "suppress fee ticks", r'phase \in {"submit","tick","renew"}', r'phase \in {"submit","renew"}'
         yield "never republish after a new estimate", r'phase \in {"submit","tick","renew"}', r'phase \in {"submit","tick"}'

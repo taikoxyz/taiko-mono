@@ -11,13 +11,16 @@ retryVars == <<vars,history,prefix,rounds,route,phase,proof,quotes,covered,sends
 \* the first pool (2), the second pool (3), or the first after relay (4).
 TwoPools == route \in 2..4
 Input == <<prefix,rounds,route>>
-RetryInit ==
+StartRetry ==
     /\ WindowInit([ProofWindow EXCEPT !.limit = 4])
     /\ prefix \in {0,2} /\ rounds \in 0..2 /\ route \in 0..4
-    /\ Exporting \/ \E log \in Logs : Input = SubSeq(log[1],1,3)
     /\ phase = "fill" /\ proof = <<>> /\ quotes = 0 /\ covered = 0
     /\ sends = 0 /\ pool = 0 /\ nonce = 0 /\ receipt = 0 /\ paid = 0
     /\ finalTag = Frontier /\ peerPool = 0 /\ polled = {} /\ observed = <<>>
+
+RetryInit ==
+    /\ StartRetry
+    /\ Exporting \/ \E log \in Logs : Input = SubSeq(log[1],1,3)
 
 RecordMask(h) ==
     (IF 42 \in DOMAIN inbox.records /\ h >= 42 THEN 2 ELSE 0)
@@ -125,11 +128,13 @@ AdvanceTag ==
        ELSE /\ finalTag' = Frontier /\ FinalizeLanding
             /\ phase' = "done" /\ Sample(9,0,0)
 
-RetryNext ==
+RetryAction ==
     /\ UNCHANGED <<prefix,rounds,route>>
     /\ Fill \/ Hold \/ LandPrefix \/ Quote \/ OpenRetry \/ SelectPool
        \/ (\E version \in {1,2} : ReadReceipt(version)) \/ ReleaseMiner
        \/ Mine \/ Idle \/ AdvanceTag
+RetryNext ==
+    /\ RetryAction
     /\ Exporting \/ \E log \in Logs :
          Len(observed') <= Len(log) /\ observed' = SubSeq(log,1,Len(observed'))
 

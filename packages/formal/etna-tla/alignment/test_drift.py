@@ -68,6 +68,13 @@ class DriftTests(unittest.TestCase):
         for path in (*paths, self.spec):
             self.assertIn(path, report.splitlines())
 
+    def test_importer_depends_on_both_root_go_files(self):
+        for name in ("go.mod", "go.sum"):
+            with self.subTest(name=name):
+                head = self.commit(name)
+                self.assertEqual(self.check(1).splitlines()[-1], name)
+                self.pin = head
+
     def test_incomplete_or_unrelated_history(self):
         self.assertIn("comparison failed", self.check(2, "missing-branch"))
         base = self.pin
