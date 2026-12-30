@@ -141,8 +141,8 @@ The Etna block-production and validation rules are in
   voting power, alone or together with members that have stopped signing, can
   make members that sign miss in this sense and so turn the penalty and the
   release on them; the DAO's response is to hand signing to the fallback key
-  set (item 24, RECOV-8-20a). Bond ids are never reused, and forfeiture
-  identifies an issued bond by that id alone. The launch checklist derives
+  set (item 24, RECOV-8-20a). Forfeiture
+  identifies an issued bond by its id alone. The launch checklist derives
   `minTotalStake` from an independent capital target and conservative price;
   below it the fallback key set signs, with no stake behind it, while funds on L1
   stay protected by the two proofs. Operating shortfalls trigger disclosure and

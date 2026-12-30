@@ -31,8 +31,9 @@ These contracts implement the [Etna specification][spec].
 - The staking storage that the fixed layout does not name (bond records, the key-to-bond lookup,
   the bond count, the seat table, the miss counts, the occupancy bitmap, the last generation, the
   last full store height, the forfeiture flags, `minStake` at T + 400 and the key allowlist at
-  T + 401) follows the named words in the same namespace. An upgrade that lowers `nMax` needs a
-  migration for any seats and records outside the new range.
+  T + 401) follows the named words in the same namespace. The last full store height, which the DAO
+  compares in RECOV-8-21, has no view: read bits 176 to 223 of the word at T + 398. An upgrade that
+  lowers `nMax` needs a migration for any seats and records outside the new range.
 - `maxBatchBlocks` is in [1, 8,044]. A landing of B blocks carries B − 1 leaves, and 8,044 is the
   largest B whose calldata, with a 4 KiB proof and every byte priced at Glamsterdam's EIP-7976 floor
   of 64 gas, fits EIP-7825's 2^24 per-transaction gas cap. The cap is an immutable while the calldata
