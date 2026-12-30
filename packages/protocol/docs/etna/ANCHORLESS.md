@@ -202,7 +202,7 @@ The Go/Rust drivers, preconfirmers and proposal-manifest derivation refer to the
 - **Storage reset**: switching the L2 `SignalService` to the `VERSION` namespace leaves the pre-upgrade checkpoints unreadable, and no Etna `SignalService` reads a cached signal on either chain (section 4). Never roll it back to the flat implementation.
 - **No key for new blocks**: there is nothing to leak and nothing to sign deterministically; the fixed-k signer remains only to re-derive pre-fork blocks. Clients must stop applying the anchor fee exceptions from the fork on, because golden touch transactions are ordinary there.
 - **Ancestors hash**: the ring buffer re-binds L2 ancestor hashes that the stateless executor already verifies by chaining the parent hashes of the ancestor headers it is given, and the once-per-block property it enforced disappears with the transaction. EIP-2935 provides the on-chain binding of L2 block hashes instead, with no custom code.
-- **Fee model**: unchanged. Nothing is executed on anyone's behalf, so base-fee sharing is not affected.
+- **Fee model**: removing the anchor transaction changes no fee rule, because nothing is executed on anyone's behalf. Etna itself fixes the base-fee sharing percentage at 100 ([SPEC.md 3.2](SPEC.md#32-block-header)).
 
 ## 11. Open questions
 
