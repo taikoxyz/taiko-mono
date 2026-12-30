@@ -16,7 +16,9 @@ These contracts implement the [Etna specification][spec].
   as storage: they take the list from `FallbackKeysUpdated` or `getFallbackKeys()` and accept it
   only if its hash equals slot 255.
 - `Recovered` carries the new generation and c.
-- `setFallbackKeys` and `setMinTotalStake` require initialization, ignore pause and are nonpayable.
+- `setFallbackKeys` and `setMinTotalStake` require initialization and are nonpayable.
+- The Inbox and `EtnaStaking` inherit `pause()`, which only their owner can call and which blocks none
+  of their operations.
 - `genesisSetter` is an Inbox immutable that the config hash does not commit, so a new Inbox
   implementation can replace it before the start write.
 - U and the `EtnaStaking` address are Inbox immutables with views, so `activate` computes the config

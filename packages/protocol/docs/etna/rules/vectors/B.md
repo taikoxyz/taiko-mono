@@ -33,37 +33,38 @@
 | 5.e reject | 256 changes in a call other than Inbox initialization or `setMinTotalStake`                                | violates STOR-B-5 ("changed only by")                                        |
 | 5.f accept | the list `getFallbackKeys()` returns hashes under ENC-A-36a to the value of 255                            | matches                                                                      |
 | 5.g reject | a guest accepts a fallback key list whose hash under ENC-A-36a differs from the 255 that its anchor proves | violates STOR-B-5 and COMM-4.3-3a                                            |
+| 5.h accept | the Inbox keeps the `fallbackKeys` list in storage that the table does not list, such as slot 261          | matches ("other Inbox storage that no witness proves")                       |
 
 ## STOR-B-9
 
-| Vector     | Claimed layout or data                                                                                                        | Expected                                                               |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 9.a accept | the record for h is three words: word 1 packs actual parentHeight=c and generation; words 2 and 3 are the EL and Comet hashes | matches                                                                |
-| 9.b accept | the start record at S has parent S, generation 0, EL hash equal to the start's hash and Comet hash 0                          | matches                                                                |
-| 9.c accept | a proof with parent p reads its own retained record at p after later landings                                                 | matches ("never pruned")                                               |
-| 9.d reject | the record for h stores the proof's parent p as parentHeight when p is below c                                                | violates STOR-B-9 ("actual parentHeight=c")                            |
-| 9.e reject | a later landing overwrites the record at an older parent p                                                                    | violates STOR-B-9                                                      |
-| 9.f reject | the start record carries the start's hash as its Comet hash                                                                   | violates STOR-B-9 ("Comet hash 0")                                     |
-| 9.g accept | S = 1000 with start hash H                                                                                                    | landings[1000] is (parent 1000, generation 0, EL hash H, Comet hash 0) |
-| 9.i reject | the record carries a fourth word, for example a validator-state hash                                                          | violates STOR-B-9 ("three words")                                      |
+| Vector     | Claimed layout or data                                                                                                                                                         | Expected                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| 9.a accept | the record for h is three consecutive words from `keccak256(abi.encode(h, 257))`: word 1 packs actual parentHeight=c and generation; words 2 and 3 are the EL and Comet hashes | matches                                                                |
+| 9.b accept | the start record at S has parent S, generation 0, EL hash equal to the start's hash and Comet hash 0                                                                           | matches                                                                |
+| 9.c accept | a proof with parent p reads its own retained record at p after later landings                                                                                                  | matches ("never pruned")                                               |
+| 9.d reject | the record for h stores the proof's parent p as parentHeight when p is below c                                                                                                 | violates STOR-B-9 ("actual parentHeight=c")                            |
+| 9.e reject | a later landing overwrites the record at an older parent p                                                                                                                     | violates STOR-B-9                                                      |
+| 9.f reject | the start record carries the start's hash as its Comet hash                                                                                                                    | violates STOR-B-9 ("Comet hash 0")                                     |
+| 9.g accept | S = 1000 with start hash H                                                                                                                                                     | landings[1000] is (parent 1000, generation 0, EL hash H, Comet hash 0) |
+| 9.i reject | the record carries a fourth word, for example a validator-state hash                                                                                                           | violates STOR-B-9 ("three consecutive words")                          |
 
 ## STOR-B-13
 
-| Vector      | Claimed layout or data                                                                                                                | Expected                                                           |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| 13.a accept | per generation, five consecutive words from the mapping base: startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash, maxAnchorAge | matches                                                            |
-| 13.b accept | generation 0 has a record, written under 8.4                                                                                          | matches ("Includes generation 0")                                  |
-| 13.c reject | a gap between the words (l1Timestamp not at base+2, fallbackKeysHash not at base+3, or maxAnchorAge not at base+4)                    | violates STOR-B-13                                                 |
-| 13.e reject | a cached latest generation record read instead of the per-generation record                                                           | violates STOR-B-13                                                 |
-| 13.f reject | the generation record of the current generation added to the ordinary anchor witness                                                  | violates STOR-B-13                                                 |
-| 13.g reject | an existing generation's record overwritten by a later recovery                                                                       | violates STOR-B-13 (fixed per generation; 8.4: written once)       |
-| 13.h accept | `setFallbackKeys` stores the hash F2 in 255, then a recovery writes generation 1's record                                             | the record's fourth word is F2                                     |
-| 13.i reject | a later `setFallbackKeys` changes the fourth word of generation 1's record                                                            | violates STOR-B-13 (fixed per generation)                          |
-| 13.j reject | the record has four words, without `maxAnchorAge`                                                                                     | violates STOR-B-13 ("five consecutive words")                      |
-| 13.k accept | an Inbox upgrade installs an implementation whose `maxAnchorAge` is W2, then a recovery writes generation 1's record                  | the record's fifth word is W2                                      |
-| 13.l reject | a later Inbox upgrade with another `maxAnchorAge` changes the fifth word of generation 1's record                                     | violates STOR-B-13 (fixed per generation)                          |
-| 13.m accept | before the start write generation 0's l1BlockNumber is 0; the start write sets it to `L1_0`                                           | the start reads as unwritten before the write and written after it |
-| 13.n reject | a reader treats the start as written while generation 0's l1BlockNumber is 0                                                          | violates STOR-B-13                                                 |
+| Vector      | Claimed layout or data                                                                                                                                 | Expected                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| 13.a accept | for generation g, five consecutive words from `keccak256(abi.encode(g, 258))`: startHeight, l1BlockNumber, l1Timestamp, fallbackKeysHash, maxAnchorAge | matches                                                            |
+| 13.b accept | generation 0 has a record, written under 8.4                                                                                                           | matches ("Includes generation 0")                                  |
+| 13.c reject | a gap between the words (l1Timestamp not at base+2, fallbackKeysHash not at base+3, or maxAnchorAge not at base+4)                                     | violates STOR-B-13                                                 |
+| 13.e reject | a cached latest generation record read instead of the per-generation record                                                                            | violates STOR-B-13                                                 |
+| 13.f reject | the generation record of the current generation added to the ordinary anchor witness                                                                   | violates STOR-B-13                                                 |
+| 13.g reject | an existing generation's record overwritten by a later recovery                                                                                        | violates STOR-B-13 (fixed per generation; 8.4: written once)       |
+| 13.h accept | `setFallbackKeys` stores the hash F2 in 255, then a recovery writes generation 1's record                                                              | the record's fourth word is F2                                     |
+| 13.i reject | a later `setFallbackKeys` changes the fourth word of generation 1's record                                                                             | violates STOR-B-13 (fixed per generation)                          |
+| 13.j reject | the record has four words, without `maxAnchorAge`                                                                                                      | violates STOR-B-13 ("five consecutive words")                      |
+| 13.k accept | an Inbox upgrade installs an implementation whose `maxAnchorAge` is W2, then a recovery writes generation 1's record                                   | the record's fifth word is W2                                      |
+| 13.l reject | a later Inbox upgrade with another `maxAnchorAge` changes the fifth word of generation 1's record                                                      | violates STOR-B-13 (fixed per generation)                          |
+| 13.m accept | before the start write generation 0's l1BlockNumber is 0; the start write sets it to `L1_0`                                                            | the start reads as unwritten before the write and written after it |
+| 13.n reject | a reader treats the start as written while generation 0's l1BlockNumber is 0                                                                           | violates STOR-B-13                                                 |
 
 ## STOR-B-15
 
@@ -210,10 +211,8 @@ T is the base slot of 20.a.
 
 Everything below is a question, not a vector. Each has an entry in [review/B.md](../review/B.md).
 
-| Rule                   | Gap                                                                                                                                                                                       | Question                      |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| STOR-B-9, STOR-B-13    | the storage-key derivation for the 257 landing record and the 258 generation record (mapping element base, and whether its three (257) or five (258) words are consecutive) is not stated | [Q-B-1](../review/B.md#q-b-1) |
-| all sections           | slots that the table does not list (261 and above) have no stated disposition                                                                                                             | [Q-B-2](../review/B.md#q-b-2) |
-| STOR-B-24, STOR-B-25   | read-side handling of an Inbox packed word whose fields exceed their width or whose unused bits are nonzero                                                                               | [Q-B-3](../review/B.md#q-b-3) |
-| STOR-B-16 to STOR-B-22 | consequence of a layout violation that states no consequence                                                                                                                              | [Q-B-4](../review/B.md#q-b-4) |
-| STOR-B-9               | whether "never pruned" is a requirement with an enforcement path or an operational promise                                                                                                | [Q-B-5](../review/B.md#q-b-5) |
+| Rule                   | Gap                                                                                                         | Question                      |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| STOR-B-24, STOR-B-25   | read-side handling of an Inbox packed word whose fields exceed their width or whose unused bits are nonzero | [Q-B-3](../review/B.md#q-b-3) |
+| STOR-B-16 to STOR-B-22 | consequence of a layout violation that states no consequence                                                | [Q-B-4](../review/B.md#q-b-4) |
+| STOR-B-9               | whether "never pruned" is a requirement with an enforcement path or an operational promise                  | [Q-B-5](../review/B.md#q-b-5) |
