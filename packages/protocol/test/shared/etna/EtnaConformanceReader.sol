@@ -53,6 +53,7 @@ abstract contract EtnaConformanceReader is Test, EtnaVectorReader {
             string memory reason = _skipReasons[id];
             if (bytes(reason).length != 0) {
                 emit log_named_string(string.concat("skipped ", id), reason);
+                delete _skipReasons[id]; // a second case with this id runs
                 ++skipped;
             } else {
                 uint256 entry = vm.snapshotState();
