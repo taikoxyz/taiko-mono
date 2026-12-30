@@ -409,6 +409,7 @@ latest checkpoint while the app's finalized cut stays fixed. Start with
 | [Proof and receipt across a switch](alignment/lander_reorg.py) |                    9 / 48 |                               9 / 48 |                               774 |
 | [Snapshot across a switch](alignment/snapshot_reorg.py)        |                  72 / 144 |                             72 / 144 |                             1,038 |
 | [Latest and finalized headers](alignment/final_reorg.py)       |                   10 / 36 |                              10 / 36 |                               324 |
+| [Recovery and genesis](alignment/recovery_reorg.py)            |                  42 / 210 |                             42 / 210 |                             3,780 |
 
 The two directions use disjoint inputs. The driver supplies only
 schedules to the implementation. For reverse replay the fixtures
@@ -444,8 +445,15 @@ both columns.
   revisits the same 20 histories and 72 observations. It checks the
   application's anchor decisions and whether a pending confirmation
   resumes with its existing retry delay. These repeats add no schedules.
+- [The recovery comparison](TLA.md#can-a-recovery-disappear-before-finality)
+  changes the generation on A, B, both or neither. It checks the
+  finalized genesis, the latest lander view and a generation-zero job
+  across selection. At 342 of 420 observations the current finalized
+  list suffices. Another 54 need the state at the record's block.
+  The other 24 need an earlier event. Each of those 24 also runs once
+  with the event missing and again after it returns.
 
-To repeat the four comparisons at the other tested revisions, use
+To repeat the first four comparisons at the other tested revisions, use
 `--revision` with one of the following commits.
 
 - `0abed333c65957a1d5a1595976ad5a79e58ee2b0`
@@ -461,6 +469,12 @@ Inbox, lander L1 reader and transaction sender, and ABCI finality
 checks match. In `runner.rs` the change logs the reason for a resource
 limit. All four runs produced the same discrete observations. Gas
 measurements can differ.
+
+The recovery comparison ran at the default revision and at
+`5de603ed9f3bbb186563f844145732210f05932a`.
+The latter clarifies which pending governance actions can outlive
+recovery. Both revisions use the same recovery contract and genesis
+reader. The tests issue owner calls directly and do not run a DAO queue.
 
 No Ethereum consensus client or production prover runs here. The geth
 fixtures never displace a finalized block. Anvil restores a snapshot
@@ -596,6 +610,7 @@ A syntax error, a timeout or a different violation fails the check.
 | LanderReorgTrace     |      15 | Charge B for a transaction lost with A       | `LanderOrder`      |
 | SnapshotReorgTrace   |      10 | Keep a checkpoint from an interrupted read   | `ScanOrder`        |
 | FinalReorgTrace      |      10 | Confirm a delayed landing at B1              | `ViewOrder`        |
+| RecoveryReorgTrace   |      18 | Reverse recovery and a same-block key update | `ForkOrder`        |
 | PeerHeadTrace        |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace        |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -618,14 +633,14 @@ A syntax error, a timeout or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 357 changes exercise 41 projections. The 43 baseline runs include
+These 375 changes exercise 42 projections. The 44 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 67 additional progress checks. Twenty remove weak fairness
-across 18 trace modules, including both replay policies. The other 47 keep
+There are 71 additional progress checks. Twenty-one remove weak fairness
+across 19 trace modules, including both replay policies. The other 50 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -650,6 +665,8 @@ prevent the peer from selecting the executed candidate.
 Thirteen reorg probes disable execution or selection of B, the explicit
 offer, runner rechecks, proof requests, the idle poll, a fresh
 snapshot, finalization of the prefix or B, or the last comparison.
+Three recovery probes prevent branch selection, stop after finalizing
+B1 or skip the final observation.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

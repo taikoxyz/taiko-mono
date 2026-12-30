@@ -41,6 +41,7 @@ PROGRESS = {
     "ReorgTrace": "ReorgProgress",
     "SnapshotReorgTrace": "ScanProgress",
     "FinalReorgTrace": "ViewProgress",
+    "RecoveryReorgTrace": "RecoveryProgress",
     "LanderReorgTrace": "LanderProgress",
     "ProofSuccessTrace": "SuccessProgress",
     "HostRestartTrace": "HostProgress",

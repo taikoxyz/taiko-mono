@@ -12,6 +12,9 @@ use fork_rpc::*;
 #[path = "final_reorg.rs"]
 mod final_reorg;
 
+#[path = "recovery_reorg.rs"]
+mod recovery_reorg;
+
 impl Geth {
     fn load(&mut self, [p, route, a, land, b, late, split]: Case) -> Result<Fork> {
         ensure!(split <= 7 && (late == 0 || a < b), "invalid snapshot inputs");
@@ -23,8 +26,12 @@ impl Geth {
 }
 
 fn parameters(fork: &Fork) -> Result<ChainParams> {
+    chain_params(fork.inbox)
+}
+
+fn chain_params(inbox: Address) -> Result<ChainParams> {
     Ok(ChainParams {
-        inbox: fork.inbox,
+        inbox,
         l1_chain_id: U256::from(31337),
         unsettled_limit: 120,
         fee_recipient: Address::repeat_byte(0x77),
@@ -172,8 +179,8 @@ impl LandingSender for Proofs {
     }
 }
 
-fn decided(fork: &Fork) -> Result<FixtureChain> {
-    let path = format!("pool-fixtures/{}-2/decided.json", fork.parent.tip);
+fn read_decided(prefix: u64) -> Result<FixtureChain> {
+    let path = format!("pool-fixtures/{prefix}-2/decided.json");
     let (chain_id, start, blocks): (String, Bytes, Vec<(B256, Bytes)>) =
         serde_json::from_slice(&std::fs::read(path)?)?;
     let mut chain =
@@ -183,10 +190,14 @@ fn decided(fork: &Fork) -> Result<FixtureChain> {
         chain.headers.push(execution.header.clone());
         chain.blocks.push(DecidedBlock { comet_hash, execution });
     }
+    ensure!(chain.blocks.len() == 4 && chain.head() == 4, "incomplete decided input");
+    Ok(chain)
+}
+
+fn decided(fork: &Fork) -> Result<FixtureChain> {
+    let chain = read_decided(fork.parent.tip)?;
     ensure!(
-        chain.blocks.len() == 4 &&
-            chain.head() == 4 &&
-            chain.headers[4].hash_slow() == fork.b.el &&
+        chain.headers[4].hash_slow() == fork.b.el &&
             chain.blocks[3].comet_hash == fork.b.comet &&
             chain.headers[fork.parent.tip as usize].hash_slow() == fork.parent.el,
         "decided input differs from the captured landings"

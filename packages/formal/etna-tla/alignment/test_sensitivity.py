@@ -31,7 +31,7 @@ class SensitivityTest(unittest.TestCase):
                           "PendingTrace": 5, "CollectionTrace": 3, "ReferenceTrace": 5,
                           "ThreeLanderTrace": 5, "ResubmitTrace": 8, "PeerPoolTrace": 4,
                           "PeerHeadTrace": 3, "ReorgTrace": 4, "LanderReorgTrace": 5,
-                          "SnapshotReorgTrace": 4, "FinalReorgTrace": 4}
+                          "SnapshotReorgTrace": 4, "FinalReorgTrace": 4, "RecoveryReorgTrace": 4}
                 self.assertEqual(len(changes), counts.get(module, 1))
                 for i, (_, old, new) in enumerate(changes):
                     mutated = edit(source, old, new)

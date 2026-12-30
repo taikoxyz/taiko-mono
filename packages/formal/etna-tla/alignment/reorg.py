@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 import final_reorg
 import peer_pool
+import recovery_reorg
 import resubmit
 import snapshot_reorg
 from check import HERE, REVISION, ROOT, changed, run, tlc
@@ -76,6 +77,8 @@ def sources():
     files = ("reorg.py", "testdata/" + GO_TEST, MODULE + ".cfg", MODULE + ".tla",
              "final_reorg.py", "final_reorg.rs", "fork_rpc.rs", "final_anchor.rs",
              final_reorg.MODULE + ".cfg", final_reorg.MODULE + ".tla",
+             "recovery_reorg.py", "recovery_reorg.rs", "recovery_work.rs", "testdata/" + recovery_reorg.GO_TEST,
+             recovery_reorg.MODULE + ".cfg", recovery_reorg.MODULE + ".tla",
              "snapshot_reorg.py", "snapshot_reorg.rs", "testdata/" + snapshot_reorg.GO_TEST,
              snapshot_reorg.MODULE + ".cfg", snapshot_reorg.MODULE + ".tla")
     return {**peer_pool.sources(), **{HERE / name: (HERE / name).read_bytes() for name in files}}
@@ -107,7 +110,7 @@ def main():
     start = sources()
     with TemporaryDirectory() as temp:
         directory = Path(temp) / "geth"
-        peer_pool.build(directory, pin, extra=(GO_TEST, snapshot_reorg.GO_TEST))
+        peer_pool.build(directory, pin, extra=(GO_TEST, snapshot_reorg.GO_TEST, recovery_reorg.GO_TEST))
         client = stage(Path(temp), pin)
         pins = images(client, anvil="LANDER_ANVIL_IMAGE")
         executable = resubmit.build(client, pin, snapshots=True)
@@ -116,6 +119,7 @@ def main():
         shutil.copy2(directory / "peer.test", fixtures.parent / "fork.test")
         snapshot_reorg.replay(jar, client, executable, traces=args.traces)
         final_reorg.replay(jar, client, executable, pin, traces=args.traces)
+        recovery_reorg.replay(jar, client, executable, traces=args.traces)
     if sources() != start:
         raise SystemExit("L1 branch comparison inputs changed during the run")
 

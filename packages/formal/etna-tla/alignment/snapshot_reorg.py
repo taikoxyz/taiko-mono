@@ -50,7 +50,7 @@ def check_runner(lines, inputs):
         raise SystemExit("Missing, repeated or unexpected delayed landing observation")
 
 
-def run_fork(client, executable, case, row_type, traces, *, runner=None, **inputs):
+def run_fork(client, executable, case, row_type, traces, *, runner=None, clock=None, **inputs):
     workspace = (client / "crates/lander").resolve()
     env = {k: v for k, v in os.environ.items() if not k.startswith("ETNA_")}
     env.update({k: json.dumps(v) for k, v in inputs.items()})
@@ -59,9 +59,12 @@ def run_fork(client, executable, case, row_type, traces, *, runner=None, **input
     check_runner(output.splitlines(), runner or ())
     if traces:
         for line in output.splitlines():
-            if line.startswith(("ETNA ", "ETNA-SCAN ")):
+            if line.startswith(("ETNA ", "ETNA-SCAN ", "ETNA-TIME ")):
                 print(case, line)
-    return parse(output, workspace, row_type)
+    histories = parse(output, workspace, row_type)
+    if clock is not None:
+        clock(output.splitlines(), {rows[0][:3]: rows for rows in histories if rows})
+    return histories
 
 
 def observe(client, executable, model=None, *, traces=False):

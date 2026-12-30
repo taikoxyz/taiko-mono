@@ -79,7 +79,7 @@ def build(client, pin, *, snapshots=False):
     checks = ("snapshot_reorg::checks_view",
               "snapshot_reorg::final_reorg::checks_generation_zero") if snapshots else ()
     return reference.build(client, pin, extra=("three_evidence", "pools", "resubmit", *modules),
-                           support=("fork_rpc.rs", "final_reorg.rs") if snapshots else (),
+                           support=("fork_rpc.rs", "final_reorg.rs", "recovery_reorg.rs", "recovery_work.rs") if snapshots else (),
                            checks=("three_evidence::checks_record_identity",
                                    "three_evidence::checks_verifier_trace",
                                    "three_evidence::checks_checkpoint_pins",

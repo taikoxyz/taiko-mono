@@ -29,6 +29,7 @@ import pruned_join
 import pruned_peer
 import reference
 import final_reorg
+import recovery_reorg
 import peer_pool
 import reorg
 import resubmit
@@ -51,6 +52,7 @@ import withdrawal
 # cannot earn credit against a baseline missing one of its schedules.
 BASELINES = {
     "FinalReorgTrace": (final_reorg.Row, final_reorg.index),
+    "RecoveryReorgTrace": (recovery_reorg.Row, recovery_reorg.index),
     "SnapshotReorgTrace": (snapshot_reorg.Row, snapshot_reorg.index),
     "LanderReorgTrace": (lander_reorg.Row, lander_reorg.group),
     "ReorgTrace": (reorg.Row, reorg.index),
@@ -97,6 +99,30 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryReorgTrace": ("RecoveryRace", "ForkOrder", (
+        ("forget a proof on the shared prefix", "a[4].generation = 0", "FALSE"),
+        ("discard a proof after invalidation only", "h.tip = 4 -> 5", "h.tip = 4 \\/ h.nonce = 1 -> 5"),
+        ("keep a proof after recovery", "h.generation # 0 -> 4", "FALSE -> 4"),
+        ("reverse the calls in one block", '[Recover(s,"R",at) EXCEPT !.live = 3]',
+         'Recover([s EXCEPT !.live = 3],"R",at)'),
+        ("skip the historical list read", "b[r.block+1].live = r.keys THEN 2", "FALSE THEN 2"),
+        ("trust the end of the recovery block", "THEN 2 ELSE 3\nObserve", "THEN 2 ELSE 2\nObserve"),
+        ("reuse authorization after landing", "RecoveryResult(s.tip,cut", "RecoveryResult(cut,cut"),
+        ("reuse the invalidated nonce", "s.nonce,auth,FALSE", "auth,auth,FALSE"),
+        ("skip invalidation", "CancelNonce(s) EXCEPT", "s EXCEPT"),
+        ("charge a nonce on revert", "ELSE [s EXCEPT !.receipt = 2]",
+         "ELSE [CancelNonce(s) EXCEPT !.receipt = 2]"),
+        ("report a rejected recovery as successful", "!.receipt = 2", "!.receipt = 1"),
+        ("advance a generation twice", "AdvanceGeneration(s,s.tip)",
+         "AdvanceGeneration(AdvanceGeneration(s,s.tip),s.tip)"),
+        ("store a later block", "block |-> at", "block |-> at+1"),
+        ("freeze the original fallback keys", "keys |-> s.live", "keys |-> 1"),
+        ("build genesis with the latest keys", "Record(fin).keys", "fin.live"),
+        ("substitute latest for finalized", "fin == b[depth+1]", "fin == latest"),
+        ("finalize the orphan", "fin == b[depth+1]", "fin == a[depth+1]"),
+        ("continue after an incompatible domain", "fin.generation THEN 1 ELSE 2",
+         "fin.generation THEN 1 ELSE 1"),
+    )),
     "FinalReorgTrace": ("Backpressure", "ViewOrder", (
         ("use the latest landing for the anchor", "finalDepth,c.final.height-40", "finalDepth,Frontier-40"),
         ("report the finalized landing as latest", "head,Frontier-40", "head,c.final.height-40"),
@@ -625,6 +651,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryReorgTrace": "WF_vars(Next)",
     "FinalReorgTrace": "WF_viewVars(ViewNext)",
     "SnapshotReorgTrace": "WF_scanVars(ScanNext)",
     "LanderReorgTrace": "WF_landerVars(LanderNext)",
@@ -648,6 +675,10 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryReorgTrace":
+        yield "never select the sibling", r"\/ Select \/ Finalize", r"\/ FALSE \/ Finalize"
+        yield "stop at the first finalized block", "depth < 3", "depth < 1"
+        yield "skip the last read", "Len(rows) + 1 =", "Len(rows) < 4 /\\ Len(rows) + 1 ="
     if module == "FinalReorgTrace":
         yield "leave the prefix unconfirmed", r"\/ SealPrefix", r"\/ FALSE"
         yield "never confirm B", r"\/ SealB", r"\/ FALSE"

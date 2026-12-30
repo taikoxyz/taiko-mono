@@ -56,12 +56,17 @@ impl Drop for Geth {
 
 impl Geth {
     pub(super) fn start() -> Result<Self> {
+        Self::start_test("TestForkRPC")
+    }
+
+    pub(super) fn start_test(name: &'static str) -> Result<Self> {
         ensure!(
             std::env::current_dir()? == std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
             "wrong capture directory"
         );
         let mut child = Command::new(concat!(env!("CARGO_MANIFEST_DIR"), "/fork.test"))
-            .args(["-test.run=^TestForkRPC$", "-test.timeout=180s"])
+            .arg(format!("-test.run=^{name}$"))
+            .arg("-test.timeout=180s")
             .env("ETNA_POOL_FIXTURES", concat!(env!("CARGO_MANIFEST_DIR"), "/pool-fixtures"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -134,11 +139,20 @@ impl Geth {
         Ok(())
     }
 
-    fn read(&mut self, packet: RequestPacket) -> Result<ResponsePacket> {
+    fn read(&mut self, packet: RequestPacket, omit_logs: bool) -> Result<ResponsePacket> {
         let mut req = serde_json::to_value(packet)?;
         ensure!(req.is_object(), "expected a single RPC");
         let mut reply = self.exchange(&req)?;
         ensure!(req["id"] == reply["id"], "unexpected reply");
+        if omit_logs && req["method"] == "eth_getLogs" {
+            // Only the control transport omits history. The Go side already
+            // checked the real response against canonical receipts.
+            ensure!(
+                reply["result"].as_array().is_some_and(|logs| logs.len() == 1),
+                "no log to omit"
+            );
+            reply["result"] = json!([]);
+        }
         let value = serde_json::from_value(reply.clone())?;
         // Compare complete exchanges across fresh chains, ignoring only
         // the transport IDs already checked against the actual replies.
@@ -151,11 +165,18 @@ impl Geth {
 }
 
 pub(super) fn provider(bridge: &Arc<Mutex<Geth>>) -> alloy_provider::RootProvider {
+    bridge_provider(bridge, false)
+}
+
+pub(super) fn bridge_provider(
+    bridge: &Arc<Mutex<Geth>>,
+    omit_logs: bool,
+) -> alloy_provider::RootProvider {
     let service = service_fn({
         let link = bridge.clone();
         move |packet: RequestPacket| -> TransportFut<'static> {
             // A broken fixture must fail the test, never look like a temporary RPC error.
-            let resp = link.lock().unwrap().read(packet).expect("geth exchange");
+            let resp = link.lock().unwrap().read(packet, omit_logs).expect("geth exchange");
             Box::pin(async move { Ok(resp) })
         }
     });

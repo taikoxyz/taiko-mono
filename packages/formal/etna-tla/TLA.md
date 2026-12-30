@@ -1637,6 +1637,116 @@ six inputs, followed by `event finalDepth checkpoint oldFirst oldTip
 own confirmation reads`. The two current-head checks use 1 for pending
 and 2 for confirmed.
 
+#### Can a recovery disappear before finality?
+
+Yes. A lander can stop on a recovery that never becomes final.
+The [lander](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/l1.rs#L60-L87)
+reads the latest Inbox. [Genesis](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/generation.rs#L146-L158)
+uses the node's finalized L1 view. The [chain ID check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/batch.rs#L73-L90)
+can therefore fail while the app still uses the correct finalized generation.
+The [run loop](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L111-L128)
+returns a non-retryable `Safety` error in that case.
+
+Run [the second command](#can-a-proof-survive-an-l1-reorg) and look
+for `recovery_reorg`. Each input names the shared L2 checkpoint,
+the plan for A and the plan for B. Both branches extend finalized P
+by three L1 blocks. Compare these cases with checkpoint 2.
+
+| Input     | A3, final P                     | Select B3, final P                       | As B becomes final                              |
+| --------- | ------------------------------- | ---------------------------------------- | ----------------------------------------------- |
+| `[2,2,0]` | A1 recovered. The lander exits. | A fresh worker reaches the sender on B.  | Genesis stays at generation 0.                  |
+| `[2,0,1]` | Proof requested on A            | B3 recovered. Rebuild, then exit.        | Only B3 moves genesis to generation 1.          |
+| `[2,0,7]` | Proof requested on A            | B invalidates nonce 0. The job survives. | B2 reverted. The recovery nonce stays at 1.     |
+| `[2,0,4]` | Proof requested on A            | B landed to 4 and recovered at 4.        | B1 moves the cut. Only B3 moves the generation. |
+
+The same branch switch feeds two separate checks.
+
+- At each of five observations a fresh [quiet worker](alignment/recovery_reorg.rs)
+  uses the chain ID and start height from finalized genesis. Code 1
+  requires a completed `Waiting` step and a second Comet poll in a
+  separate run. Code 2 requires a non-retryable chain ID mismatch from
+  both the single step and the loop. This distinguishes waiting from a
+  temporary error followed by a retry.
+- The [active worker](alignment/recovery_work.rs) has generation-zero
+  decisions through 4. If A allows a job, the fixture switches to B
+  before returning the test proof. The [recheck](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/runner.rs#L322-L346)
+  compares the generation and range, independently of authorization
+  cancellation. If A stopped the worker before a job, the test explicitly
+  starts a new one on B. The test sender compares the entire prepared
+  batch with the proof request and checks the test proof bytes. It then
+  returns a controlled error without broadcasting.
+
+This is the [documented stop on a different chain](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/README.md#L203-L205).
+The exited process cannot observe B on its own. This test models no
+automatic restarts. The [operator procedure](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/docs/governance-recovery.md#L3-L8)
+starts after recovery has become final.
+
+**Which keys does the new generation use?** Compare plans 10 and 13.
+Both install list 2 in B1, recover in B2 and finish with list 3.
+In both cases the [record](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L285-L311) fixes list 2 for genesis.
+Only the block containing the last key update changes.
+
+| B plan | At the end of B2              | At the end of B3           | Source of the genesis list at B3 |
+| ------ | ----------------------------- | -------------------------- | -------------------------------- |
+| 10     | Recover, then install 3 in B2 | No change                  | B1 event on the selected branch  |
+| 11     | Recover, then install 3 in B2 | Restore 2                  | Current list                     |
+| 12     | Recover, then install 3 in B2 | Recover again with nonce 1 | Current list 3 for generation 2  |
+| 13     | Recover with list 2           | Install 3                  | State at the end of B2           |
+
+In plan 10 a historical call at B2 already returns list 3. The
+[reader](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/generation.rs#L110-L123)
+must [scan events](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/fallback.rs#L28-L65).
+With A plan 9, both siblings have the same key update transaction at
+height P+1. [The geth fixture](alignment/testdata/fork_rpc_test.go)
+checks the response against canonical receipts. Rust checks the B1
+hash, range, topics and decoded list. At all 24 observations requiring
+events, an additional read omits the event and requires
+`FallbackKeysUnavailable` for the recorded hash. Restoring the event
+and retrying at the same finalized head must reproduce the full document.
+
+**Reading the rows.** The [model](alignment/RecoveryReorgTrace.tla)
+uses [the same recovery rules](RecoveryRules.tla) as settlement.
+A uses plans 0, 2 or 9. B uses plans 0 through 13. In plan order they
+are `--- --R R-- LR- LRC IRN RRN IR- RK- K-R KX- KXK KXN KRJ`.
+Each character is one L1 block. A dash is empty. L lands to 4. I cancels
+nonce 0. R requests recovery at the shared checkpoint with nonce 0.
+C uses the new checkpoint 4 and N uses nonce 1. K and J install lists
+2 and 3. X executes R followed by J in the same block.
+
+| [Fields](alignment/recovery_reorg.py)   | Meaning                                                           |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| `prefix old new event`                  | Input and observation at A/P, B/P, B/B1, B/B2 or B/B3             |
+| `tip era nonce wrote fixed`             | Latest L2 cut, generation, recovery nonce, writer depth and list  |
+| `depth checkpoint generation auth live` | Final L1 depth, L2 cut, generation, recovery nonce and live list  |
+| `start recovery initial`                | Finalized generation's start height, writer depth and fixed list  |
+| `receipt`                               | Final block at this depth. 0 prefix or empty, 1 success, 2 revert |
+| `runner lookup`                         | Quiet worker result and list source. 1 current, 2 writer, 3 event |
+| `work`                                  | Active worker at A and selection only. Later observations use 0.  |
+
+Writer depths count L1 blocks after P, with 0 for the deployment
+record. Work codes on A are 1 for a pending proof and 2 for exit.
+After selection, 3 reaches the sender with the pending job. Codes 4
+and 5 rebuild and then exit or wait respectively. After an explicit
+restart, 2 exits, 6 waits and 7 reaches the sender with a fresh job.
+
+The [execution fixture](alignment/testdata/recovery_rpc_test.go)
+checks transaction order and receipt status. Reverted calls spend an
+account nonce. They leave the Inbox nonce and generation unchanged.
+The test checks all five record words through generation 2, including
+empty future slots, plus the recovery nonce at slot 259. It checks the
+genesis fields and compares the UTC timestamp separately. It reuses
+client constructors for the domain, validators and consensus parameters.
+
+These owner calls test the [execution and record rules](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L503-L514).
+Singleton lists are distinct fixtures for checking identity.
+They do not model [governance approval or quorum readiness](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L493-L496).
+The common prefix uses captured state with regenerated headers.
+Generation zero uses its stored timestamp. The fixture supplies no
+earlier event archive. It controls L1 selection and finality, Comet
+responses and proof completion. It never reverts a finalized block,
+launches a supervisor, signs a vote or executes the first new L2 block.
+Weak fairness covers completion of this finite schedule only.
+
 #### When the new key list is missing
 
 Run `python3 check.py "$TLA2TOOLS_JAR" --scenario FallbackKeys --traces`

@@ -127,6 +127,13 @@ and [how a consistent read can already be old](TLA.md#can-a-successful-snapshot-
 [Follow B from selection to finality](TLA.md#what-changes-when-b-becomes-final)
 to see when the node can confirm the new landing.
 
+**Can a recovery disappear after stopping the lander?** Yes. The lander
+can see generation 1 on the latest branch while genesis still uses
+generation 0 from finalized L1. If a sibling replaces that branch, an
+exited lander needs a restart. [Follow the same five observations](TLA.md#can-a-recovery-disappear-before-finality)
+to see which fallback keys a recovery keeps when the owner changes
+them again in the same L1 block.
+
 **What if that pending transaction disappears?** In the
 [pending rival comparison](TLA.md#what-if-the-pending-rival-disappears),
 the local estimate fails once or twice while the entire batch is pending.
