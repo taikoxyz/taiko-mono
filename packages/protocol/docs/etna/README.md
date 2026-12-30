@@ -39,7 +39,6 @@ The Etna block-production and validation rules are in
 | [8. Fork and migration](ANCHORLESS.md#8-fork-and-migration)                                 | Activation, the checkpoint cutoff, checkpoints and the upgrade order    |
 | [9. Changes by component](ANCHORLESS.md#9-changes-by-component)                             | Contracts, execution engines, clients, provers, relayer and other tools |
 | [10. Security considerations](ANCHORLESS.md#10-security-considerations)                     | Root authentication, proof checks and the fork boundary                 |
-| [11. Open questions](ANCHORLESS.md#11-open-questions)                                       | Fork scheduling and other consumers of the anchor transaction           |
 
 ## PoS + ZK design
 
