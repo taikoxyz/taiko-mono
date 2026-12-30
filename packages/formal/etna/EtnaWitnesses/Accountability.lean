@@ -281,11 +281,13 @@ example : (L2Staking.bondAt withdrawnAt262 0).map L2Staking.Bond.withdrawn = som
 example : L2Staking.execute started.state adapters (report 261) (slash 1) = none := by
   decide +kernel
 
-/-- Guest votes reported field for field, with the vote key's address as the signature. -/
+/-- A guest vote's block ID as the report holds it, field for field. -/
 private def encode : Option BlockId → L2Staking.VoteBlockId
   | none => ⟨none, 0, none⟩
   | some id => ⟨some id.hash, id.partSetTotal, some id.partSetHash⟩
 
+/-- The report of a guest vote, with the address of the vote's key as the signature. No premise
+reads the timestamp, so it is zero. -/
 private def reportOf (vote : Vote) : Report :=
   ⟨⟨vote.voteType, vote.height, vote.round, encode vote.blockId, 0, 0⟩, address vote.key⟩
 

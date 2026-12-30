@@ -6,6 +6,7 @@ from collections import Counter
 from html.parser import HTMLParser
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -81,6 +82,15 @@ class StatementsPageTests(unittest.TestCase):
         shown = {card: code for card, code in self.cards.code.items() if card not in self.package.rules}
         self.assertGreaterEqual(len(shown), len(self.package.theorems))
         self.assertEqual([card for card, code in shown.items() if code not in sources], [])
+
+    @unittest.skipUnless(ROOT.name == 'etna', 'only the Etna package has a specification')
+    def test_rules_quote_the_code_of_the_specification(self):
+        check = self.package.check
+        spec = check.pinned(self.package.config, check.SPEC).replace(r'\|', '|')  # a pipe in a table cell
+        shown = {(rule, span) for rule, (is_code, text) in self.package.texts.items() if not is_code
+                 for span in re.findall('`[^`]+`', text)}
+        self.assertTrue(shown)
+        self.assertEqual({(rule, span) for rule, span in shown if span not in spec}, set())
 
     def test_a_statement_ends_where_its_proof_starts(self):
         for statement in ('theorem t (h : a (b := 1)) : { x with y := 2 } = z',

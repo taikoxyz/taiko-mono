@@ -371,7 +371,10 @@ class Etna(Package):
             markers = list(self.check.INLINE_MARKER.finditer(line))
             for marker, after in zip(markers, markers[1:] + [None]):
                 text = line[marker.end():after.start() if after else None].strip()
-                texts[marker[1]] = False, ' · '.join(filter(None, map(str.strip, re.split(r'(?<!\\)\|', text))))
+                if line.startswith('|'):  # a table row: `|` ends a cell and `\|` is a pipe in one
+                    cells = (cell.strip().replace(r'\|', '|') for cell in re.split(r'(?<!\\)\|', text))
+                    text = ' · '.join(filter(None, cells))
+                texts[marker[1]] = False, text
         return texts
 
     def evidence(self, theorem, claim=None):
