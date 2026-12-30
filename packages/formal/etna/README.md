@@ -305,8 +305,8 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   and the Unzen Inbox's on a switching network (START-10-5).
 
   - `checkpoints_only_grow`: from every reachable state, each modeled call keeps or raises c. It
-    leaves the record at every height at or below c as it was, and it keeps every checkpoint a
-    landing saved readable with the same values. The modeled calls include no upgrade. The single
+    leaves the record at every height at or below c as it was, and it keeps the state root of every
+    checkpoint a landing saved readable at its height. The modeled calls include no upgrade. The single
     exception to "Finality" in the specification is the settlement rollback that a DAO upgrade
     executes after verifier failure (RECOV-8-27), which `Settlement` models.
   - `land_reuses_proof_at_cut`: an input, leaf vector, blob list and proof that `land` accepts are
@@ -387,8 +387,9 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   say what follows from an upgrade that meets these premises, not that an implementation meets
   them. Outside the model are the pause (RECOV-8-25), payments made between the bad landing and the
   rollback, which stay lost (RECOV-8-35), other contracts that read a bad checkpoint, the staking
-  ledger and node rules under a rollback, and the landing that follows the new recovery, which needs
-  the premises of `recovery_lands_again`.
+  ledger and node rules under a rollback, the wait of the new recovery for outstanding
+  forfeiture authorizations (RECOV-8-34), and the landing that follows it, which needs the premises
+  of `recovery_lands_again`.
 
   The [regression](EtnaWitnesses/Settlement.lean) meets every premise on one history. It lands four
   times, with a parent at o, at o + 1, later than that and below c. The verifier then accepts two
@@ -463,7 +464,9 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   every premise satisfiable. [Recovery regressions](EtnaWitnesses/Accountability.lean) show a
   governance recovery that drops a registration and one that lets a bond exit earlier. They also
   compare two restarts that discard a slash above the checkpoint. Only the bond without a prior
-  forfeiture can be forfeited on the new chain.
+  forfeiture can be forfeited on the new chain. The id of a dropped registration goes to the next
+  bond, and an unexpired forfeiture of the dropped bond then hits that one (STAKE-4.1-13a,
+  RECOV-8-34).
 
 - [`ValidatorState`](EtnaModel/ValidatorState.lean) keeps the three validator sets of stock
   CometBFT v0.40.1 over keys, addresses and powers. `update` applies FinalizeBlock's list. It

@@ -17,8 +17,8 @@ def landedRecord (st : Statement) (parent : Nat) : Checkpoint :=
   ⟨st.terminal.height, st.terminal.elHash, st.terminal.cometHash,
     st.generation, parent⟩
 
-/-- The SignalService checkpoint a landing of `st` saves: its terminal height, EL hash and state
-root. -/
+/-- The checkpoint a landing of `st` gives to the SignalService: its terminal height, EL hash and
+state root. -/
 def savedSignal (st : Statement) : Signal :=
   ⟨st.terminal.height, st.terminal.elHash, st.lastStateRoot⟩
 

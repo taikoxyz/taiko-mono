@@ -1,9 +1,9 @@
 {
-  "commit": "84b841de497fb4e30806625a735ac0e602e1fa64",
+  "commit": "ab232a823e7e45089407c5b7c790a9f28f802871",
   "sources": {
-    "packages/protocol/docs/etna/SPEC.md": "3171a7ecfb339c453e172f7c5800b48d5e78a60da94199380a2619b676c8f007",
-    "packages/protocol/docs/etna/ANCHORLESS.md": "399ecd91663d1fa45f40b23146ad04deb5f2be60524337766c4fd47a5c6b14c0",
-    "packages/protocol/docs/etna/rules/INDEX.md": "b94830daa8f200e135c3d695ee18542e57b7dec63d547f0775d6e01a08396661"
+    "packages/protocol/docs/etna/SPEC.md": "504488ff7101c85e2fae5c2637e4fd064df67ea9c3b2adbd13e8b1f4c50f360f",
+    "packages/protocol/docs/etna/ANCHORLESS.md": "9b6a2062ad9d8cac4edabaff29c39a98fd0f00efea3d04d20d9e6b679df1f8c0",
+    "packages/protocol/docs/etna/rules/INDEX.md": "b40d872d3c81a57d5dcc29a337ff571da89df1ff193509839f3589e54929b3ab"
   },
   "boundaries": {
     "decoded_bitmap": "Parent validator addresses, LastCommit flags and live-seat words are decoded inputs. Header and storage authentication, stock CometBFT integration and execution refinement are external.",
@@ -750,7 +750,7 @@
     },
     "STAKE-4.1-13a": {
       "status": "partial",
-      "reason": "Along any modeled call from a reachable ledger every issued bond stays at its id with its key, and every bond was created by an accepted registration. That a call on an unissued id reverts is shown only by a regression on requestExit and by the calls of the staking replay on such ids.",
+      "reason": "Along any modeled call from a reachable ledger every issued bond stays at its id with its key, and every bond was created by an accepted registration. A recovery is not a modeled call; a regression shows that it frees the id of a registration that it discards. That a call on an unissued id reverts is shown only by a regression on requestExit and by the calls of the staking replay on such ids.",
       "theorems": [
         "Etna.Design.L2Staking.reachable_call_bond_step",
         "Etna.Design.L2Staking.reachable_keys_registered"
@@ -1037,7 +1037,7 @@
     },
     "RECOV-8-34": {
       "status": "partial",
-      "reason": "After the rollback, the owner’s recovery for the restored c and the new nonce, with rules zero, succeeds by validUntil while the counters and the L1 values fit, and the next generation starts at c. That the DAO issues it, and the landing that follows, are not shown here.",
+      "reason": "After the rollback, the owner’s recovery for the restored c and the new nonce, with rules zero, succeeds by validUntil while the counters and the L1 values fit, and the next generation starts at c. That the DAO issues it, that it first waits until no forfeiture authorized for a discarded bond id can execute, and the landing that follows are not shown here.",
       "theorems": ["Etna.Design.Settlement.history_recovers_at_checkpoint"]
     },
     "RECOV-8.3-10": {

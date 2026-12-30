@@ -46,7 +46,8 @@ private def guest : GuestRules :=
   ⟨⟨committee, fun hash ↦ ([b101, b102, r102].find? (·.cometHash == hash)).map (·.header),
       fun _ _ ↦ none, setHash⟩,
     verifyVote, fun _ ↦ "etna",
-    fun hash generation ↦ if hash = 5020 then [origin0, origin1][generation]? else none⟩
+    fun hash generation ↦ if hash = 5020 then [origin0][generation]?
+      else if hash = 5040 then [origin0, origin1][generation]? else none⟩
 
 private def leafOf (height : Nat) (elHash cometHash : Hash) : Hash :=
   if height = 101 ∧ elHash = 701 ∧ cometHash = 801 then 1 else 0
@@ -63,12 +64,12 @@ private def leaf101 : Hash := leafOf 101 701 801
 /-- Block x of generation 0 has state root 400 + x; generation 1's block 102 has 512. -/
 private def inputA : LandInput := ⟨100, 101, 701, 801, 501, 20⟩
 private def inputB : LandInput := ⟨100, 102, 702, 802, 502, 20⟩
-private def inputC : LandInput := ⟨101, 102, 712, 812, 512, 20⟩
+private def inputC : LandInput := ⟨101, 102, 712, 812, 512, 40⟩
 
 private def stA : Statement := ⟨0, ⟨100, 900, 0⟩, ⟨101, 701, 801⟩, 501, 5020, 7, cutOf []⟩
 private def stB : Statement :=
   ⟨0, ⟨100, 900, 0⟩, ⟨102, 702, 802⟩, 502, 5020, 7, cutOf [leaf101]⟩
-private def stC : Statement := ⟨1, ⟨101, 701, 801⟩, ⟨102, 712, 812⟩, 512, 5020, 7, cutOf []⟩
+private def stC : Statement := ⟨1, ⟨101, 701, 801⟩, ⟨102, 712, 812⟩, 512, 5040, 7, cutOf []⟩
 
 private def certified : List Statement := [stA, stB, stC]
 
@@ -133,7 +134,8 @@ example : started.generation = landedB.generation := by
 
 -- Two landings from p = 100: the second names actual parent c = 101.
 example : landedB.landings = [⟨102, 702, 802, 0, 101⟩, recordA, startRec] ∧
-    landedB.signals = [⟨102, 702, 502⟩, ⟨101, 701, 501⟩] := by decide
+    landedB.signals = [⟨102, 702, 502⟩, ⟨101, 701, 501⟩] ∧
+    checkpointStore [] landedB = [⟨102, 502⟩, ⟨101, 501⟩] := by decide
 
 -- A recovery between landings: generation 1 starts at c = 101 and its first landing's proof
 -- origin is generation 0's record there.

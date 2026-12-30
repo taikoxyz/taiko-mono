@@ -503,4 +503,21 @@ private def discardSlash (state : L2Staking.State) : Option (Nat × Nat × Bool)
 example : discardSlash forfeited = some (0, 3 * unit / 2, false) ∧
     discardSlash recorded = some (0, 2 * unit, true) := by decide +kernel
 
+-- STAKE-4.1-13a.h, RECOV-8-34.c. A seat is free, and the registration above c gets id 5. A recovery
+-- discards it, and the next bond on the new chain gets the same id. A forfeiture authorized for the
+-- discarded bond then takes stake of the new one unless its `validUntil` has passed.
+example :
+    let checkpoint := L2Staking.runCalls adapters recorded
+      [(128, .transaction 228 11 (.requestExit 0)), (129, .blockStart 0 0 true)]
+    let registers := fun generation x ↦ L2Staking.runCalls adapters checkpoint
+      [(130, .blockStart generation 0 true), (130, .transaction 230 x (.register ⟨x, 2, x⟩ unit 0))]
+    let forfeit := fun validUntil ↦ L2Staking.execute (registers 1 17) adapters
+      ⟨130, 230, config.dao, false⟩ (.forfeit 5 777 validUntil)
+    (L2Staking.bondAt checkpoint 5).isNone ∧
+    [registers 0 16, registers 1 17].map (fun s ↦ (L2Staking.bondAt s 5).map (·.key.ckAddr)) =
+      [some 16, some 17] ∧
+    (forfeit 230).bind (fun r ↦ (L2Staking.bondAt r.state 5).map (·.effStake)) =
+      some (unit - L2Staking.roundedPenalty unit config.forfeitBps) ∧
+    (forfeit 229).isNone := by decide +kernel
+
 end Etna.AccountabilityRegression

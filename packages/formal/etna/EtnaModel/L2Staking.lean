@@ -242,8 +242,8 @@ def applyMinimum (s : State) (value : Nat) : Result :=
       seats := s.seats.map fun slot ↦ slot.filter fun live ↦ !belowMinimum s value live.bondId }
     minStakeEvents := .minStakeUpdated value :: releases }
 
-/-- Match the complete vote identities and the recovered signer to the permanently issued
-bond. The height and the round lie in the ranges of STAKE-4.1-32. The votes may use a historical
+/-- Match the complete vote identities, and the recovered signer to the bond registered with its
+key. The height and the round lie in the ranges of STAKE-4.1-32. The votes may use a historical
 generation and need no committee membership proof. -/
 def doubleSign (s : State) (adapters : Adapters) (generation : Nat) (a b : Vote)
     (sigA sigB : Hash) : Option Nat :=

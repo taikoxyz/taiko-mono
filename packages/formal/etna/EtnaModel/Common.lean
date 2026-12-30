@@ -21,7 +21,9 @@ structure Checkpoint where
   parent : Nat
   deriving DecidableEq, Repr, Inhabited
 
-/-- SignalService checkpoint written by `land`: (height, hash, stateRoot). -/
+/-- The checkpoint that `land` gives to the SignalService: (height, hash, stateRoot). The service
+stores the state root under the height. It only emits the hash, and `getCheckpoint` returns zero in
+its place (ANCHORLESS section 4). -/
 structure Signal where
   height : Nat
   hash : Hash

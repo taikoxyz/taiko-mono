@@ -189,25 +189,25 @@ private def block101 : SegmentBlock :=
   ⟨801, 701, ⟨101, none, setHash fallbackSet, setHash fallbackSet⟩,
     ⟨captured 101, ⟨1, 10⟩, [keyA]⟩, some (commitBy keyA 101)⟩
 
-private def next101 : NextBlock := ⟨block101, 501, 20⟩
+private def next101 : NextBlock := ⟨block101, 501, 40⟩
 
 private def certifiedStatement : Statement :=
-  ⟨1, ⟨100, 900, 0⟩, ⟨101, 701, 801⟩, 501, 5020, 7, cutOf []⟩
+  ⟨1, ⟨100, 900, 0⟩, ⟨101, 701, 801⟩, 501, 5040, 7, cutOf []⟩
 
 private def strictRules : LandRules := landRules (· == certifiedStatement)
 
 -- Only the reference header hash reaches the statement. The parent contributes its two hashes.
 example : statement strictRules env 1 (next101.input 100) ⟨100, 900, 0, 0, 100⟩ [] =
       certifiedStatement ∧
-    statement strictRules { env with blockHash := fun _ ↦ 5020 } 1
-      { next101.input 100 with l1ReferenceBlockNumber := 22 } ⟨100, 900, 0, 4, 80⟩ [] =
+    statement strictRules { env with blockHash := fun _ ↦ 5040 } 1
+      { next101.input 100 with l1ReferenceBlockNumber := 42 } ⟨100, 900, 0, 4, 80⟩ [] =
       certifiedStatement ∧
-    statement strictRules env 1 { next101.input 100 with l1ReferenceBlockNumber := 22 }
+    statement strictRules env 1 { next101.input 100 with l1ReferenceBlockNumber := 42 }
       ⟨100, 900, 0, 0, 100⟩ [] ≠ certifiedStatement := by decide
 
 private def guest : GuestRules :=
   ⟨boundaryFor [block101], verifyVote, fun _ ↦ "etna",
-    fun hash generation ↦ if hash = 5020 ∧ generation = 1 then
+    fun hash generation ↦ if hash = 5040 ∧ generation = 1 then
       some ⟨100, 30, 300, 10, ⟨1152⟩⟩ else none⟩
 
 private def valid : ExecutionValid := fun st _ ↦ st = certifiedStatement
