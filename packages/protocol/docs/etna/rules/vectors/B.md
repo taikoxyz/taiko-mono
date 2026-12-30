@@ -45,7 +45,7 @@
 | 9.e reject | a later landing overwrites the record at an older parent p                                                                                                                     | violates STOR-B-9                                                      |
 | 9.f reject | the start record carries the start's hash as its Comet hash                                                                                                                    | violates STOR-B-9 ("Comet hash 0")                                     |
 | 9.g accept | S = 1000 with start hash H                                                                                                                                                     | landings[1000] is (parent 1000, generation 0, EL hash H, Comet hash 0) |
-| 9.i reject | the record carries a fourth word, for example a validator-state hash                                                                                                           | violates STOR-B-9 ("three words")                                      |
+| 9.i reject | the record carries a fourth word, for example a validator-state hash                                                                                                           | violates STOR-B-9 ("three consecutive words")                          |
 
 ## STOR-B-13
 

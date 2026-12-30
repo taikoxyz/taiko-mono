@@ -130,4 +130,4 @@ The L2 upgrade was finalized before scheduling. Postponement replaces the L1 sch
 
 ## 9. Rehearsal
 
-Run the whole procedure on a test network that runs Unzen first, then on mainnet. A rehearsal that keeps mainnet's L1 and L2 chain ids and Inbox address, such as one on a fork, uses consensus keys that no mainnet validator uses: votes signed there verify as double-sign evidence on mainnet (SPEC STAKE-4.1-33). [ACCEPTANCE.md section 8](ACCEPTANCE.md#8-switch-rehearsal-switchmd) lists what the rehearsal must show.
+Run the whole procedure on a test network that runs Unzen first, then on mainnet. A rehearsal that keeps mainnet's L1 and L2 chain ids and Inbox address, such as one on a fork, uses its own consensus keys: two conflicting votes by one key are double-sign evidence on mainnet even if one or both were signed in the rehearsal (SPEC STAKE-4.1-32, STAKE-4.1-33). [ACCEPTANCE.md section 8](ACCEPTANCE.md#8-switch-rehearsal-switchmd) lists what the rehearsal must show.
