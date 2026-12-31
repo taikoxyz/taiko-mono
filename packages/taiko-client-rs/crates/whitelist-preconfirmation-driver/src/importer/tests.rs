@@ -1,23 +1,37 @@
 use std::{sync::Arc, time::Duration};
 
 use alethia_reth_consensus::validation::ANCHOR_V4_SELECTOR;
+use alethia_reth_primitives::payload::attributes::RpcL1Origin;
 use alloy_consensus::{
     EthereumTypedTransaction, TxEip1559, TxEnvelope, transaction::SignableTransaction,
 };
 use alloy_eips::{Encodable2718, eip2930::AccessList};
 use alloy_primitives::{Address, B256, Bytes, Signature, U256};
+use alloy_provider::{ProviderBuilder, mock::Asserter};
 use alloy_rpc_types_engine::ExecutionPayloadV1;
 use alloy_signer::SignerSync;
 use alloy_signer_local::PrivateKeySigner;
+use axum::{Json, Router, routing::get};
+use bindings::{anchor::Anchor::AnchorInstance, inbox::Inbox::InboxInstance};
+use driver::{DriverConfig, sync::event::EventSyncer};
 use protocol::{FixedKSigner, codec::ZlibTxListCodec};
+use rpc::{
+    SubscriptionSource,
+    beacon::BeaconClient,
+    client::{Client, ClientConfig, ShastaProtocolInstance},
+};
+use serde_json::json;
+use tokio::{net::TcpListener, sync::mpsc};
 
 use crate::{
     cache::{EnvelopeCache, SharedPreconfState},
     codec::{MAX_COMPRESSED_TX_LIST_BYTES, WhitelistExecutionPayloadEnvelope},
     error::WhitelistPreconfirmationDriverError,
+    network::NetworkCommand,
 };
 
 use super::{
+    WhitelistPreconfirmationImporter, WhitelistPreconfirmationImporterParams,
     cache_import::{
         CachedImportDisposition, classify_cached_import_error, driver_payload_from_envelope,
     },
@@ -63,57 +77,24 @@ fn envelope_with_parent(
 async fn response_preserves_cached_payload_and_stays_pending_only() {
     let mut cache = EnvelopeCache::with_capacity(4);
     let state = SharedPreconfState::new(0);
-    let cached_hash = B256::from([0xa1u8; 32]);
-    let payload_parent = B256::from([0xb1u8; 32]);
+    let payload = Arc::new(crate::payload::tests::mainnet_response());
+    let hash = payload.execution_payload.block_hash;
 
-    let payload = envelope_with_parent(cached_hash, payload_parent, false);
-    store_admitted_envelope(&mut cache, &state, payload, IngressSource::Payload, None).await;
-    let response = envelope_with_parent(cached_hash, B256::from([0xb2u8; 32]), true);
+    store_admitted_envelope(&mut cache, &state, payload.clone(), IngressSource::Payload, None)
+        .await;
+    let response = envelope_with_parent(hash, B256::from([0xb2u8; 32]), true);
     store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, Some(9)).await;
 
-    assert_eq!(cache.get(&cached_hash).unwrap().execution_payload.parent_hash, payload_parent);
-    let recent = state.get_recent(&cached_hash).await.unwrap();
-    assert_eq!(recent.execution_payload.parent_hash, payload_parent);
+    assert_eq!(cache.get(&hash), Some(&payload));
+    assert_eq!(state.get_servable(&hash).await, Some(payload.clone()));
     assert_eq!(state.end_of_sequencing_for_epoch(9).await, None);
 
-    let new_hash = B256::from([0xa2u8; 32]);
-    let response = envelope_with_parent(new_hash, payload_parent, false);
-    store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
-
-    assert!(cache.get(&new_hash).is_some());
-    assert!(state.get_recent(&new_hash).await.is_none());
-}
-
-#[tokio::test]
-async fn later_response_replaces_pending_response_with_wrong_parent() {
     let mut cache = EnvelopeCache::with_capacity(4);
     let state = SharedPreconfState::new(0);
-    let hash = B256::from([0xa4u8; 32]);
-    let parent = B256::from([0xb5u8; 32]);
+    store_admitted_envelope(&mut cache, &state, payload, IngressSource::Response, None).await;
 
-    let first = envelope_with_parent(hash, B256::from([0xb6u8; 32]), false);
-    store_admitted_envelope(&mut cache, &state, first, IngressSource::Response, None).await;
-    let corrected = envelope_with_parent(hash, parent, true);
-    store_admitted_envelope(&mut cache, &state, corrected, IngressSource::Response, Some(9)).await;
-
-    assert_eq!(cache.get(&hash).unwrap().execution_payload.parent_hash, parent);
-    assert!(state.get_recent(&hash).await.is_none());
-    assert_eq!(state.end_of_sequencing_for_epoch(9).await, None);
-}
-
-#[tokio::test]
-async fn later_response_does_not_replace_a_response_that_matches_its_hash() {
-    let mut cache = EnvelopeCache::with_capacity(4);
-    let state = SharedPreconfState::new(0);
-    let block = Arc::new(crate::payload::tests::mainnet_response());
-    let mut altered = (*block).clone();
-    altered.execution_payload.gas_limit += 1;
-
-    for response in [Arc::new(altered.clone()), block.clone(), Arc::new(altered)] {
-        store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
-    }
-
-    assert_eq!(cache.get(&block.execution_payload.block_hash), Some(&block));
+    assert!(cache.get(&hash).is_some());
+    assert!(state.get_servable(&hash).await.is_none());
 }
 
 #[tokio::test]
@@ -144,21 +125,111 @@ async fn only_a_payload_sets_the_forced_inclusion_flag() {
 async fn payload_replaces_cached_response_and_marks_end_of_sequencing() {
     let mut cache = EnvelopeCache::with_capacity(4);
     let state = SharedPreconfState::new(0);
-    let hash = B256::from([0xa3u8; 32]);
-    let payload_parent = B256::from([0xb3u8; 32]);
+    let payload = Arc::new(crate::payload::tests::mainnet_response());
+    let hash = payload.execution_payload.block_hash;
 
     let response = envelope_with_parent(hash, B256::from([0xb4u8; 32]), false);
     store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
-    let payload = envelope_with_parent(hash, payload_parent, true);
-    store_admitted_envelope(&mut cache, &state, payload, IngressSource::Payload, Some(9)).await;
+    store_admitted_envelope(&mut cache, &state, payload.clone(), IngressSource::Payload, Some(9))
+        .await;
     let later = envelope_with_parent(hash, B256::from([0xb7u8; 32]), false);
     store_admitted_envelope(&mut cache, &state, later, IngressSource::Response, None).await;
 
-    assert_eq!(cache.get(&hash).unwrap().execution_payload.parent_hash, payload_parent);
-    let recent = state.get_recent(&hash).await.unwrap();
-    assert_eq!(recent.execution_payload.parent_hash, payload_parent);
+    assert_eq!(cache.get(&hash), Some(&payload));
+    assert_eq!(state.get_servable(&hash).await, Some(payload));
     assert_eq!(state.end_of_sequencing_for_epoch(9).await, Some(hash));
     assert_eq!(state.end_of_sequencing_for_epoch(10).await, None);
+}
+
+/// An importer whose L2 provider replays `l2`, and the network commands that it queues.
+async fn importer_with_l2(
+    l2: Asserter,
+) -> (WhitelistPreconfirmationImporter, mpsc::Receiver<NetworkCommand>) {
+    let genesis = Json(json!({ "data": { "genesis_time": "0" } }));
+    let spec = Json(json!({ "data": { "SECONDS_PER_SLOT": "12", "SLOTS_PER_EPOCH": "32" } }));
+    let beacon = Router::new()
+        .route("/eth/v1/beacon/genesis", get(|| async { genesis }))
+        .route("/eth/v1/config/spec", get(|| async { spec }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint =
+        reqwest::Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    tokio::spawn(async move { axum::serve(listener, beacon).await });
+
+    let l1_provider = ProviderBuilder::new().connect_mocked_client(Asserter::new());
+    let l2_provider =
+        ProviderBuilder::new().disable_recommended_fillers().connect_mocked_client(l2);
+    let l2_auth_provider =
+        ProviderBuilder::new().disable_recommended_fillers().connect_mocked_client(Asserter::new());
+    let shasta = ShastaProtocolInstance {
+        inbox: InboxInstance::new(Address::ZERO, l1_provider.clone()),
+        anchor: AnchorInstance::new(Address::ZERO, l2_auth_provider.clone()),
+    };
+    let rpc = Client { chain_id: 0, l1_provider, l2_provider, l2_auth_provider, shasta };
+    let config = DriverConfig::new(
+        ClientConfig {
+            l1_provider_source: SubscriptionSource::Http(endpoint.clone()),
+            l2_provider_url: endpoint.clone(),
+            l2_auth_provider_url: endpoint.clone(),
+            jwt_secret: Default::default(),
+            inbox_address: Address::ZERO,
+        },
+        Duration::ZERO,
+        endpoint.clone(),
+        None,
+        None,
+        true,
+    );
+
+    let (network_command_tx, commands) = mpsc::channel(1);
+    let importer = WhitelistPreconfirmationImporter::new(WhitelistPreconfirmationImporterParams {
+        event_syncer: Arc::new(EventSyncer::new(&config, rpc.clone()).await.unwrap()),
+        rpc,
+        chain_id: TEST_CHAIN_ID,
+        network_command_tx,
+        state: SharedPreconfState::new(0),
+        beacon_client: Arc::new(BeaconClient::new(endpoint).await.unwrap()),
+    });
+    (importer, commands)
+}
+
+#[tokio::test]
+async fn rebuilt_response_is_served_only_with_the_signature_of_its_block() {
+    let block = crate::payload::tests::mainnet_block();
+    let hash = block.header.hash;
+    let signature = [7u8; 65];
+    let l1_origin = |block_number: u64, l2_block_hash| RpcL1Origin {
+        block_id: U256::from(block_number),
+        l2_block_hash,
+        l1_block_height: None,
+        l1_block_hash: None,
+        build_payload_args_id: [0u8; 8],
+        is_forced_inclusion: false,
+        signature,
+    };
+    let confirmed = l1_origin(block.header.number - 1, block.header.parent_hash);
+
+    for (canonical_hash, served) in [(hash, true), (B256::repeat_byte(0xb1), false)] {
+        let l2 = Asserter::new();
+        let (mut importer, mut commands) = importer_with_l2(l2.clone()).await;
+        // A broadcast whose transactions differ from the block, so the response is rebuilt.
+        let mut broadcast = crate::payload::tests::mainnet_response();
+        broadcast.execution_payload.transactions = vec![encode_compressed_tx_list(vec![])];
+        importer.state.insert_recent(Arc::new(broadcast)).await;
+
+        l2.push_success(&block);
+        l2.push_success(&confirmed);
+        l2.push_success(&l1_origin(block.header.number, canonical_hash));
+        l2.push_success(&confirmed);
+        importer.handle_unsafe_request(hash).await.unwrap();
+
+        let published = commands.try_recv().ok().map(|command| match command {
+            NetworkCommand::PublishUnsafeResponse { envelope } => envelope,
+            _ => panic!("a request must queue only a response"),
+        });
+        let published_signature = published.as_ref().and_then(|envelope| envelope.signature);
+        assert_eq!(published_signature, served.then_some(signature), "origin of {canonical_hash}");
+        assert_eq!(importer.state.get_servable(&hash).await, published);
+    }
 }
 
 fn compress(data: &[u8]) -> Bytes {

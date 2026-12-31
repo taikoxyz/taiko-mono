@@ -198,7 +198,7 @@ taiko-client lander --l1.http http://l1-node:8545 \
 
 A landing may end at any height, so a batch holds one or more complete blocks. The lower of
 `--max-blocks` and the Inbox's `maxBatchBlocks`, read for each batch, caps it. Each landing carries
-at most six blobs, a fixed constant (LAND-6.1 step 5).
+at most six blobs, a fixed constant (LAND-6.1 step 4).
 A batch starts once `--min-blocks` blocks are decided above the checkpoint, or
 `--max-batch-wait` seconds (default 30) after this process first sees a backlog at the current
 checkpoint; a restart starts the wait again. The lander refuses to start with a minimum above the
@@ -449,9 +449,11 @@ node's built-in parameters. `InitChain` refuses a genesis that differs from eith
 Stock CometBFT signs with one key. A fallback key holder therefore runs one validator instance per
 fallback key: CometBFT, the app and alethia-reth, each set up as below. Keep every instance online
 and following the chain, also while the candidate set signs. One exit can drop the candidate's total
-stake below `minTotalStake` and hand the chain to the fallback key set within a few blocks, and a key
-can sign then only if its own instance has caught up. If a third or more of the fallback keys cannot
-sign, consensus halts until enough of them return or governance recovery replaces them.
+stake below `minTotalStake` at the next candidate snapshot, normally at most 128 blocks later, and
+the fallback key set signs from two blocks after that. A failed block-start call also hands it the
+chain two blocks later, and leaves a due snapshot to the next call that succeeds. A key can sign
+then only if its own instance has caught up. If a third or more of the fallback keys cannot sign,
+consensus halts until enough of them return or governance recovery replaces them.
 
 1. **Build the tool.** The image holds `/app/etna-comet`, which contains stock CometBFT v0.40.1. On a
    host with Go 1.27.2, `just comet` writes it to `target/etna-comet/`.
