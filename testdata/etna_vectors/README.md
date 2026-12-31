@@ -2,8 +2,8 @@
 
 `vectors.json` holds the values that the Etna Inbox on L1, the `EtnaStaking` contract on L2, the
 Etna node and both proving guests must agree on byte for byte: storage layout, ABI encodings and hashes, signature and key formats,
-and the accept/reject cases of every boundary rule. Every implementation reads this one file
-instead of carrying its own copies of the literals. The Spec column of the table below names the
+and the accept/reject cases of every boundary rule. [Consumers](#consumers) lists the tests that read
+it. The Spec column of the table below names the
 Etna specification sections each entry covers; A is the encodings appendix and B the storage
 layout appendix (the Inbox on L1, the staking contract on L2).
 
@@ -160,4 +160,9 @@ Regeneration is deterministic: two runs produce identical bytes.
   vote and staking tests check their own sections.
 - `fallback_keys`, `staking_layout` and `on_block_start` pin what the Inbox and the staking
   contract must do; `miss_bitmap` pins the node's and the guests' own rules.
-- The Etna node and guests read the same file.
+- Node (`packages/taiko-client-rs`): the tests of the `abci`, `etna-core` and `lander` crates read the
+  file.
+- Guests ([raiko2](https://github.com/taikoxyz/raiko2)): both build on `etna-core`, so the tests of
+  that crate cover the rules that it implements. raiko2's `crates/protocol-etna/tests/shared_vectors.rs`
+  checks its own landing statement, cuts and Inbox slot numbers. It reads this file at the commit that
+  raiko2 pins for `etna-core`, so a change here reaches raiko2 only when that pin moves.
