@@ -496,8 +496,8 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 			"blockID", uint64(msg.ExecutionPayload.BlockNumber),
 			"hash", msg.ExecutionPayload.BlockHash.Hex(),
 		)
-		// Do not cache a block that this node is never going to request, so that old blocks cannot
-		// fill the cache.
+		// Do not cache a block that is already too old to request, so that old blocks cannot fill the
+		// cache. After an L1 reorg that makes the block necessary again, L1 derivation supplies it.
 		headL1Origin, err := s.rpc.L2.HeadL1Origin(ctx)
 		if err == nil && headL1Origin != nil &&
 			tooOldToRequest(uint64(msg.ExecutionPayload.BlockNumber), headL1Origin.BlockID.Uint64()) {
