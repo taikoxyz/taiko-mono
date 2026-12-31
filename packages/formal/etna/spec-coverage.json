@@ -282,7 +282,7 @@
     "CONS-3.1-4": {
       "status": "partial",
       "textHash": "4b9c364c608040a7fe506dda144c54ce771a91a75ebca079a6e9899b78031ff9",
-      "reason": "Every chain_id is exactly 48 ASCII characters and keeps all 256 bits of the digest. With keccak256 collision-free, equal chain_ids come from equal L1 and L2 chain ids, Inbox addresses and generations. That nodes, signers, guests and the staking contract recompute the same value is not modeled; the conformance vectors compare six sample chain_ids with the client’s RFC 4648 encoder.",
+      "reason": "Every chain_id is exactly 48 ASCII characters and keeps all 256 bits of the digest. With keccak256 collision-free, equal chain_ids come from equal L1 and L2 chain ids, Inbox addresses and generations. That nodes, signers, guests and the staking contract recompute the same value is not modeled; the shared vectors compare sample chain_ids.",
       "theorems": [
         "Etna.Design.Encoding.cometChainId_ascii",
         "Etna.Design.Encoding.cometChainId_binds_domain",
@@ -377,7 +377,7 @@
     "ENC-A-10": {
       "status": "partial",
       "textHash": "c1770653e1cd67cd62660ec264eb08e293fe72e7b8c83a0d644695275bcf8762",
-      "reason": "The decoder accepts exactly the 29-byte encodings, first byte 0x64, of fields that fit uint48, uint48 and uint128, and big-endian fields round-trip. Rejections by length and first byte are pinned by the conformance vectors.",
+      "reason": "The decoder accepts exactly the 29-byte encodings, first byte 0x64, of fields that fit uint48, uint48 and uint128, and big-endian fields round-trip. The shared vectors compare sample encodings.",
       "theorems": [
         "Etna.Design.Encoding.bytesBE_readBE",
         "Etna.Design.Encoding.readBE_bytesBE",
@@ -417,7 +417,7 @@
     "ENC-A-36a": {
       "status": "partial",
       "textHash": "84cfa743680e7abba22084cd0b907934d747fd45ff9346304d0c1c272463c9d2",
-      "reason": "The preimage of n keys is 3 + 2n words, and with fallbackKeysHash keccak256 over it, two accepted key lists under one hash whose preimages do not collide are equal. The exact bytes are pinned by the conformance vectors.",
+      "reason": "The preimage of n keys is 3 + 2n words, and with fallbackKeysHash keccak256 over it, two accepted key lists under one hash whose preimages do not collide are equal. The shared vectors compare the exact bytes of sample lists.",
       "theorems": [
         "Etna.Design.PerBlockCommittee.fallbackKeysPreimage_length",
         "Etna.Design.PerBlockCommittee.fallback_opening_unique"
@@ -449,7 +449,7 @@
     "ENC-A-6": {
       "status": "partial",
       "textHash": "c18e28c740b9aa92878e7a8729a86c8c09eb1bf15195167108cf323869e28917",
-      "reason": "The five-word preimage determines chain_id: with keccak256 collision-free, equal chain_ids have equal L1 and L2 chain ids, Inbox address and generation, and one deployment’s generations below 2^48 get distinct chain_ids. The preimage bytes are pinned by the conformance vectors.",
+      "reason": "The five-word preimage determines chain_id: with keccak256 collision-free, equal chain_ids have equal L1 and L2 chain ids, Inbox address and generation, and one deployment’s generations below 2^48 get distinct chain_ids. The shared vectors compare sample preimages.",
       "theorems": [
         "Etna.Design.Encoding.chainIds_separate_generations",
         "Etna.Design.Encoding.cometChainId_binds_domain"
@@ -458,7 +458,7 @@
     "ENC-A-7": {
       "status": "partial",
       "textHash": "d248fd27e53729ad064a14d243983f14010eb4f93fe7b134af02f7bb8f6fcf3d",
-      "reason": "chain_id is \"etna-\" and 43 base64url digits, 48 ASCII characters, and distinct 256-bit digests give distinct strings. The conformance vectors compare six sample encodings with the client’s RFC 4648 encoder.",
+      "reason": "chain_id is \"etna-\" and 43 base64url digits, 48 ASCII characters, and distinct 256-bit digests give distinct strings. The shared vectors compare sample encodings.",
       "theorems": [
         "Etna.Design.Encoding.cometChainId_ascii",
         "Etna.Design.Encoding.cometChainId_injective"
@@ -589,7 +589,7 @@
     "PARAM-11-11b": {
       "status": "supporting",
       "textHash": "6fd48bc4edc9aa1a7d40cd5601495dc5c4c2e0dcb2ad821fb9264d6a361bc900",
-      "reason": "With a nonzero registrar, seat admission rejects unlisted keys. That only the registrar changes a flag is a guard of the model, which the vectors run on the contract. Deployment and upgrades are external.",
+      "reason": "With a nonzero registrar, seat admission rejects unlisted keys. That only the registrar changes a flag is a guard of the model, which the staking replay runs on the contract. Deployment and upgrades are external.",
       "theorems": ["Etna.Design.L2Staking.unlisted_key_cannot_take_seat"]
     },
     "PARAM-11-6c": {
@@ -1030,7 +1030,7 @@
     "STAKE-4.1-40b": {
       "status": "supporting",
       "textHash": "97ff0a9ef0fd47de3e7b1843069949fa7f78b93d087623f119e9fd9b5c8c4aa7",
-      "reason": "While the registrar is enabled, admission rejects unlisted keys. The vectors run the flag update and its event on the contract. Witnesses cover disabling the registrar and retaining flags. Upgrade execution is external.",
+      "reason": "While the registrar is enabled, admission rejects unlisted keys. The staking replay runs the flag update on the contract, and the shared vectors compare its event. Witnesses cover disabling the registrar and retaining flags. Upgrade execution is external.",
       "theorems": ["Etna.Design.L2Staking.unlisted_key_cannot_take_seat"]
     },
     "STAKE-4.2-4": {
