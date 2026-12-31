@@ -162,8 +162,8 @@ Regeneration is deterministic: two runs produce identical bytes.
   contract must do; `miss_bitmap` pins the node's and the guests' own rules.
 - Node (`packages/taiko-client-rs`): the tests of the `abci`, `etna-core` and `lander` crates read the
   file. `tools/etna-comet/key_commands_test.go` reads the keys and the registration signatures.
-- Design proofs (`packages/formal/etna`): `lake exe etna-vectors --check` compares the encodings of the
-  Lean model with the file.
+- Design proofs (`packages/formal/etna`): `scripts/gate.sh` compares the encodings of the Lean model with
+  the file.
 - Guests ([raiko2](https://github.com/taikoxyz/raiko2)): the SGX and SP1 guests build on `etna-core`, so
   the tests of that crate cover the rules that it implements. raiko2's
   `crates/protocol-etna/tests/shared_vectors.rs` checks its own landing statement, cuts, Inbox slot
