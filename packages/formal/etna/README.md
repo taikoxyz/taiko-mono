@@ -23,9 +23,9 @@ signed both hold more than a third of the set's voting power. A report within th
 in a call that is not reentrant and whose token payments succeed, takes the principal that is still
 in each one's bond. That can be zero, so the proofs give no lower bound on the stake that is
 slashed. Refinement to the contracts, the client and the guests remains open. CI replays random runs
-of the staking ledger on `EtnaStaking.sol` and compares the bonds, the seats, the snapshot, the key
-records and the token balances after every call. That is a test, not a proof, and `EtnaInbox.sol`
-has no such test.
+of the staking ledger on `EtnaStaking.sol` and of the L1 Inbox on `EtnaInbox.sol`, and compares the
+state that they store. That is a test, not a proof. It does not cover events, revert reasons, the
+reentrancy lock, ownership transfer, pausing, or upgrades other than a change of `maxAnchorAge`.
 
 The launch checklist uses an operating `minTotalStake` so the first usable snapshot at H
 selects the candidate at H+2. The decoded committee regressions check the threshold boundary
@@ -42,13 +42,15 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   statement. Any other theorem without a docstring is a step of a proof.
 - `EtnaWitnesses`: concrete runs, boundary cases and counterexamples. They show that the premises of
   the theorems can hold together and that the model rejects what it should.
-- `EtnaVectors`: `lake exe etna-vectors` writes the conformance vectors in
-  `testdata/etna_current_conformance` from the model. The Solidity tests in `packages/protocol` and
-  the Rust tests in `packages/taiko-client-rs` read them, so a change of a rule that the vectors
-  cover fails their CI until the implementation follows. The [vector
-  README](../../../testdata/etna_current_conformance/README.md) lists the readers and the cases that
-  one side cannot run. [`StakingTraces`](EtnaVectors/StakingTraces.lean) writes random runs of the
-  staking ledger, which `EtnaStakingReplay.t.sol` replays on the contract.
+- `EtnaVectors`: `lake exe etna-vectors` ties the model to the implementations.
+  - `--write` writes seat records and random runs of the staking ledger and of the L1 Inbox to
+    `testdata/etna_current_conformance`. Tests in `packages/protocol` and
+    `packages/taiko-client-rs` read them, so a change of a rule that they cover fails there until
+    the implementation follows. The [vector
+    README](../../../testdata/etna_current_conformance/README.md) gives the readers, the format and
+    what the replays do not cover.
+  - `--check` compares the model's encodings with `testdata/etna_vectors/vectors.json`, which the
+    contracts, the client and the guests share.
 
 ## Models
 
@@ -549,7 +551,8 @@ text, then update the entry. A change to a rule without evidence needs no edit h
 
 ## Verification
 
-The package uses Lean 4.35.0 with Init and Std only. `scripts/gate.sh` runs every check:
+The package uses Lean 4.35.0 with Init and Std only, but `EtnaVectors` also imports
+`Lean.Data.Json`. `scripts/gate.sh` runs every check:
 
 - `check.py` runs before the build. It rejects words that run code while Lean elaborates, change
   what a statement reads as or skip a proof. It also checks the import graph, the build settings
@@ -565,13 +568,15 @@ The package uses Lean 4.35.0 with Init and Std only. `scripts/gate.sh` runs ever
   lake exe etna-vectors --write ../../../testdata/etna_current_conformance
   ```
 
+- The model agrees with the shared vectors:
+  `lake exe etna-vectors --check ../../../testdata/etna_vectors/vectors.json`.
 - `Audit.lean` checks that every declaration uses only the standard axioms, that the model and the
   statements hold no proofs, and that each headline theorem has exactly its statement as its type.
 - `leanchecker` replays each library in Lean's kernel.
 
 `etna-formal` (`.github/workflows/formal--etna.yml`) runs the gate and `compare` on each pull
-request that touches the package, the shared scripts or the vectors. `etna-formal-full`
+request that touches the package, the shared scripts or either set of vectors. `etna-formal-full`
 (`formal--etna-full.yml`) replays the project with independent kernels (`lake check --paranoid`) and
 checks the evidence against the current specification. It runs nightly, on manual dispatch, and on
 pushes to main and pull requests labelled `formal-full` that touch the package, the shared scripts
-or the vectors.
+or either set of vectors.

@@ -1,9 +1,7 @@
 # Current conformance vectors
 
-The Etna model in `packages/formal/etna` generates every file here. No expected value is typed by
-hand. The formal gate compares the files with a fresh run.
-
-From `packages/formal/etna`:
+The Etna model in `packages/formal/etna` generates the JSON files here. The formal gate compares
+them with a fresh run. To rewrite them, run this in `packages/formal/etna`:
 
 ```sh
 lake exe etna-vectors --write ../../../testdata/etna_current_conformance
@@ -13,42 +11,32 @@ lake exe etna-vectors --write ../../../testdata/etna_current_conformance
 | --------------------- | -------------------------------------------------- |
 | `snapshot_seats.json` | `committee_tests.rs` in the Rust crate `etna-core` |
 | `staking_traces.json` | `EtnaStakingReplay.t.sol`                          |
+| `inbox_traces.json`   | `EtnaInboxReplay.t.sol`                            |
 
-A change here runs the CI of both packages.
+`snapshot_seats.json` has storage words of seat records, and expects whether each record is `empty`,
+whether it `fits` its fields, and what it decodes to. It also has whole snapshots, given as their
+nonzero `[seat, word1, word2]`, and expects whether the candidate is `valid` and its `members` as
+`[key, power]`.
 
-## `snapshot_seats.json`
+## Runs
 
-Schema `etna-current-snapshot-seats-1`, from `PerBlockCommittee.packSnapshotSeat`,
-`decodeSeat` and `candidateMembers`. `records` cases give a seat record's `word1` (T + 3 + 2s)
-and `word2` (T + 4 + 2s) and expect whether the record is `empty` (both words zero), whether
-word 2 `fits` (no bit at or above bit 72) and the decoded `ckPrefix`, `ckX` and `power`
-(STOR-B-21, STOR-B-23, STOR-B-24). `snapshots` cases give the 128 records, all zero except
-the listed `[seat, word1, word2]`, and expect whether the candidate's members are `valid`
-(COMM-4.3-3, COMM-4.3-4, COMM-4.3-8, STOR-B-21a) and, if so, its `members` as `[key, power]`
-in seat order. The snapshot height and `minTotalStake` checks of COMM-4.3-3a are outside these
-vectors.
+The other two files hold random runs of the staking ledger and of the L1 Inbox. A run is a list of
+calls, and many of them are rejected. The tests make each call on the contract. They compare whether
+it succeeds, and digests of the state after it. The generator fails unless the runs accept and
+reject every modeled call at least once. The seeds are fixed. For a longer local search, raise
+`runs` in `StakingTraces.lean` or `InboxTraces.lean`.
 
-## `staking_traces.json`
+Numbers are big-endian bytes. A digest folds words into `sum = (sum * 1000003 + word) mod (2^32 - 5)`
+from zero.
 
-Schema `etna-current-staking-traces-1`, from `L2Staking.callResult`: 24 random runs of the
-staking ledger with 160 calls each. The calls aim at the limits of the rules, and many are rejected.
-The votes and signatures of a double-sign report are valid or break exactly one condition.
-The generator fails unless the runs accept and reject each operation at least once. The seeds in
-`EtnaVectors/StakingTraces.lean` are fixed. Raise `runs` or change the seeds there for a longer
-local search.
+### `staking_traces.json`
 
-`config` gives the parameters that differ between runs. Accounts and keys are small numbers:
+`config` gives the parameters that differ between runs. Accounts 1 to 5 have tokens, 6 has none, 7
+is the slash sink, 8 the DAO and 9 the registrar. The keys are 1 to 9. A call is its height (4
+bytes), the operation (1), the caller (1), the arguments, 1 if the ledger accepts it (1), and five
+digests (4 each). The time of a block is 1000 + 2 × height.
 
-- Accounts 1 to 5 start with 2^120 tokens and approve the ledger. Account 6 has none.
-- Account 7 is the slash sink, 8 the DAO and 9 the registrar. Number 0 is the zero address.
-- The keys are 1 to 9. A key's number stands for both its prefix and its X coordinate.
-  Any other key is 0.
-
-`calls` is the calls one after another, as big-endian bytes. Each call gives its height in 4 bytes,
-the operation and the caller in 1 byte each, the arguments, 1 byte that is 1 when the ledger accepts
-the call, and five digests of 4 bytes. The time of a block is 1000 + 2 × height.
-
-| Operation           | Arguments, in bytes                                                                                                              |
+| Operation           | Arguments, with their bytes                                                                                                      |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | 1 `register`        | key 1, amount 16, account in the proof of possession 1                                                                           |
 | 2 `topUp`           | bond 1, amount 16                                                                                                                |
@@ -60,20 +48,53 @@ the call, and five digests of 4 bytes. The time of a block is 1000 + 2 × height
 | 8 `setKeyAllowed`   | key 1, flag 1                                                                                                                    |
 | 9 `onBlockStart`    | generation 1, missBitmap 1                                                                                                       |
 
-A hash is one more than its value, and 0 is an empty hash. The first vote has the timestamp 5 s and
-6 ns, the second 7 s and 8 ns.
+The digests cover the bonds, the seats, the snapshot with its totals, the key records, and the token
+balances. A value that can be absent is one more than itself, and 0 when absent.
 
-A digest folds words into `sum = (sum * 1000003 + word) mod (2^32 - 5)` from zero. A value that can
-be absent is one more than itself, and 0 when absent. The digests cover the state after the call:
+### `inbox_traces.json`
 
-1. The number of bonds, then each bond's owner, key, stake, exit height, seat and forfeiture flag.
-2. Each seat's bond and miss count.
-3. minStake, the generation, the snapshot height, the height of the last full store and the total
-   stake, then each member's seat, key and voting power.
-4. Each key's bond, allowlist flag and key-to-seat word.
-5. The token balances of the ledger and of accounts 1 to 7.
+`keys` lists the fallback keys that the runs name by index, 34 bytes each. The first 129 are valid
+and in ascending order, the next 9 are invalid, and the last is the generator.
 
-The Solidity test also checks three things that the digests do not show. The contract returns 0 for
-the number of an absent seat or bond, the bitmap of occupied seats agrees with the seats, and no
-snapshot record has a bit outside its fields.
-The test does not compare events or returned values.
+In `calls` every number is its length (1 byte), then its bytes. Account 1 is the owner. Hashes are
+small numbers, and 0 is the zero word. A run starts with 1 if the network switches from Unzen,
+`maxBatchBlocks`, `maxAnchorAge`, `minTotalStake`, and the first fallback keys as a count and
+indexes. A call is its L1 block, the time, the operation, the caller, the arguments, and 1 if the
+Inbox accepts it. Five digests follow an accepted call.
+
+- 0, `activate`, or `setEtnaGenesis` on a switching network: height, block hash, state root.
+- 1, `land`: the six fields of `LandInput`, the reference block's hash, the number of blobs, the
+  number of leaves, and one leaf as its index, height, EL hash and Comet hash. The other leaves are
+  fillers. Then what the statement takes from the state: the generation and the parent's EL and
+  Comet hashes. Then the statement word that the proof has wrong, where 15 means a bad proof and 16
+  no error. Last, 1 if the SignalService accepts the write.
+- 2, `recover`: checkpoint, nonce, validUntil, rules.
+- 3, `setMinTotalStake` with the highest value and `recover` in one batch: the same.
+- 4, `setMinTotalStake`: value.
+- 5, `setFallbackKeys`: the number of keys, then their indexes.
+- 6, `invalidateRecoveryNonce`: nonce.
+- 7, `scheduleRules`: generation, rules, time.
+- 8, `scheduleStop`: generation, time.
+- 9, an upgrade that changes only `maxAnchorAge`: the new age.
+- 10, `saveCheckpoint` by the Unzen Inbox: height, state root.
+- 11, no call. The test writes a generation, a nonce and rules near their limits.
+
+The digests cover these parts of the state, records newest first:
+
+1. Slots 251, 253, 254, 259 and 260.
+2. The hash of the fallback keys, `minTotalStake`, and the key list.
+3. The landing records.
+4. The generation records.
+5. The state roots in the SignalService and, for `land`, the checkpoint that it saved.
+
+The test also checks the config hash in slot 252, and it fails if an accepted call other than the
+upgrade writes a slot that no digest covers.
+
+## What the replays do not cover
+
+- Neither replay compares events, returned values or revert reasons. The one exception is the
+  SignalService event for an accepted `land`.
+- The staking replay uses nine keys, so most of the 128 seats stay empty.
+- The Inbox replay does not cover the reentrancy lock, ownership transfer, pausing, or any upgrade
+  but the one of `maxAnchorAge`. It makes no owner call before `activate`. Its start always comes
+  from the right caller, after the fork time and with a finalized Unzen Inbox.
