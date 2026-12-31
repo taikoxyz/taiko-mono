@@ -40,6 +40,7 @@ import recovery_rounds
 import recovery_rollover
 import recovery_store
 import recovery_engine
+import recovery_joint
 import recovery_vote
 import peer_pool
 import reorg
@@ -139,6 +140,7 @@ def reference_baseline(histories):
 
 
 BASELINES = {
+    "RecoveryJointTrace": (recovery_joint.Row, recovery_joint.index),
     "RecoveryEngineTrace": (recovery_engine.Row, recovery_engine.index),
     "RecoveryQuorumTrace": (recovery_quorum.Row, recovery_quorum.index),
     "RecoveryRoundsTrace": (recovery_rounds.Row, recovery_rounds.index),
@@ -199,6 +201,26 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryJointTrace": ("RecoveryJoint", "JointOrder", (
+        ("ignore the second interruption", "tip - Plans[i][tip-5]))]", "tip - Plans[i][1]))]"),
+        ("discard the newest file with a lagging EL", "tip = 8 THEN files",
+         r"tip = 8 THEN All(landing..(tip-1))"),
+        ("lose the EL checkpoint state", "landing..end(i)", "(landing+1)..end(i)"),
+        ("ignore the EL cutoff", "end(i) == IF tip = 8", "end(i) == IF FALSE"),
+        ("lose safe on restart", "THEN tags[i]", "THEN <<tip,landing,landing>>"),
+        ("finalize all supplied blocks", "Floor(end(i))", "end(i)"),
+        ("always open the newest file", r"Last(files[i] \cap held[i])", "Last(files[i])"),
+        ("always open the engine head", r"Last(files[i] \cap held[i])", "Last(held[i])"),
+        ("choose only the oldest file", r"Last(files[i] \cap held[i])", "landing"),
+        ("skip to the last file", r"files EXCEPT ![i] = @ \cup {h}", r"files EXCEPT ![i] = @ \cup {tip}"),
+        ("skip to the last payload", r"held EXCEPT ![i] = @ \cup {h}", r"held EXCEPT ![i] = @ \cup {tip}"),
+        ("resume after the first peer", r"\A i \in Peers : cursor[i] = tip",
+         r"\E i \in Peers : cursor[i] = tip"),
+        ("keep the old execution tags", "tags' = All(<<tip,tip,landing>>)", "tags' = tags"),
+        ("confuse current and retained checkpoints", "h,Floor(h),Mask", "h,landing,Mask"),
+        ("miss the second restart observation", 'Bit(phase = "cold")', r'Bit(phase = "cold" /\ tip # 7)'),
+        ("declare the tip successor-confirmed", "<<tip,landing,tip-1>>", "<<tip,landing,tip>>"),
+    )),
     "RecoveryEngineTrace": ("RecoveryEngine", "EngineOrder", (
         ("skip the restart before replay", "Step + 1 = input[5]", "Step = 2 /\\ input[5] = 3"),
         ("skip the restart before the successor", "Step + 1 = input[5]", "Step = 0 /\\ input[5] = 1"),
@@ -1084,6 +1106,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryJointTrace": "WF_vars(Next)",
     "RecoveryQuorumTrace": "WF_vars(Next)",
     "RecoveryRoundsTrace": "WF_vars(Next)",
     "RecoveryFreshTrace": "WF_vars(Next)",
@@ -1119,6 +1142,12 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryJointTrace":
+        for phase, action in (("land", "Land"), ("stop", "Stop"), ("restart", "Restart"),
+                              ("open", "Open"), ("info", 'Sample("replay")')):
+            yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
+        yield "leave the last missing file", "h <= tip", "h < tip"
+        yield "never finish the third replay", r"\/ Finish", r"\/ (tip < 8 /\ Finish)"
     if module == "RecoveryEngineTrace":
         for phase, action in (("restart", "Restart"), ("submit", "Submit"), ("issue", "Issue"),
                               ("apply", "Apply"), ("read", "Read")):

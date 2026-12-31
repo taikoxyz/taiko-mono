@@ -66,7 +66,8 @@ class DevnetTests(unittest.TestCase):
 
     @patch.dict(os.environ, {"ETNA_CHECKPOINTS": "stale", "ETNA_STAKE_STEPS": "stale",
                              "ETNA_THREE_INPUTS": "stale", "ETNA_RESUBMIT_INPUTS": "stale",
-                             "ETNA_LANDER_REORG_INPUTS": "stale", "ETNA_ENGINE_INPUTS": "stale"})
+                             "ETNA_LANDER_REORG_INPUTS": "stale", "ETNA_ENGINE_INPUTS": "stale",
+                             "ETNA_JOINT_INPUTS": "stale"})
     def test_native_run_does_not_inherit_tlc_inputs(self):
         owners = set()
         for schedule in (devnet.CHECKPOINTS, None):
@@ -80,6 +81,7 @@ class DevnetTests(unittest.TestCase):
                 self.assertNotIn("ETNA_RESUBMIT_INPUTS", env)
                 self.assertNotIn("ETNA_LANDER_REORG_INPUTS", env)
                 self.assertNotIn("ETNA_ENGINE_INPUTS", env)
+                self.assertNotIn("ETNA_JOINT_INPUTS", set(env))
                 owner = env["TAIKO_CLIENT_RS_TEST_RUN"]
                 owners.add(owner)
                 for call in (containers, networks):

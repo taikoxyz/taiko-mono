@@ -206,6 +206,13 @@ Even when the execution head has moved to 5, the newest app file may
 still point to 4. The fixture reads both states before resubmitting 5
 and checks the successor at 6.
 
+**Which height does a recovered validator report if its stores disagree?**
+[Compare three restarts on one G1 chain](TLA.md#where-does-replay-start-when-the-app-and-el-disagree).
+At block 6 one validator has app files only through 2. At block 8 another
+has all five files but its execution client stops at 4. Read `Info` before
+CometBFT starts. The first reports 2, the second reports 4. Both reach
+10, whose header confirms the commit for 9.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

@@ -2704,6 +2704,84 @@ finalization with different blocks. The ABCI restart and the EL restart
 run separately. The test does not run proposal construction on the
 target, recreate the G1 fork, interrupt a disk write or prove the landings.
 
+#### Where does replay start when the app and EL disagree?
+
+Read the [startup search](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L50-L112)
+alongside `Open` in the [joint model](alignment/RecoveryJointTrace.tla).
+The app needs a saved file **and** the matching canonical execution block
+with its state. It selects the highest such height. With contiguous data
+this is the lower of the two heads. Comparing only the final heights
+would miss which state the app chose.
+
+Run the [comparison](alignment/recovery_joint.py) with the
+[local devnet setup](#repeat-the-checkpoint-sequence-on-a-local-devnet),
+`LANDER_ANVIL_IMAGE`, `ALETHIA_RETH_IMAGE` and the
+[offline Solidity build](#compare-settlement-and-recovery-with-solidity).
+
+```sh
+python3 alignment/recovery_joint.py "$TLA2TOOLS_JAR" --traces
+```
+
+The [bootstrap](alignment/recovery_bootstrap.rs) starts four validators
+with equal voting power and a limit of four unsettled blocks. A real
+lander batch settles G0 block 1. The fixture stops consensus at 5,
+calls `recover` on the deployed Inbox and waits for Anvil to finalize
+the receipt. It checks the retained landing and the new generation.
+G1 starts with new Comet and app directories, the same validator keys
+in a new signing domain, and the same four ELs. The old signing files
+remain untouched. All four ELs keep block 1 and replace blocks 2–5.
+The model starts at this boundary. Each new landing then allows one
+more block.
+
+The [fixture](alignment/recovery_joint.rs) stops all four validators
+at heights 6, 7 and 8. Each input triple follows **one peer across all
+three stops**. Its first two entries count the newest app files moved
+aside while the processes are stopped. The last entry is the EL lag
+at 8. The two lagging peers receive fresh isolated Reth instances.
+The test submits the original G0 block 1 and only the selected G1
+prefix to each. It leaves every app file at 8 in place.
+
+| Input   | `Info` at 6 | `Info` at 7 | `Info` at 8 |
+| ------- | ----------: | ----------: | ----------: |
+| `0 4 0` |           6 |           3 |           8 |
+| `1 0 1` |           5 |           7 |           7 |
+| `2 1 4` |           4 |           6 |           4 |
+| `4 3 0` |           2 |           4 |           8 |
+
+Follow **`2 1 4`**. Steps 8–11 cover the third interruption.
+
+1. Before stopping, both heads are 8. The landing is 4. The `files`
+   and `held` masks are both 31. The low bit represents the landing,
+   followed by the next four heights.
+2. The test restarts each selected EL and checks that its container
+   ID stayed the same and its start time changed. Before opening the app,
+   this peer has all five files but only block 4 in the execution window.
+   Its tags are `4 4 1` and `held` is 1.
+3. Before starting Comet, query the live ABCI socket. The
+   [Info reply](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L16-L47)
+   matches the saved height and hash of 4. The newest file is still 8.
+4. Start Comet over the retained stores, WAL and signing state.
+   [Handshake replay](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L459-L518)
+   restores the execution head to 8. The tags are now `8 8 4`. The `held`
+   mask returns to 31 while `files` stays at 31. The app trusts the
+   landing at 4.
+
+Steps 12 and 13 let all four peers reach 9 and 10. On live rows,
+`confirmed` identifies the preceding block whose commit appears in the
+successor. It is zero while Comet is stopped. The driver prints the
+actual voters for 7, 8 and 9 separately. These are
+the first new blocks after each stop. Bit zero identifies the first
+listed peer. The commit needs strictly more than two thirds of the
+voting power. The signer set can vary. It is checked across peers
+within a run and excluded from the deterministic row comparison.
+
+TLC can interleave individual replay steps. The implementation checks
+the boundaries above, including the contents of every retained file
+and canonical hashes. It does not observe the order of internal calls
+across peers. All three stops are coordinated. The test uses a statement
+verifier fixture and a single local L1 history. It does not simulate a
+torn write, peer sync without a common state, or an L1 reorg.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

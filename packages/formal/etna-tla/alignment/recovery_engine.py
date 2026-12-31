@@ -108,7 +108,7 @@ def observe(client, executable, pins, model=None):
 
 
 def sources():
-    names = ("recovery_engine.py", "recovery_engine.rs", "commit.rs", "recovery_store.py",
+    names = ("recovery_engine.py", "recovery_engine.rs", "commit.rs", "recovery_el.rs", "recovery_store.py",
              "RecoveryCommittee.tla", "check.py", "client.py", "devnet.py", "restart.py",
              "publication.py", "wait.py", "recovery_rollover.py")
     modules = [m + ext for m in (MODULE, store.MODULE) for ext in (".cfg", ".tla")]
@@ -127,7 +127,8 @@ def main():
         client = stage(Path(temp), revision)
         pins = images(client, anvil="LANDER_ANVIL_IMAGE")
         tests = client / "crates/lander/tests"
-        for src, dst in (("recovery_engine.rs", "formal_engine.rs"), ("commit.rs", "support/formal_commit.rs")):
+        for src, dst in (("recovery_engine.rs", "formal_engine.rs"), ("commit.rs", "support/formal_commit.rs"),
+                         ("recovery_el.rs", "support/formal_el.rs")):
             if (tests / dst).exists():
                 raise SystemExit(f"Fixture path already in use at {dst}")
             shutil.copyfile(HERE / src, tests / dst)

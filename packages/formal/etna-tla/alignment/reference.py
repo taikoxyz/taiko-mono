@@ -102,7 +102,7 @@ def controls(logs):
 
 
 def match_artifacts(out, bytecode):
-    for name in ("EtnaInbox", "EtnaSignalService", "MockLandProofVerifier"):
+    for name in ("EtnaInbox", "EtnaSignalService", "MockLandProofVerifier", "ERC1967Proxy"):
         unit = "EtnaInboxTestBase" if name == "MockLandProofVerifier" else name
         path = out / f"{unit}.sol" / f"{name}.json"
         code = json.loads(path.read_bytes())["bytecode"]["object"]
@@ -110,7 +110,7 @@ def match_artifacts(out, bytecode):
             raise SystemExit(f"{name} creation bytecode differs from the staged lander")
 
 
-def prepare(client, pin):
+def verify_contracts(client, pin):
     tests = client / "crates/lander/tests"
     with protocol(pin) as work:
         run(["forge", "build", "--offline", "contracts/layer1/etna/impl/EtnaInbox.sol",
@@ -118,6 +118,10 @@ def prepare(client, pin):
              "test/layer1/etna/MockUnzenInbox.sol", "--build-info"], work, timeout=300,
             env={**os.environ, "FOUNDRY_PROFILE": "layer1", "FOUNDRY_FFI": "false"})
         match_artifacts(work / "out/layer1", json.loads((tests / "bytecode.json").read_bytes()))
+
+
+def prepare(client, pin):
+    verify_contracts(client, pin)
     build_comet(client)
     estimate_dependencies(client)
 

@@ -119,7 +119,7 @@ class ReferenceTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             out = Path(root)
             items = {"EtnaInbox": "EtnaInbox", "EtnaSignalService": "EtnaSignalService",
-                     "MockLandProofVerifier": "EtnaInboxTestBase"}
+                     "MockLandProofVerifier": "EtnaInboxTestBase", "ERC1967Proxy": "ERC1967Proxy"}
             expected = {}
             for i, (name, unit) in enumerate(items.items()):
                 dest = out / (unit+".sol") / (name+".json")

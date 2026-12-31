@@ -2,10 +2,11 @@
 //! clients. Heights 1..6 come from a fresh G0 chain with the same depth limit.
 #[path = "support/formal_commit.rs"]
 mod commit;
+#[path = "support/formal_el.rs"]
+mod el;
 mod support;
 
 use abci::{Engine, ExecutionBlock, PayloadVerdict, l1::verify_anchor_witness, rules};
-use alloy_eips::BlockNumberOrTag;
 use alloy_primitives::{B256, keccak256};
 use alloy_provider::Provider;
 use anyhow::{Context, Result, ensure};
@@ -30,30 +31,6 @@ fn schedules() -> Vec<Case> {
             [0, 1, 3].map(|restart| [accepted, live, replay, missing, restart])
         })
         .collect()
-}
-
-async fn incarnation(node: &StandaloneReth) -> Result<(String, String)> {
-    let output = tokio::time::timeout(
-        Duration::from_secs(10),
-        tokio::process::Command::new("docker")
-            .args([
-                "inspect",
-                "--type",
-                "container",
-                "--format",
-                "{{.Id}} {{.State.StartedAt}}",
-                node.docker_container(),
-            ])
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .context("target container inspection timed out")??;
-    ensure!(output.status.success(), "target container inspection failed");
-    let info = String::from_utf8(output.stdout)?;
-    let (id, started) = info.trim().split_once(' ').context("missing target start time")?;
-    ensure!(!id.is_empty() && !started.is_empty(), "incomplete target identity");
-    Ok((id.to_owned(), started.to_owned()))
 }
 
 struct Chain {
@@ -184,30 +161,10 @@ impl Chain {
     }
 
     async fn tags(&self, node: &StandaloneReth) -> Result<[u64; 3]> {
-        use BlockNumberOrTag::{Finalized, Latest, Safe};
         let mut tags = [0; 3];
-        for (height, tag) in tags.iter_mut().zip([Latest, Safe, Finalized]) {
-            let lookup = || format!("missing or unreadable EL tag {tag:?}");
-            let block = node
-                .provider
-                .get_block_by_number(tag)
-                .await
-                .with_context(lookup)?
-                .with_context(lookup)?;
-            let header = block.header;
-            let canonical = node
-                .provider
-                .get_block_by_number(header.number.into())
-                .await?
-                .context("canonical EL block")?;
-            ensure!(
-                self.hashes.get(header.number as usize) == Some(&header.hash) &&
-                    canonical.header.hash == header.hash &&
-                    header.inner.hash_slow() == header.hash,
-                "noncanonical tag {tag:?} at {}",
-                header.number
-            );
-            *height = header.number;
+        for (height, (number, hash)) in tags.iter_mut().zip(el::tags(node).await?) {
+            ensure!(self.hashes.get(number as usize) == Some(&hash), "unexpected tag at {number}");
+            *height = number;
         }
         Ok(tags)
     }
@@ -246,10 +203,7 @@ impl Chain {
             // Observe recovery before any payload rebuild can touch forkchoice.
             let ([restored_head, restored_safe, restored_final], held) =
                 if restart != 0 && step == restart {
-                    let (id, started) = incarnation(node).await?;
-                    node.restart().await?;
-                    let (same, now) = incarnation(node).await?;
-                    ensure!(id == same && started != now, "target did not restart in place");
+                    el::restart(node).await?;
                     engine = node.engine()?;
                     (self.tags(node).await?, self.held(&engine).await?)
                 } else {
