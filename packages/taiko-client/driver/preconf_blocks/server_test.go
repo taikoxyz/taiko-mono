@@ -128,11 +128,14 @@ func newResponseTestServer(t *testing.T) *PreconfBlockAPIServer {
 	require.NoError(t, err)
 	seen, err := lru.New[common.Hash, time.Time](maxTrackedPayloads)
 	require.NoError(t, err)
+	requests, err := lru.New[common.Hash, struct{}](maxTrackedPayloads)
+	require.NoError(t, err)
 
 	return &PreconfBlockAPIServer{
-		anchorValidator:   validator,
-		envelopesCache:    newEnvelopeQueue(),
-		responseSeenCache: seen,
+		anchorValidator:    validator,
+		envelopesCache:     newEnvelopeQueue(),
+		blockRequestsCache: requests,
+		responseSeenCache:  seen,
 	}
 }
 
@@ -173,19 +176,31 @@ func newPreconfResponse(t *testing.T) *eth.ExecutionPayloadEnvelope {
 	return response
 }
 
-func TestOnUnsafeL2ResponseCachesOnlyUnconfirmedBlocks(t *testing.T) {
+func TestOnUnsafeL2ResponseCachesConfirmedBlockOnlyIfRequested(t *testing.T) {
 	inserted := &types.Header{Number: big.NewInt(5), Difficulty: big.NewInt(4), Extra: []byte{}}
 	response := newPreconfResponse(t)
 	response.ExecutionPayload.BlockHash = inserted.Hash()
 
-	for headL1Origin, cached := range map[uint64]bool{4: true, 5: false} {
-		s := newResponseTestServer(t)
-		s.syncReady, s.rpc = true, &rpc.Client{}
-		useStatusTestEL(t, s, headL1Origin, inserted)
+	for name, tt := range map[string]struct {
+		headL1Origin      uint64
+		requested, cached bool
+	}{
+		"unconfirmed":             {headL1Origin: 4, cached: true},
+		"confirmed":               {headL1Origin: 5, cached: false},
+		"confirmed and requested": {headL1Origin: 5, requested: true, cached: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newResponseTestServer(t)
+			s.syncReady, s.rpc = true, &rpc.Client{}
+			useStatusTestEL(t, s, tt.headL1Origin, inserted)
+			if tt.requested {
+				s.blockRequestsCache.Add(inserted.Hash(), struct{}{})
+			}
 
-		require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", response))
-		require.Equal(t, cached, s.envelopesCache.hasExact(5, inserted.Hash()), "headL1Origin=%d", headL1Origin)
-		require.True(t, s.responseSeenCache.Contains(inserted.Hash()))
+			require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", response))
+			require.Equal(t, tt.cached, s.envelopesCache.hasExact(5, inserted.Hash()))
+			require.True(t, s.responseSeenCache.Contains(inserted.Hash()))
+		})
 	}
 }
 

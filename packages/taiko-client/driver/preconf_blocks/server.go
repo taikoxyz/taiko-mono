@@ -496,10 +496,14 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 			"blockID", uint64(msg.ExecutionPayload.BlockNumber),
 			"hash", msg.ExecutionPayload.BlockHash.Hex(),
 		)
-		// A block that L1 already confirmed is not needed for a later import.
-		if _, err := s.checkMessageBlockNumber(ctx, msg); err == nil {
-			s.tryPutEnvelopeIntoCache(msg, from)
+		// Do not cache a block that L1 already confirmed, unless this node requested it. An L1 reorg
+		// can make that block necessary again, and this node does not repeat a request.
+		if !s.blockRequestsCache.Contains(msg.ExecutionPayload.BlockHash) {
+			if _, err := s.checkMessageBlockNumber(ctx, msg); err != nil {
+				return nil
+			}
 		}
+		s.tryPutEnvelopeIntoCache(msg, from)
 		return nil
 	}
 
