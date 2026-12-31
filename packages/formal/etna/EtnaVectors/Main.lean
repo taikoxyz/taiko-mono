@@ -1,11 +1,13 @@
+import EtnaVectors.SharedVectors
 import EtnaVectors.SnapshotSeats
 import EtnaVectors.StakingTraces
 
 /-! `lake exe etna-vectors --write <dir>` writes the conformance vectors `snapshot_seats.json` and
-`staking_traces.json`. The generator checks the model output before writing. -/
+`staking_traces.json`. The generator checks the model output before writing. `--check <file>`
+compares the model with the shared vectors in that file. -/
 namespace Etna.Vectors
 
-def usage : String := "usage: etna-vectors --write <dir>"
+def usage : String := "usage: etna-vectors --write <dir> | --check <vectors.json>"
 
 /-- Every file's name and contents, or the first generator check that failed. -/
 def outputs : Except String (List (String × String)) := do
@@ -14,6 +16,14 @@ def outputs : Except String (List (String × String)) := do
     ("staking_traces.json", ← StakingTraces.file)]
 
 def run : List String → IO UInt32
+  | ["--check", file] => do
+    match SharedVectors.check (← IO.FS.readFile file) with
+    | .error message => do
+      IO.eprintln ("etna-vectors: " ++ file ++ message)
+      return 1
+    | .ok count => do
+      IO.println (s!"etna-vectors: the model agrees with {count} cases of " ++ file)
+      return 0
   | ["--write", dir] =>
     match outputs with
     | .error message => do

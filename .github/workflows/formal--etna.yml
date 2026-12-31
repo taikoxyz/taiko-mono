@@ -10,6 +10,7 @@ on:
       - "packages/formal/etna/**"
       - "packages/formal/scripts/**"
       - "testdata/etna_current_conformance/**"
+      - "testdata/etna_vectors/vectors.json"
       - ".github/workflows/formal--etna.yml"
   push:
     branches: [main]
@@ -17,6 +18,7 @@ on:
       - "packages/formal/etna/**"
       - "packages/formal/scripts/**"
       - "testdata/etna_current_conformance/**"
+      - "testdata/etna_vectors/vectors.json"
       - ".github/workflows/formal--etna.yml"
   workflow_dispatch:
 

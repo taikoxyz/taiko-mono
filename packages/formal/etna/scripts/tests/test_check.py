@@ -62,6 +62,20 @@ class CheckTests(unittest.TestCase):
         (self.root/'Other.lean').write_text('def other := 1\n')
         self.assert_rejected('Other: not in a library')
 
+    def test_only_the_vectors_library_reads_json(self):
+        reader = 'import Lean.Data.Json\ndef read := Lean.Json.parse "1"'
+        self.assertEqual(check.source_errors('EtnaVectors.X', check.tokens(reader)), [])
+        for library in set(check.LIBRARIES) - {'EtnaVectors'}:
+            with self.subTest(library):
+                self.assertTrue(check.source_errors(library + '.X', check.tokens(reader)))
+        for text in ['import Lean', 'import Lean.Data.Json.Elab', 'open Lean', 'def x := Lean.Json.elab']:
+            with self.subTest(text):
+                self.assertTrue(check.source_errors('EtnaVectors.X', check.tokens(text)))
+        self.append('EtnaProofs/Funds.lean', 'import Lean.Data.Json')
+        self.assert_rejected('EtnaProofs.Funds: forbidden import Lean.Data.Json')
+        self.append('EtnaVectors/Main.lean', 'import Lean.Elab')
+        self.assert_rejected('EtnaVectors.Main: forbidden import Lean.Elab')
+
     def test_build_settings(self):
         self.append('lakefile.toml', '[leanOptions]\ndebug.skipKernelTC = true')
         self.assert_rejected('lakefile.toml')

@@ -11,6 +11,7 @@ on:
       - "packages/formal/etna/**"
       - "packages/formal/scripts/**"
       - "testdata/etna_current_conformance/**"
+      - "testdata/etna_vectors/vectors.json"
       - ".github/workflows/formal--etna-full.yml"
   push:
     branches: [main]
@@ -18,6 +19,7 @@ on:
       - "packages/formal/etna/**"
       - "packages/formal/scripts/**"
       - "testdata/etna_current_conformance/**"
+      - "testdata/etna_vectors/vectors.json"
       - ".github/workflows/formal--etna-full.yml"
   schedule:
     - cron: "17 3 * * *"

@@ -13,7 +13,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[2]
-# Each library and the libraries that it may import, besides Init and Std.
+# Each library and the libraries that it may import, besides Init, Std and JSON_IMPORT.
 LIBRARIES = {
     'EtnaModel': {'EtnaModel'},
     'EtnaStatements': {'EtnaStatements', 'EtnaModel'},
@@ -37,6 +37,9 @@ FORBIDDEN = set('''
     initialize builtin_initialize register_option attribute
 '''.split())
 WITNESS_OPTIONS = {'maxRecDepth', 'exponentiation.threshold'}
+# Lean's JSON reader, which EtnaVectors alone may use: it reads testdata/etna_vectors/vectors.json.
+JSON_IMPORT = 'Lean.Data.Json'
+JSON_WORDS = {JSON_IMPORT, 'Lean.Json', 'Lean.Json.parse'}
 
 SPEC = 'packages/protocol/docs/etna/SPEC.md'
 INDEX = 'packages/protocol/docs/etna/rules/INDEX.md'
@@ -74,7 +77,8 @@ def source_errors(module, words):
     library, errors = module.split('.')[0], []
     for i, word in enumerate(words):
         after = words[i + 1] if i + 1 < len(words) else ''
-        if word.split('.')[-1] in FORBIDDEN or word.split('.')[0] == 'Lean':
+        reads_json = library == 'EtnaVectors' and word in JSON_WORDS
+        if word.split('.')[-1] in FORBIDDEN or (word.split('.')[0] == 'Lean' and not reads_json):
             errors.append(f'{module}: forbidden {word}')
         if word == '#' and after != '[':
             errors.append(f'{module}: forbidden #{after}')
@@ -104,7 +108,8 @@ def package_errors(root):
         errors += source_errors(module, words)
         imports[module] = [after for word, after in zip(words, words[1:]) if word == 'import']
         errors += [f'{module}: forbidden import {name}' for name in imports[module]
-                   if name.split('.')[0] not in LIBRARIES[parts[0]] | {'Init', 'Std'}]
+                   if name.split('.')[0] not in LIBRARIES[parts[0]] | {'Init', 'Std'}
+                   and (parts[0], name) != ('EtnaVectors', JSON_IMPORT)]
     for library in LIBRARIES:
         reached, todo = set(), [library]
         while todo:

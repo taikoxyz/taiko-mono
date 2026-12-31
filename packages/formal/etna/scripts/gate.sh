@@ -12,6 +12,7 @@ python3 -m unittest discover -s ../scripts/tests -p test_statements_page.py -v
 rm -rf .lake/vectors
 lake exe etna-vectors --write .lake/vectors
 diff -r --exclude README.md .lake/vectors ../../../testdata/etna_current_conformance
+lake exe etna-vectors --check ../../../testdata/etna_vectors/vectors.json
 mkdir -p .lake/audit
 lake env lean -o .lake/audit/Audit.olean scripts/Audit.lean
 LEAN_PATH="$PWD/.lake/audit" lake env lean scripts/AuditTests.lean
