@@ -34,7 +34,7 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 ## Libraries
 
 - `EtnaModel`: definitions, structures and transitions; no theorems.
-- `EtnaStatements`: the 22 headline statements, each a definition of type `Prop`. Review these to
+- `EtnaStatements`: the 20 headline statements, each a definition of type `Prop`. Review these to
   see what the package claims.
 - `EtnaProofs`: the theorems about the model. The text of a headline theorem is on its
   statement. Any other theorem without a docstring is a step of a proof.

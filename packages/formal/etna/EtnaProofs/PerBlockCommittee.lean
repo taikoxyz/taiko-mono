@@ -150,8 +150,10 @@ theorem missBitmap_bit_iff : Statements.MissBitmapBitIff := by
       exact ⟨(address, flag), parentEntry, by simpa [missing] using picked⟩
   · contradiction
 
-theorem missBitmap_high_bits_clear : Statements.MissBitmapHighBitsClear := by
-  intro parentAddresses flags liveWord bitmap seat accepted high
+/-- The miss bitmap has no set bit outside the 128 real seat positions. -/
+theorem missBitmap_high_bits_clear {parentAddresses flags : List Nat} {liveWord : Nat → Nat}
+    {bitmap seat : Nat} (accepted : missBitmap false parentAddresses flags liveWord = some bitmap)
+    (high : seatCount ≤ seat) : bitmap.testBit seat = false := by
   apply Bool.eq_false_of_ne_true
   intro setBit
   obtain ⟨address, _, _, _, picked⟩ := (missBitmap_bit_iff accepted seat).mp setBit

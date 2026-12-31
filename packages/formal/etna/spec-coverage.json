@@ -16,11 +16,6 @@
       "theorem": "Etna.Design.PerBlockCommittee.missBitmap_bit_iff",
       "assumptions": ["decoded_bitmap"]
     },
-    "MissBitmapHighBitsClear": {
-      "statement": "Etna.Design.Statements.MissBitmapHighBitsClear",
-      "theorem": "Etna.Design.PerBlockCommittee.missBitmap_high_bits_clear",
-      "assumptions": ["decoded_bitmap"]
-    },
     "ValidCommitsOverlap": {
       "statement": "Etna.Design.Statements.ValidCommitsOverlap",
       "theorem": "Etna.Design.PerBlockGuest.validCommits_overlap",
@@ -54,11 +49,6 @@
     "RunConservesPrincipal": {
       "statement": "Etna.Design.Statements.RunConservesPrincipal",
       "theorem": "Etna.Design.L2Staking.run_conserves_principal",
-      "assumptions": ["staking_ledger"]
-    },
-    "ReachableMinStake": {
-      "statement": "Etna.Design.Statements.ReachableMinStake",
-      "theorem": "Etna.Design.L2Staking.reachable_min_stake",
       "assumptions": ["staking_ledger"]
     },
     "SetMinStakeReleaseIff": {

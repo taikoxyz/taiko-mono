@@ -2,7 +2,6 @@
   "toolchain": "leanprover/lean4:v4.35.0",
   "statements": [
     "Etna.Design.Statements.MissBitmapBitIff",
-    "Etna.Design.Statements.MissBitmapHighBitsClear",
     "Etna.Design.Statements.ValidCommitsOverlap",
     "Etna.Design.Statements.ReachableSeatBijection",
     "Etna.Design.Statements.ReachableSeatedEligible",
@@ -10,7 +9,6 @@
     "Etna.Design.Statements.ReachableSnapshotPower",
     "Etna.Design.Statements.ForfeitedNeverSeated",
     "Etna.Design.Statements.RunConservesPrincipal",
-    "Etna.Design.Statements.ReachableMinStake",
     "Etna.Design.Statements.SetMinStakeReleaseIff",
     "Etna.Design.Statements.PrincipalLossHasCause",
     "Etna.Design.Statements.FreshAnchorsAgreeOnSchedule",
@@ -24,5 +22,5 @@
     "Etna.Design.Statements.CandidateDoubleSignSlashable",
     "Etna.Design.Statements.ConflictingLandingsSlashable"
   ],
-  "sha256": "dbe4cc16af24298b6609f65ba5257c0c1f72d11c27d693cdcc0a23639fb5c12a"
+  "sha256": "15cc809ce4903517f3bc04ceda06678312ddd05f430787b7eb9b910bc1e5e9e9"
 }

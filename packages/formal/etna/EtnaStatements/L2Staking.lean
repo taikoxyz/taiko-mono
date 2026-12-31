@@ -75,13 +75,6 @@ def RunConservesPrincipal : Prop :=
     ∀ id bond, bondAt (runCalls adapters (State.empty config) calls) id = some bond →
       bond.withdrawn = true → bond.effStake = 0
 
-/-- Valid deployments keep a uint256 minimum at least as large as the voting power unit. -/
-def ReachableMinStake : Prop :=
-  ∀ {adapters : Adapters} {s : State} {unsettled evidenceWindow : Nat},
-    Reachable adapters s →
-    s.config.valid unsettled evidenceWindow = true →
-    s.config.vpUnit ≤ s.minStake ∧ s.minStake < limit256
-
 /-- Release events match the seat lookup for each previously seated bond, including the
 case where the new minimum equals the bond's balance. -/
 def SetMinStakeReleaseIff : Prop :=

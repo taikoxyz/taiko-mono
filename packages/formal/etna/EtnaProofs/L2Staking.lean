@@ -1292,8 +1292,10 @@ private theorem reachable_inv {adapters : Adapters} {s : State}
       next.2.2.2.2.2 held.2.2⟩)
     calls _ (empty_inv adapters config)
 
-theorem reachable_min_stake : Statements.ReachableMinStake := by
-  intro adapters s unsettled evidenceWindow reachable valid
+/-- Valid deployments keep a uint256 minimum at least as large as the voting power unit. -/
+theorem reachable_min_stake {adapters : Adapters} {s : State} {unsettled evidenceWindow : Nat}
+    (reachable : Reachable adapters s) (valid : s.config.valid unsettled evidenceWindow = true) :
+    s.config.vpUnit ≤ s.minStake ∧ s.minStake < limit256 := by
   rcases (reachable_inv reachable).1.minimum with initial | updated
   · rw [initial]
     simp only [Config.valid, decide_eq_true_eq] at valid
