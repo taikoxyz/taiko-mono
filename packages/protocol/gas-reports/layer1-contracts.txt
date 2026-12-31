@@ -91,6 +91,7 @@ EtnaInboxRecoverTest:test_recover_RevertWhen_GenerationWouldOverflow() (gas: 228
 EtnaInboxRecoverTest:test_recover_RevertWhen_LandingMovedCheckpoint() (gas: 482214)
 EtnaInboxRecoverTest:test_recover_RevertWhen_NotInitialized() (gas: 9509935)
 EtnaInboxRecoverTest:test_recover_RevertWhen_NotOwner() (gas: 579537)
+EtnaInboxReplayTest:test_replay_EveryCallLeavesTheModelState() (gas: 244776)
 EtnaInboxRulesScheduleTest:test_recover_ClearsTheStopAndKeepsThePendingRuleset() (gas: 164872)
 EtnaInboxRulesScheduleTest:test_recover_CopiesTheUpgradedMaxAnchorAgeForTheNextGeneration() (gas: 6732078)
 EtnaInboxRulesScheduleTest:test_recover_InstallsTheNextRuleset() (gas: 164999)

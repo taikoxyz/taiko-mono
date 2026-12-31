@@ -329,7 +329,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
 
     /// @inheritdoc IEtnaStaking
     function setKeyAllowed(address _ckAddr, bool _allowed) external {
-        require(msg.sender == registrar, NotRegistrar());
+        require(registrar != address(0) && msg.sender == registrar, NotRegistrar());
         _stakingStorage().allowedKeys[_ckAddr] = _allowed;
         emit KeyAllowedSet(_ckAddr, _allowed);
     }

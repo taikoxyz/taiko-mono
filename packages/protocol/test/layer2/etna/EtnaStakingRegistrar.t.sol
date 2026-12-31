@@ -40,7 +40,7 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
     function test_setKeyAllowed_RevertWhen_RegistrarIsZero() external {
         staking = _deploy(_config());
         address ckAddr = EtnaTestKeys.ckAddr(_K1);
-        address[4] memory callers = [STAKING_OWNER, _REGISTRAR, Alice, SYSTEM_CALLER];
+        address[5] memory callers = [address(0), STAKING_OWNER, _REGISTRAR, Alice, SYSTEM_CALLER];
         for (uint256 i; i < callers.length; ++i) {
             vm.expectRevert(EtnaStaking.NotRegistrar.selector);
             vm.prank(callers[i]);

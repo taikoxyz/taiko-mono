@@ -64,6 +64,7 @@ fs_permissions = [
     { access = "read", path = "./script/" },
     { access = "read", path = "./genesis" },
     { access = "read", path = "../../testdata/etna_vectors" },
+    { access = "read", path = "../../testdata/etna_current_conformance" },
 ]
 
 # 2394: Transient storage warning
