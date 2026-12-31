@@ -433,11 +433,8 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 	// flag of a response is ignored.
 	msg.IsForcedInclusion = nil
 
-	// A response that matches its block hash makes the response of this node unnecessary.
-	matchesBlockHash := msg.MatchesBlockHash()
-	if matchesBlockHash {
-		s.responseSeenCache.Add(msg.ExecutionPayload.BlockHash, time.Now().UTC())
-	}
+	// add responses seen to cache.
+	s.responseSeenCache.Add(msg.ExecutionPayload.BlockHash, time.Now().UTC())
 
 	// Ignore the message if it is from the current P2P node, when `from` is empty,
 	// it means the message is for importing the pending blocks from the cache after
@@ -449,24 +446,15 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 
 	metrics.DriverPreconfOnL2UnsafeResponseCounter.Inc()
 
-	// Ignore the message if it is in the cache already, unless only the message matches the hash.
-	if envelope := s.envelopesCache.get(
-		uint64(msg.ExecutionPayload.BlockNumber),
-		msg.ExecutionPayload.BlockHash,
-	); envelope != nil {
-		cachedMsg := &eth.ExecutionPayloadEnvelope{
-			ExecutionPayload: envelope.Payload,
-			HeaderDifficulty: envelope.HeaderDifficulty,
-		}
-		if !matchesBlockHash || cachedMsg.MatchesBlockHash() {
-			log.Debug(
-				"Ignore already cached preconfirmation block response",
-				"peer", from,
-				"blockID", uint64(msg.ExecutionPayload.BlockNumber),
-				"hash", msg.ExecutionPayload.BlockHash.Hex(),
-			)
-			return nil
-		}
+	// Ignore the message if it is in the cache already.
+	if s.envelopesCache.hasExact(uint64(msg.ExecutionPayload.BlockNumber), msg.ExecutionPayload.BlockHash) {
+		log.Debug(
+			"Ignore already cached preconfirmation block response",
+			"peer", from,
+			"blockID", uint64(msg.ExecutionPayload.BlockNumber),
+			"hash", msg.ExecutionPayload.BlockHash.Hex(),
+		)
+		return nil
 	}
 
 	// Check if the payload is valid.
@@ -482,9 +470,6 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 		metrics.DriverPreconfInvalidEnvelopeCounter.Inc()
 		return nil
 	}
-
-	// If the block is still cached here, only the message matches the block hash.
-	s.envelopesCache.replace(envelopeFromMessage(msg))
 
 	// Check if we are ready to insert preconfirmation blocks.
 	if !s.syncReady {
@@ -645,7 +630,7 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Request(
 	defer timer.Stop()
 	select {
 	case <-timer.C:
-		// If a response that matches this hash was seen recently, skip ours.
+		// If any response for this hash was seen recently, skip ours.
 		if ts, ok := s.responseSeenCache.Get(hash); ok && time.Since(ts) < 10*time.Second {
 			log.Debug(
 				"Skip responding; recent response already seen",

@@ -30,7 +30,7 @@ const REQUEST_RATE_MAX_TOKENS: f64 = REQUEST_RATE_PER_MINUTE;
 const REQUEST_RATE_INITIAL_TOKENS: f64 = 40.0;
 /// Request token refill rate in tokens-per-second.
 const REQUEST_RATE_REFILL_PER_SEC: f64 = REQUEST_RATE_PER_MINUTE / 60.0;
-/// Maximum responses accepted per epoch window.
+/// Maximum end-of-sequencing requests accepted per epoch window.
 const MAX_RESPONSES_ACCEPTABLE: usize = 3;
 /// Maximum accepted preconfirmation payloads per execution layer height.
 const MAX_PRECONF_BLOCKS_PER_HEIGHT: usize = 10;
@@ -157,8 +157,6 @@ pub(crate) struct GossipsubInboundState {
     eos_seen: EpochSeenTracker,
     /// Deduplication by payload height for preconfirmation messages.
     pub(crate) preconf_seen_by_height: HeightSeenTracker,
-    /// Deduplication by payload height for responses.
-    response_seen_by_height: HeightSeenTracker,
 }
 
 impl GossipsubInboundState {
@@ -171,7 +169,6 @@ impl GossipsubInboundState {
             eos_rate: RateLimiter::default(),
             eos_seen: EpochSeenTracker::default(),
             preconf_seen_by_height: HeightSeenTracker::default(),
-            response_seen_by_height: HeightSeenTracker::default(),
         }
     }
 
@@ -278,33 +275,34 @@ impl GossipsubInboundState {
             return gossipsub::MessageAcceptance::Reject;
         }
 
-        accept_by_height(
-            &mut self.preconf_seen_by_height,
-            &payload.envelope,
+        let block = &payload.envelope.execution_payload;
+        if self.preconf_seen_by_height.try_accept(
+            block.block_number,
+            block.block_hash,
             MAX_PRECONF_BLOCKS_PER_HEIGHT,
-        )
+        ) {
+            gossipsub::MessageAcceptance::Accept
+        } else {
+            gossipsub::MessageAcceptance::Ignore
+        }
     }
 
     /// Validate a response payload including signature and signer authorization.
     ///
-    /// The signature covers only the block hash. A response whose fields hash to it is the signed
-    /// block, so the limit for its height does not apply.
+    /// The signature covers only the block hash, so the other fields must hash to it. Nodes that do
+    /// not send all the header fields fail this check too, so it ignores instead of rejects.
     pub(crate) fn validate_response(
-        &mut self,
+        &self,
         envelope: &crate::codec::WhitelistExecutionPayloadEnvelope,
     ) -> gossipsub::MessageAcceptance {
         if !Self::validate_response_shape(envelope) || !self.verify_envelope_signer(envelope) {
             return gossipsub::MessageAcceptance::Reject;
         }
 
-        let acceptance =
-            accept_by_height(&mut self.response_seen_by_height, envelope, MAX_RESPONSES_ACCEPTABLE);
-        if matches!(acceptance, gossipsub::MessageAcceptance::Ignore) &&
-            matches_block_hash(envelope)
-        {
+        if matches_block_hash(envelope) {
             gossipsub::MessageAcceptance::Accept
         } else {
-            acceptance
+            gossipsub::MessageAcceptance::Ignore
         }
     }
 
@@ -315,25 +313,6 @@ impl GossipsubInboundState {
         } else {
             gossipsub::MessageAcceptance::Reject
         }
-    }
-}
-
-/// Record an envelope's height/hash in `tracker`, accepting unless capacity is full.
-///
-/// Returns [`gossipsub::MessageAcceptance::Accept`] when the hash was newly recorded
-/// for its height, otherwise [`gossipsub::MessageAcceptance::Ignore`].
-fn accept_by_height(
-    tracker: &mut HeightSeenTracker,
-    envelope: &crate::codec::WhitelistExecutionPayloadEnvelope,
-    max_per_height: usize,
-) -> gossipsub::MessageAcceptance {
-    let height = envelope.execution_payload.block_number;
-    let hash = envelope.execution_payload.block_hash;
-
-    if tracker.try_accept(height, hash, max_per_height) {
-        gossipsub::MessageAcceptance::Accept
-    } else {
-        gossipsub::MessageAcceptance::Ignore
     }
 }
 
@@ -348,27 +327,31 @@ mod tests {
     const CHAIN_ID: u64 = 167_000;
 
     #[test]
-    fn signed_block_is_accepted_at_any_number_of_responses() {
+    fn only_a_response_that_is_the_signed_block_is_accepted() {
         let operator = PrivateKeySigner::random();
         let operators = HashSet::from([operator.address()]);
-        let mut state =
+        let state =
             GossipsubInboundState::new(CHAIN_ID, Arc::new(ArcSwap::from_pointee(operators)));
         let mut block = mainnet_response();
         let prehash = block_signing_hash(CHAIN_ID, block.execution_payload.block_hash.as_slice());
         block.signature = Some(operator.sign_hash_sync(&prehash).unwrap().as_rsy());
 
-        let mut accepts = |response: &_| {
-            matches!(state.validate_response(response), gossipsub::MessageAcceptance::Accept)
-        };
         let mut altered = block.clone();
-        for gas_used in 0..MAX_RESPONSES_ACCEPTABLE as u64 {
-            altered.execution_payload.gas_used = gas_used;
-            assert!(accepts(&altered));
+        altered.execution_payload.gas_used += 1;
+        let mut at_other_height = block.clone();
+        at_other_height.execution_payload.block_number += 1;
+
+        for _ in 0..5 {
+            for response in [&altered, &at_other_height] {
+                assert!(matches!(
+                    state.validate_response(response),
+                    gossipsub::MessageAcceptance::Ignore
+                ));
+            }
+            assert!(matches!(
+                state.validate_response(&block),
+                gossipsub::MessageAcceptance::Accept
+            ));
         }
-        for _ in 0..2 * MAX_RESPONSES_ACCEPTABLE {
-            assert!(accepts(&block));
-        }
-        altered.execution_payload.gas_used = MAX_RESPONSES_ACCEPTABLE as u64;
-        assert!(!accepts(&altered));
     }
 }
