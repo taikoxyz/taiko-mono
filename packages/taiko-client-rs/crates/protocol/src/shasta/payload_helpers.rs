@@ -67,8 +67,8 @@ pub struct PayloadAttributesInput {
     pub mix_hash: B256,
     /// Block gas limit.
     pub gas_limit: u64,
-    /// Encoded transaction list, or `None` to let the engine build from its mempool.
-    pub tx_list: Option<Bytes>,
+    /// Encoded transaction list, the anchor transaction first.
+    pub tx_list: Bytes,
     /// Header `extraData` ([`encode_extra_data`]).
     pub extra_data: Bytes,
     /// Base fee per gas for the block.
@@ -123,7 +123,7 @@ pub fn build_payload_attributes(
             gas_limit,
             timestamp: U256::from(timestamp),
             mix_hash,
-            tx_list,
+            tx_list: Some(tx_list),
             extra_data,
         },
         l1_origin: None,

@@ -36,7 +36,7 @@ pub(crate) fn build_driver_payload(
             timestamp: execution_payload.timestamp,
             mix_hash: execution_payload.prev_randao,
             gas_limit: execution_payload.gas_limit,
-            tx_list: Some(Bytes::from(tx_list)),
+            tx_list: Bytes::from(tx_list),
             extra_data: execution_payload.extra_data.clone(),
             base_fee_per_gas: execution_payload.base_fee_per_gas,
             block_number: execution_payload.block_number,

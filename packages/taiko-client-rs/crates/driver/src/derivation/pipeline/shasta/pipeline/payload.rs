@@ -541,7 +541,7 @@ impl ShastaDerivationPipeline {
                 timestamp: block.timestamp,
                 mix_hash,
                 gas_limit,
-                tx_list: Some(tx_list),
+                tx_list,
                 extra_data,
                 base_fee_per_gas: U256::from(block_base_fee),
                 block_number,

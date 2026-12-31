@@ -787,7 +787,7 @@ mod tests {
                 timestamp: 1,
                 mix_hash: B256::ZERO,
                 gas_limit: 30_000_000,
-                tx_list: Some(Bytes::new()),
+                tx_list: Bytes::new(),
                 extra_data: Bytes::new(),
                 base_fee_per_gas: U256::from(1u64),
                 block_number: 7,

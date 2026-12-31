@@ -83,7 +83,7 @@ pub fn block_from_payload(
 /// of their block access list, so this rebuild is how an import learns the list.
 ///
 /// Rejects any header [`block_from_payload`] could not have produced. The value of
-/// `block_access_list_hash` is [`crate::rules::check_fixed_fields`]'s to check.
+/// `block_access_list_hash` shows only when the rebuilt block is compared with `b`.
 pub fn rebuild_attributes(b: &ExecutionBlock) -> Result<TaikoPayloadAttributes, EngineError> {
     let h = &b.header;
     let root =
