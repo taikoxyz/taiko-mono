@@ -16,23 +16,44 @@ from wait import index as index_inputs
 
 MODULE = "RecoveryEngineTrace"
 SCENARIO = "RecoveryEngine"
-Row = namedtuple("Row", "accepted live replay missing step payload prehead presafe prefinal "
+Row = namedtuple("Row", "accepted live replay missing restart step restored_head restored_safe restored_final held "
+                        "payload prehead presafe prefinal "
                         "head requested_safe settled latest safe finalized")
-GRID = {(0, 0, 1, 0), (0, 0, 1, 1), (1, 0, 1, 0), (1, 1, 0, 0), (1, 1, 1, 0)}
+STREAMS = {(0, 0, 1, 0), (0, 0, 1, 1), (1, 0, 1, 0), (1, 1, 0, 0), (1, 1, 1, 0)}
+GRID = {(*stream, restart) for stream in STREAMS for restart in (0, 1, 3)}
 
 
 def index(histories):
-    logs = index_inputs(histories, GRID, inputs=lambda row: row[:4])
+    logs = index_inputs(histories, GRID, inputs=lambda row: row[:5])
     for key, rows in logs.items():
         if tuple(r.step for r in rows) != (0, 1, 2, 3):
             raise SystemExit(f"Incomplete execution history for {key}")
     return logs
 
 
+def check_restarts(engines):
+    """A target restart must preserve the no-restart sequence through the successor."""
+    for key, rows in engines.items():
+        restart = key[-1]
+        uninterrupted = engines[(*key[:4], 0)]
+        for i, (baseline, actual) in enumerate(zip(uninterrupted, rows, strict=True)):
+            expected = baseline._replace(restart=restart, restored_head=0, restored_safe=0,
+                                         restored_final=0, held=0)
+            if restart and i == restart:
+                last = uninterrupted[i-1]
+                # Query both stored heights. Bit 0 names the parent at 4.
+                # Bit 1 names 5 only when forkchoice made it canonical.
+                expected = expected._replace(restored_head=last.latest, restored_safe=last.safe,
+                                             restored_final=last.finalized, held=3 if last.latest == 5 else 1)
+            if actual != expected:
+                raise SystemExit(f"Wrong execution restart at {key}, step {i}. Expected {expected}, got {actual}")
+
+
 def check_streams(stores, engines):
     """Project the validated ABCI calls, independently of the engine's public tags."""
     if stores.keys() != store.GRID or engines.keys() != GRID:
         raise SystemExit("Incomplete store or execution inputs")
+    check_restarts(engines)
     counts = Counter()
     for key, rows in stores.items():
         _, _, stop, sibling, advance = key
@@ -40,7 +61,7 @@ def check_streams(stores, engines):
         # Accepted ProcessProposal submits a payload even at stop 0. Only
         # real cold FinalizeBlock submits it again. Saved replies do neither.
         parent = 130
-        for r, observed in zip(rows, engines[stream], strict=True):
+        for r, observed in zip(rows, engines[(*stream, 0)], strict=True):
             submitted = r.accepted or (r.step == 2 and r.finals)
             # Compare on the original height scale. Zero FCU fields stay
             # absent, distinct from a hash for the common checkpoint 126.
@@ -52,8 +73,15 @@ def check_streams(stores, engines):
             if actual != expected:
                 raise SystemExit(f"Store {key}, step {r.step} expected {expected}, stream {stream} gave {actual}")
             parent = r.el
+        # On reopen the app may need the parent even with the EL one block
+        # ahead. Also check the file saved by the end of the handshake.
+        for step in (1, 3):
+            restored = engines[(*stream, step)][step]
+            disk = rows[step-1].disk
+            if disk not in (130, 131) or not restored.held & (1 << (disk - 130)):
+                raise SystemExit(f"Store {key} needs state {disk} at step {step}")
         counts[stream] += 1
-    if counts.keys() != GRID:
+    if counts.keys() != STREAMS:
         raise SystemExit("Missing execution stream")
     return counts
 
@@ -66,7 +94,7 @@ def controls(logs):
     for rows in logs.values():
         for i, row in enumerate(rows):
             yield rows[:i] + rows[i+1:]
-            for field in Row._fields[4:]:
+            for field in Row._fields[5:]:
                 altered = row._replace(**{field: getattr(row, field) ^ 1})
                 yield rows[:i] + (altered,) + rows[i+1:]
 

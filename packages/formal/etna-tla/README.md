@@ -200,6 +200,12 @@ Only the last requests a zero safe hash. [Read the three RPC tags](TLA.md#what-d
 on a shorter chain to see why the previous safe block survives even
 as the finalized block advances.
 
+**Does the execution client need the parent after a restart?** It can.
+[Compare two restarts](TLA.md#which-states-survive-a-restart-of-the-execution-client).
+Even when the execution head has moved to 5, the newest app file may
+still point to 4. The fixture reads both states before resubmitting 5
+and checks the successor at 6.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

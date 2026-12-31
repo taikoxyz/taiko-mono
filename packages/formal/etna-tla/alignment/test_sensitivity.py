@@ -37,7 +37,7 @@ class SensitivityTest(unittest.TestCase):
                           "RecoveryRoundsTrace": 7, "RecoveryFreshTrace": 8,
                           "RecoveryConfirmTrace": 6, "RecoveryRolloverTrace": 15,
                           "RecoveryFinalityTrace": 13, "RecoveryStoreTrace": 17,
-                          "RecoveryEngineTrace": 5}
+                          "RecoveryEngineTrace": 6}
                 self.assertEqual(len(changes), counts.get(module, 1))
                 for i, (_, old, new) in enumerate(changes):
                     mutated = edit(source, old, new)

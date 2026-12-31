@@ -18,9 +18,43 @@ use std::{sync::Arc, time::Duration};
 use support::{ContractFixture, contracts::land};
 use test_harness::{ContractConsensus, StandaloneReth, set_interval_mining, wait_until};
 
-type Case = [u64; 4];
-type Row = [u64; 15];
-const CASES: [Case; 5] = [[0, 0, 1, 0], [1, 0, 1, 0], [1, 1, 1, 0], [1, 1, 0, 0], [0, 0, 1, 1]];
+type Case = [u64; 5];
+type Row = [u64; 20];
+const STREAMS: [[u64; 4]; 5] =
+    [[0, 0, 1, 0], [1, 0, 1, 0], [1, 1, 1, 0], [1, 1, 0, 0], [0, 0, 1, 1]];
+
+fn schedules() -> Vec<Case> {
+    STREAMS
+        .into_iter()
+        .flat_map(|[accepted, live, replay, missing]| {
+            [0, 1, 3].map(|restart| [accepted, live, replay, missing, restart])
+        })
+        .collect()
+}
+
+async fn incarnation(node: &StandaloneReth) -> Result<(String, String)> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new("docker")
+            .args([
+                "inspect",
+                "--type",
+                "container",
+                "--format",
+                "{{.Id}} {{.State.StartedAt}}",
+                node.docker_container(),
+            ])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .context("target container inspection timed out")??;
+    ensure!(output.status.success(), "target container inspection failed");
+    let info = String::from_utf8(output.stdout)?;
+    let (id, started) = info.trim().split_once(' ').context("missing target start time")?;
+    ensure!(!id.is_empty() && !started.is_empty(), "incomplete target identity");
+    Ok((id.to_owned(), started.to_owned()))
+}
 
 struct Chain {
     hashes: Vec<B256>,
@@ -178,12 +212,29 @@ impl Chain {
         Ok(tags)
     }
 
+    async fn held(&self, engine: &impl Engine) -> Result<u64> {
+        let mut mask = 0;
+        for (h, bit) in [(4, 1), (5, 2)] {
+            if let Some(header) = engine.header_by_number(h).await? {
+                let hash = header.hash_slow();
+                ensure!(
+                    header.number == h && hash == self.hashes[h as usize],
+                    "restored header at {h}"
+                );
+                if engine.historical_state_available(hash).await? {
+                    mask |= bit;
+                }
+            }
+        }
+        Ok(mask)
+    }
+
     async fn replay(
         &self,
         node: &StandaloneReth,
-        [accepted, live, replay, missing]: Case,
+        [accepted, live, replay, missing, restart]: Case,
     ) -> Result<Vec<Row>> {
-        let engine = node.engine()?;
+        let mut engine = node.engine()?;
         let start = engine.latest_header().await?.context("target genesis")?;
         ensure!(start.number == 0 && start.hash_slow() == self.hashes[0], "wrong target genesis");
         for h in 1..=4 {
@@ -192,6 +243,18 @@ impl Chain {
         }
         let mut rows = Vec::new();
         for step in 0..=3 {
+            // Observe recovery before any payload rebuild can touch forkchoice.
+            let ([restored_head, restored_safe, restored_final], held) =
+                if restart != 0 && step == restart {
+                    let (id, started) = incarnation(node).await?;
+                    node.restart().await?;
+                    let (same, now) = incarnation(node).await?;
+                    ensure!(id == same && started != now, "target did not restart in place");
+                    engine = node.engine()?;
+                    (self.tags(node).await?, self.held(&engine).await?)
+                } else {
+                    ([0; 3], 0)
+                };
             // ProcessProposal can execute H5 before a cut prevents FinalizeBlock.
             // Cold replay then resubmits H5 even if its payload was already seen.
             let payload = match step {
@@ -221,7 +284,12 @@ impl Chain {
                 live,
                 replay,
                 missing,
+                restart,
                 step,
+                restored_head,
+                restored_safe,
+                restored_final,
+                held,
                 payload,
                 prehead,
                 presafe,
@@ -240,7 +308,8 @@ impl Chain {
 
 async fn run(cases: &[Case]) -> Result<()> {
     println!("\nETNA-WORKSPACE {}", env!("CARGO_MANIFEST_DIR"));
-    ensure!(!cases.is_empty() && cases.iter().all(|case| CASES.contains(case)), "invalid schedule");
+    let valid = schedules();
+    ensure!(!cases.is_empty() && cases.iter().all(|case| valid.contains(case)), "invalid schedule");
     let chain = source().await?;
     for &case in cases {
         let node = StandaloneReth::start().await?;
@@ -256,7 +325,7 @@ async fn run(cases: &[Case]) -> Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires disposable consensus, Anvil and fresh Reth"]
 async fn native() -> Result<()> {
-    run(&CASES).await
+    run(&schedules()).await
 }
 
 #[tokio::test(flavor = "multi_thread")]

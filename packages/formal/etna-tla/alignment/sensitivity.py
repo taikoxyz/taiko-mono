@@ -200,6 +200,13 @@ BASELINES = {
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
     "RecoveryEngineTrace": ("RecoveryEngine", "EngineOrder", (
+        ("skip the restart before replay", "Step + 1 = input[5]", "Step = 2 /\\ input[5] = 3"),
+        ("skip the restart before the successor", "Step + 1 = input[5]", "Step = 0 /\\ input[5] = 1"),
+        ("read the parent after replay", "restored' = tags", "restored' = <<4,4,0>>"),
+        ("restore safe to the latest block", "restored' = tags", "restored' = <<tags[1],tags[1],tags[3]>>"),
+        ("lose the parent state", "THEN 1 ELSE 3", "THEN 1 ELSE 2"),
+        ("lose the new state", "THEN 1 ELSE 3", "THEN 1 ELSE 1"),
+        ("report an uncommitted payload as held", "THEN 1 ELSE 3", "THEN 3 ELSE 3"),
         ("drop a payload without finalization", "Accepted -> 5", "Live -> 5"),
         ("submit a rejected proposal", "Accepted -> 5", "TRUE -> 5"),
         ("forget a cold resubmission", "Replay -> 5", "Replay /\\ ~Accepted -> 5"),
@@ -1113,7 +1120,8 @@ FAIRNESS = {
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
     if module == "RecoveryEngineTrace":
-        for phase, action in (("submit", "Submit"), ("issue", "Issue"), ("apply", "Apply"), ("read", "Read")):
+        for phase, action in (("restart", "Restart"), ("submit", "Submit"), ("issue", "Issue"),
+                              ("apply", "Apply"), ("read", "Read")):
             yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
     if module == "RecoveryStoreTrace":
         for phase, action in (("decide", "Decide"), ("execute", "Execute"), ("result", "SaveResult"),

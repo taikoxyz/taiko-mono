@@ -2628,17 +2628,19 @@ python3 alignment/recovery_engine.py "$TLA2TOOLS_JAR" --traces
 ```
 
 Map checkpoint 126 to genesis and subtract 126 from the other store
-heights. Rust receives four bits per history. They say whether the
+heights. The first four inputs describe the calls. They say whether the
 proposal passed, whether the app sent forkchoice before the stop,
 whether replay calls the real app and whether its landing record is
 missing. The 137 histories have four distinct sequences of explicit
 forkchoice requests. Adding payload submission separates a fifth case.
 
-Compare **`1 0 1 0`** to **`0 0 1 0`**. In the first case,
+The fifth input selects when to restart the target execution client.
+Use zero to keep it running. Compare **`1 0 1 0 0`** to **`0 0 1 0 0`**.
+In the first case,
 [`ProcessProposal`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L106-L124)
 submits the payload at 5 before the interruption. The second rejects
 the proposal before submission. Both leave the head at 4. At replay
-both submit 5 and send a forkchoice request for it. In **`0 0 1 1`**,
+both submit 5 and send a forkchoice request for it. In **`0 0 1 1 0`**,
 the landing record is still missing at replay.
 
 | Boundary  | Payload | Tags before explicit forkchoice | Request (head, safe, finalized) | Latest | Safe | Finalized |
@@ -2654,7 +2656,7 @@ hash is zero. The earlier
 finalized tag at height zero identifies the actual genesis hash.
 [Reth checks finality first](https://github.com/paradigmxyz/reth/blob/749867fecaafa39bdc1b176976df0cee2c8f8f37/crates/engine/tree/src/tree/forkchoice.rs#L480-L496)
 and [leaves safe alone](https://github.com/paradigmxyz/reth/blob/749867fecaafa39bdc1b176976df0cee2c8f8f37/crates/engine/tree/src/tree/forkchoice.rs#L440-L459)
-when the caller supplies the unknown hash. With **`1 1 1 0`** the same
+when the caller supplies the unknown hash. With **`1 1 1 0 0`** the same
 block goes through payload processing and forkchoice twice. Its tags
 stay at 5, 5 and 1 through replay.
 
@@ -2671,10 +2673,36 @@ any explicit forkchoice update.
 [Building a payload](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/engine/rpc_engine.rs#L124-L152)
 also sends a parent forkchoice with attributes. The fixture executes
 that call inside `new_payload`. It samples after the method returns.
-The target EL stays up through all four steps. The shorter chain
-reproduces the calls from proposal validation and finalization with
-different blocks. It does not run proposal construction on the target,
-recreate the G1 fork, restart the EL or prove the landings.
+
+#### Which states survive a restart of the execution client?
+
+Keep the first four inputs and set the last to `1` or `3`. The fixture
+restarts the same container once, before step 1 (reopen) or step 3
+(successor). It checks the container ID and changed start time. Before
+sending another payload it reads the three tags again, checks canonical
+headers at 4 and 5 and queries historical state for each one present.
+The `held` mask gives 4 one bit and 5 the next. Zero in all four
+restart fields means no restart at this step.
+
+| Inputs      | Restored latest, safe, finalized | Held | Next operation                  |
+| ----------- | -------------------------------- | ---: | ------------------------------- |
+| `1 0 1 0 1` | 4, 4, 0                          |    1 | Submit 5 again, then select it. |
+| `1 1 1 0 1` | 5, 5, 1                          |    3 | Repeat both calls for 5.        |
+| `0 0 1 1 3` | 5, 4, 1                          |    3 | Submit 6 and select it.         |
+
+In the second example the corresponding ABCI file is still at 130,
+even though the EL has already selected 131. The
+[startup search](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L90-L112)
+needs the block and its state. The comparison checks that the EL holds
+the height of the last app file in every corresponding store history.
+It also checks that all later calls and tags match the uninterrupted run
+through block 6. A payload seen before a restart need not be canonical.
+The test makes no claim about the cache of such payloads.
+
+The shorter chain reproduces the calls from proposal validation and
+finalization with different blocks. The ABCI restart and the EL restart
+run separately. The test does not run proposal construction on the
+target, recreate the G1 fork, interrupt a disk write or prove the landings.
 
 #### Does every lander stop on the same fork?
 
