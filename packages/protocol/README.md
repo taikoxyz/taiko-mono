@@ -9,16 +9,23 @@ Before compiling the smart contracts, ensure the following are installed and up 
 - [Foundry](https://book.getfoundry.sh/)
 - [pnpm](https://pnpm.io/)
 
-To install dependencies:
+From the repository root, install dependencies:
 
 ```bash
 pnpm install
 ```
-Foundryup will automatically update during the post-installation script to the version specified in `.tool-versions`.
+
+Then switch to the protocol package before running the commands below:
+
+```bash
+cd packages/protocol
+```
+
+The local post-installation script attempts to install the Foundry version pinned in `.tool-versions`. Verify the installed version with `forge --version`.
 
 ## Compilation
 
-Taiko’s protocol is split between Layer 1 (L1) and Layer 2 (L2). The smart contracts need to be compiled and tested separately for each layer:
+The protocol uses separate Foundry profiles for shared, Layer 1 (L1), Layer 2 (L2), and `layer1o` contracts:
 
 To compile and generate the storage layout for L1:
 
@@ -34,11 +41,20 @@ pnpm compile:l2
 pnpm layout:l2
 ```
 
-To compile and generate the storage layout for both layers:
+To compile and generate the storage layout for shared contracts:
+
+```bash
+pnpm compile:shared
+pnpm layout:shared
+```
+
+To compile all profiles and generate the shared, L1, and L2 storage layouts:
 
 ```bash
 pnpm compile
-pnpm layout
+pnpm layout:shared
+pnpm layout:l1
+pnpm layout:l2
 ```
 
 ## Contract Size Checks
@@ -61,6 +77,7 @@ deploying with `DeployAutomataDcapAttestation`.
 ```bash
 pnpm test:l1
 pnpm test:l2
+pnpm test:shared
 pnpm test
 ```
 
@@ -115,7 +132,7 @@ To generate the actual L2 genesis block, create a `genesis.json` file based on `
 Next, initialize `taiko-geth` with the generated `genesis.json`:
 
 ```bash
-geth --datadir ~/taiko-l2-network/node init test/layer2/genesis/data/genesis.json
+geth --datadir ~/taiko-l2-network/node init test/genesis/data/genesis.json
 geth --datadir ~/taiko-l2-network/node --networkid 167 --http --http.addr 127.0.0.1 --http.port 8552 --http.corsdomain "*"
 ```
 
@@ -147,7 +164,7 @@ Make sure you have sufficient ether for transactions, then deploy the contracts:
 pnpm test:deploy:l1
 ```
 
-This command runs the deployment script located at `script/deploy_protocol_on_l1.sh`, assuming L1 is accessible at `http://localhost:8545`.
+This command runs the deployment script located at `script/layer1/core/deploy_protocol_on_l1.sh`, assuming L1 is accessible at `http://localhost:8545`.
 
 ## Style Guide
 
