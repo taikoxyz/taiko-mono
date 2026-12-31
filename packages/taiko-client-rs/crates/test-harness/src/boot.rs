@@ -32,7 +32,7 @@ use crate::{
 /// Default anvil image (override with `ANVIL_IMAGE`), pinned like `tests/entrypoint.sh`'s.
 const ANVIL_IMAGE: &str = "ghcr.io/foundry-rs/foundry:v1.5.1";
 /// Published image of the pinned EL revision (override: `ALETHIA_RETH_IMAGE`).
-const RETH_IMAGE: &str = "us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:5238f78f8bd5ffa795afa972fc2b9f29ea70e87a8365d74c99449851cba4c720";
+const RETH_IMAGE: &str = "us-docker.pkg.dev/evmchain/images/alethia-reth@sha256:4ffc726661b21f4d5e73c931d1b74af06960f7c206b60eba2970bd10aefe95e9";
 
 /// anvil's command line after the image: 1 s blocks, `finalized = latest − 2`.
 const ANVIL_CMD: &str = "--host 0.0.0.0 --block-time 1 --slots-in-an-epoch 1 --gas-limit 200000000";
