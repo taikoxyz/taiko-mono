@@ -701,6 +701,29 @@ the finalized hash for 127. In eight, an unavailable landing record
 leaves the safe hash at zero. The execution engine and L1 are fixtures.
 The test reopens real local stores without a machine crash or WAL recovery.
 
+### Reading Reth tags after replay
+
+The [execution comparison](TLA.md#what-does-a-zero-safe-hash-do-to-the-rpc-tags)
+groups the 137 store histories by payload submission and explicit
+forkchoice updates (FCUs). It uses the same client revisions with their
+respective Alethia Reth images at `c2c27508a3` and `f15ab2f7fb`.
+Each direction runs five sequences. Each of the 20 rows includes two
+reads of the public tags. TLC must reject 240 controls that drop
+one row or change one non-input field.
+
+| Before the stop   | During replay                     | Histories | Latest, safe and finalized after replay |
+| ----------------- | --------------------------------- | --------: | --------------------------------------- |
+| No payload or FCU | Payload and FCU                   |        24 | 5, 5, 1                                 |
+| No payload or FCU | Payload and FCU with safe unknown |         8 | 5, 4, 1                                 |
+| Payload only      | Repeat payload and send FCU       |        15 | 5, 5, 1                                 |
+| Payload and FCU   | Neither                           |        60 | 5, 5, 1                                 |
+| Payload and FCU   | Repeat both                       |        30 | 5, 5, 1                                 |
+
+Here 0 represents the common checkpoint and 4 the last executed parent.
+The comparison uses six new G0 blocks and a running EL. It checks the
+effect of the requests on public RPC tags. The store comparison checks
+which requests G1 actually makes.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -815,8 +838,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 54 exports exercise 2,647 history deletions, 25,671 row deletions and
-17,658 renumbered deletions. These checks reuse the same TLC output.
+The 55 exports exercise 2,652 history deletions, 25,691 row deletions and
+17,673 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -857,6 +880,7 @@ or a different violation fails the check.
 | RecoveryConfirmTrace  |      18 | Substitute a later prevote for the precommit | `ConfirmOrder`     |
 | RecoveryRolloverTrace |      40 | Acknowledge Commit before pruning            | `RolloverOrder`    |
 | RecoveryFinalityTrace |      30 | Skip a mixed prevote timeout                 | `FinalityOrder`    |
+| RecoveryEngineTrace   |      16 | Clear the safe tag on an unknown hash        | `EngineOrder`      |
 | RecoveryStoreTrace    |      44 | Reuse a saved response before the app save   | `StoreOrder`       |
 | PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
@@ -880,14 +904,14 @@ or a different violation fails the check.
 | LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 632 changes exercise 52 projections. The 54 baseline runs include
+These 648 changes exercise 53 projections. The 55 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 158 additional progress checks. Thirty-one remove weak fairness
-across 29 trace modules, including both replay policies. The other 127 keep
+There are 163 additional progress checks. Thirty-two remove weak fairness
+across 30 trace modules, including both replay policies. The other 131 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -936,6 +960,8 @@ Sixteen store probes stop the decision, execution, response save, app
 save, pruning, commit, acknowledgement, state save, reopen, record check,
 handshake, branch switch, local finality, the early landing of 128,
 worker refresh or next landing.
+Four execution probes stop payload submission, the forkchoice request,
+the tag update or the RPC read.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

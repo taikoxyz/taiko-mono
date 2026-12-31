@@ -196,7 +196,9 @@ before the execution head moves.
 [Compare the three views](TLA.md#which-checkpoint-does-replay-pass-to-the-execution-engine).
 The worker can already trust 128, still trust 126 or lack the record
 for 128. All three replays pass 127 to the execution engine as finalized.
-Only the last requests a zero safe hash.
+Only the last requests a zero safe hash. [Read the three RPC tags](TLA.md#what-does-a-zero-safe-hash-do-to-the-rpc-tags)
+on a shorter chain to see why the previous safe block survives even
+as the finalized block advances.
 
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node

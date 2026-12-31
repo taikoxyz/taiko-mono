@@ -39,6 +39,7 @@ import recovery_fresh
 import recovery_rounds
 import recovery_rollover
 import recovery_store
+import recovery_engine
 import recovery_vote
 import peer_pool
 import reorg
@@ -138,6 +139,7 @@ def reference_baseline(histories):
 
 
 BASELINES = {
+    "RecoveryEngineTrace": (recovery_engine.Row, recovery_engine.index),
     "RecoveryQuorumTrace": (recovery_quorum.Row, recovery_quorum.index),
     "RecoveryRoundsTrace": (recovery_rounds.Row, recovery_rounds.index),
     "RecoveryFreshTrace": (recovery_fresh.Row, recovery_fresh.index),
@@ -197,6 +199,25 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryEngineTrace": ("RecoveryEngine", "EngineOrder", (
+        ("drop a payload without finalization", "Accepted -> 5", "Live -> 5"),
+        ("submit a rejected proposal", "Accepted -> 5", "TRUE -> 5"),
+        ("forget a cold resubmission", "Replay -> 5", "Replay /\\ ~Accepted -> 5"),
+        ("omit the successor payload", "3 -> 6", "3 -> 0"),
+        ("promote a payload before forkchoice", "before' = tags",
+         "before' = IF payload = 0 THEN tags ELSE <<payload,tags[2],tags[3]>>"),
+        ("send forkchoice before the first cut", "Live -> <<5,5,1>>", "TRUE -> <<5,5,1>>"),
+        ("skip a repeated request", "Replay -> <<5,", "Replay /\\ ~Live -> <<5,"),
+        ("replay a saved response on the engine", "Replay -> <<5,", "TRUE -> <<5,"),
+        ("assert an untrusted safe head", "IF Missing THEN 0 ELSE 5", "5"),
+        ("ask for a newer finalized block", "ELSE 5,1>>", "ELSE 5,2>>"),
+        ("clear safe on the unknown hash", "THEN tags[2] ELSE", "THEN 0 ELSE"),
+        ("promote safe on the unknown hash", "THEN tags[2] ELSE", "THEN h ELSE"),
+        ("hold finality on the unknown hash", "h,safe,request[3]", "h,safe,IF request[2] = 0 THEN 0 ELSE request[3]"),
+        ("lose tags at reopen", "h = 0 THEN tags", "h = 0 THEN Idle"),
+        ("leave the head at its parent", "<<h,safe,request[3]>>", "<<tags[1],safe,request[3]>>"),
+        ("skip the successor", "3 -> <<6,6,2>>", "3 -> Idle"),
+    )),
     "RecoveryStoreTrace": ("RecoveryStore", "StoreOrder", (
         ("reuse the previous proposer", "!.proposer = cur.proposer", "!.proposer = s.cur.proposer"),
         ("advance an inactive signer's last vote", "IF who \\in votes THEN h ELSE @", "h"),
@@ -1062,6 +1083,7 @@ FAIRNESS = {
     "RecoveryConfirmTrace": "WF_vars(Next)",
     "RecoveryFinalityTrace": "WF_vars(Next)",
     "RecoveryRolloverTrace": "WF_vars(Next)",
+    "RecoveryEngineTrace": "WF_vars(Next)",
     "RecoveryStoreTrace": "WF_vars(Next)",
     "RecoveryVoteTrace": "WF_voteVars(VoteNext)",
     "RecoveryLagTrace": "WF_lagVars(LagNext)",
@@ -1090,6 +1112,9 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryEngineTrace":
+        for phase, action in (("submit", "Submit"), ("issue", "Issue"), ("apply", "Apply"), ("read", "Read")):
+            yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
     if module == "RecoveryStoreTrace":
         for phase, action in (("decide", "Decide"), ("execute", "Execute"), ("result", "SaveResult"),
                               ("save", "SaveApp"), ("prune", "Prune"), ("commit", "Commit"),

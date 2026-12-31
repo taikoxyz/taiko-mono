@@ -453,7 +453,8 @@ def run_case(client, executable, pins, test, variable, schedule=None, *, package
                  "ETNA_SERVICE_INPUTS", "ETNA_NATIVE_INPUTS", "ETNA_HOST_INPUTS", "ETNA_TRUST_INPUTS",
                  "ETNA_BLOCK_INPUTS", "ETNA_PENDING_INPUTS", "ETNA_CHARGE_INPUTS", "ETNA_REFERENCE_INPUTS",
                  "ETNA_SWITCH_INPUTS", "ETNA_ROLLOUT", "ETNA_OVERLAP", "ETNA_SNAPSHOT_INPUTS", "ETNA_REMOTE_INPUTS",
-                 "ETNA_THREE_INPUTS", "ETNA_RESUBMIT_INPUTS", "ETNA_LANDER_REORG_INPUTS"):
+                 "ETNA_THREE_INPUTS", "ETNA_RESUBMIT_INPUTS", "ETNA_LANDER_REORG_INPUTS",
+                 "ETNA_ENGINE_INPUTS"):
         env.pop(name, None)
     if schedule is not None:
         env[variable] = json.dumps(schedule)

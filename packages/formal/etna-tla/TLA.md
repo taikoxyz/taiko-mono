@@ -2616,6 +2616,66 @@ when `finals=0`. All four cases end with a safe hash for 132 and a
 finalized hash for 128. The test observes the requests to the mock EL.
 It does not check how a production engine processes them.
 
+#### What does a zero safe hash do to the RPC tags?
+
+The execution client keeps its previous safe block. Check the effect
+separately with the [execution comparison](alignment/recovery_engine.py).
+Use the [local devnet setup](#repeat-the-checkpoint-sequence-on-a-local-devnet)
+with `LANDER_ANVIL_IMAGE` and `ALETHIA_RETH_IMAGE` from the selected client.
+
+```sh
+python3 alignment/recovery_engine.py "$TLA2TOOLS_JAR" --traces
+```
+
+Map checkpoint 126 to genesis and subtract 126 from the other store
+heights. Rust receives four bits per history. They say whether the
+proposal passed, whether the app sent forkchoice before the stop,
+whether replay calls the real app and whether its landing record is
+missing. The 137 histories have four distinct sequences of explicit
+forkchoice requests. Adding payload submission separates a fifth case.
+
+Compare **`1 0 1 0`** to **`0 0 1 0`**. In the first case,
+[`ProcessProposal`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L106-L124)
+submits the payload at 5 before the interruption. The second rejects
+the proposal before submission. Both leave the head at 4. At replay
+both submit 5 and send a forkchoice request for it. In **`0 0 1 1`**,
+the landing record is still missing at replay.
+
+| Boundary  | Payload | Tags before explicit forkchoice | Request (head, safe, finalized) | Latest | Safe | Finalized |
+| --------- | ------: | ------------------------------- | ------------------------------- | -----: | ---: | --------: |
+| Stop      |    None | 4, 4, 0                         | None                            |      4 |    4 |         0 |
+| Reopen    |    None | 4, 4, 0                         | None                            |      4 |    4 |         0 |
+| Replay    |       5 | 4, 4, 0                         | 5, unknown, 1                   |      5 |    4 |         1 |
+| Successor |       6 | 5, 4, 1                         | 6, 6, 2                         |      6 |    6 |         2 |
+
+In the [model](alignment/RecoveryEngineTrace.tla) an all-zero request
+means no explicit forkchoice update. In the replay row only the safe
+hash is zero. The earlier
+finalized tag at height zero identifies the actual genesis hash.
+[Reth checks finality first](https://github.com/paradigmxyz/reth/blob/749867fecaafa39bdc1b176976df0cee2c8f8f37/crates/engine/tree/src/tree/forkchoice.rs#L480-L496)
+and [leaves safe alone](https://github.com/paradigmxyz/reth/blob/749867fecaafa39bdc1b176976df0cee2c8f8f37/crates/engine/tree/src/tree/forkchoice.rs#L440-L459)
+when the caller supplies the unknown hash. With **`1 1 1 0`** the same
+block goes through payload processing and forkchoice twice. Its tags
+stay at 5, 5 and 1 through replay.
+
+The [fixture](alignment/recovery_engine.rs) builds a fresh G0 chain
+with four validators, depth four and two test-verifier landings on
+Anvil. It checks six decisions against the source EL. Blocks 1–5 have
+successor confirmation. For 6 the fixture reads the local commit.
+It checks the anchor witnesses for 5 and 6, stops the producer and
+starts a fresh Alethia Reth per sequence. Each tag must identify the
+same hash on the source chain and the target's canonical chain.
+
+Each row samples the tags after any payload submission and again after
+any explicit forkchoice update.
+[Building a payload](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/engine/rpc_engine.rs#L124-L152)
+also sends a parent forkchoice with attributes. The fixture executes
+that call inside `new_payload`. It samples after the method returns.
+The target EL stays up through all four steps. The shorter chain
+reproduces the calls from proposal validation and finalization with
+different blocks. It does not run proposal construction on the target,
+recreate the G1 fork, restart the EL or prove the landings.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the
