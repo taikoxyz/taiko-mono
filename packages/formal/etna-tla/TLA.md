@@ -2295,12 +2295,14 @@ supplies a recent finalized L1 anchor for the next real vote timestamps
 and retains checkpoint 42. It checks the parent seat read and the
 resulting header. The run ends before on-chain accounting or settlement.
 
-#### Who signs the first four blocks after recovery?
+#### Who signs after recovery and the first landing?
 
 Start with **`0 1 4 128`**. A stopped at 128 on G0. B and C committed 129. The three nodes recover from 126, commit two G1 blocks and restart.
 At that point they need **two different committees**. A and C sign 129.
 B and C sign 130. Both pairs have three units of voting power, so the
-total alone cannot tell whether the right keys signed.
+total alone cannot tell whether the right keys signed. To confirm the
+second pair's signatures we need block 131. This is also the first
+height where the old G0 decision at 129 would have put A alone in charge.
 
 Use the [Forge prerequisites](#compare-settlement-and-recovery-with-solidity)
 as well as the Rust and Go dependencies for the previous comparison.
@@ -2309,7 +2311,7 @@ as well as the Rust and Go dependencies for the previous comparison.
 python3 alignment/recovery_rollover.py "$TLA2TOOLS_JAR" --traces
 ```
 
-Read the [four rows](alignment/RecoveryRolloverTrace.tla) for that input.
+Read the [five rows](alignment/RecoveryRolloverTrace.tla) for that input.
 `saved` and `future` are CometBFT's validator sets for H + 1 and H + 2
 after committing H. `confirmed` identifies the precommits carried in H
 for its parent. It says nothing about L1 settlement.
@@ -2320,11 +2322,49 @@ for its parent. It says nothing about L1 settlement.
 | 128 | A        | ABC     | AC              | BC               | ABC            |
 | 129 | C        | AC      | BC              | BC               | ABC            |
 | 130 | C        | BC      | BC              | BC               | AC             |
+| 131 | C        | BC      | BC              | BC               | BC             |
 
 For `signers`, `saved` and `future` read A's power plus four times B's
 plus sixteen times C's. ABC is 21, AC is 33 and BC is 36. For votes
 and commits read mask bits 1, 2 and 4. At 130 the stores hold a seen
-commit from B and C (6). The run stops before a successor can confirm it.
+commit from B and C (6). Block 131 carries that commit. The run ends
+with a seen commit for 131 and no block 132 to confirm it.
+
+**Why does 131 have to wait?** At the fixture's [unsettled limit](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L111)
+of four, checkpoint 126 serves through 130. The 131 row for `0 1 4 128`
+ends in `7 4 7 127 127 126`.
+
+1. **`included = 7`.** All three L1 views include a child that records
+   G1 block 127. The finalized parent still gives checkpoint 126.
+2. **`blocked = 4`.** Only C calls `PrepareProposal`. The app reports
+   `back_pressure` and returns no transactions without contacting the EL.
+   This is an unsigned probe before round zero. No peer advances its
+   signing record, stores a block or confirms 130 during this call.
+3. **`matched = 7`.** The fixture advances each local finalized view
+   and runs its trust worker. All three match the [EL and CometBFT hashes](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L521-L522)
+   of 127 against their saved states. The driver schedules all three
+   reads before the signed proposal. The protocol requires no such barrier.
+4. **`checkpoint = 127`.** C now proposes with a [new anchor](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/prepare.rs#L151-L169).
+   All three apps accept it. During `FinalizeBlock` the mock EL receives
+   131 as head and 127 as finalized. The apps still retain 126.
+5. **`floor = 127`.** After `Commit`, each app retains exactly 127–131.
+   The [app](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L342-L360)
+   saves 131, prunes below 127 and replies. [CometBFT](https://github.com/cometbft/cometbft/blob/v0.40.1/state/execution.go#L355-L370)
+   then saves its updated consensus state. The model separates the app
+   write (`SaveApp`) and cleanup (`Prune`) from the joint observation
+   (`Commit`). The driver checks the endpoints of the call. The internal
+   order follows the two implementations.
+6. **`rechecked = 126`.** This records the checkpoint authenticated on
+   the last restart, here just after 128. It stays at 126 even after the
+   running app learns about 127. An uninterrupted run shows zero.
+
+**What if the files at 126 are gone?** Compare `0 1 4 130` with
+`0 1 4 131`. The former reopens before the landing. The latter reopens
+after cleanup, with the original G1 genesis and no app state at 126.
+After the later restart, each app starts untrusted and must read a
+fresh record at 127. All three check the saved EL and CometBFT hashes.
+Only the restart columns change. In both cases the same keys sign
+131 and the stores agree.
 
 The [driver](alignment/recovery_rollover.py) varies four inputs.
 
@@ -2342,7 +2382,7 @@ The [driver](alignment/recovery_rollover.py) varies four inputs.
   Mode 0 keeps fallback, 1 selects BC, 2 selects AC, 3 first selects
   BC at 128 and 4 selects AC at 127 followed by BC at 128.
 - `cut` is 0 for continuous execution, 126 for a restart after
-  InitChain or 127 through 130 for a restart after that commit.
+  InitChain or 127 through 131 for a restart after that commit.
   Each cut reopens the three apps, the CometBFT databases and FilePV.
 
 **Why use these heights?** The contract freezes the seats at block
@@ -2350,8 +2390,8 @@ start. The [generation and epoch rules](https://github.com/taikoxyz/taiko-mono/b
 require full stores on consecutive blocks here. Forge starts from
 the same contract state at 126 on both branches. On G1 it copies the
 seats at 127, then the fixture requests A's exit and restores B in
-mode 4. The next full store at 128 sees that change. Blocks 129 and
-130 update the snapshot height while retaining the records from 128.
+mode 4. The next full store at 128 sees that change. Blocks 129 through
+131 update the snapshot height while retaining the records from 128.
 Each full store first affects [who signs two blocks later](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L194-L199).
 
 Each G1 pair has exactly the anchored minimum of 3,000,000,002 base
@@ -2382,11 +2422,16 @@ sets and checks that the closed G0 files remain byte-for-byte identical.
 the checked InitChain result. The test drives round zero with all
 eligible keys present. It schedules messages within CometBFT and calls
 the apps over local ABCI sockets.
-Mock L1 supplies the recovery record. The mock EL serves Forge's 258
+Mock L1 supplies the recovery record, a later finalized header and
+its child with the new landing. The fixture links that child to its
+parent and schedules finality. It skips the intervening L1 blocks and
+does not run an Inbox settlement or a prover. The mock EL serves Forge's 258
 snapshot words at each selected hash. It does not execute the staking
 transactions in those payloads or prove their state roots. A cut is a
-coordinated clean reopen. The launcher, full network reactor, crash
-replay, remote signers and time to recovery are outside this comparison.
+coordinated clean reopen. All paths finish by reopening the CometBFT
+stores and reading the app files. The comparison assumes successful
+writes and pruning. The launcher, full network reactor,
+crash replay, remote signers and time to recovery are outside this comparison.
 
 #### Does every lander stop on the same fork?
 

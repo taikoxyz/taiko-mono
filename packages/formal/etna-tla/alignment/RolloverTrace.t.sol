@@ -76,7 +76,7 @@ contract RolloverTraceTest is EtnaStakingTestBase {
 
         assertTrue(vm.revertToStateAndDelete(checkpoint));
         vm.roll(126);
-        for (uint256 h = 127; h <= 130; ++h) {
+        for (uint256 h = 127; h <= 131; ++h) {
             _blockStart(1, 0);
             // Both the generation change and the absolute boundary require
             // a full store. Transactions at 127 first affect the latter.

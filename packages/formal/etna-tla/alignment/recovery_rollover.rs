@@ -1,4 +1,4 @@
-//! Continue all three recovered stores through the first four G1 consensus heights.
+//! Continue all three recovered stores through the first five G1 consensus heights.
 use super::*;
 use crate::{
     AppState,
@@ -23,7 +23,8 @@ use tokio::{process::Command, task::JoinSet, time::timeout};
 const CHECKPOINT: u64 = 126;
 const FIRST: u64 = 127;
 const EPOCH_BOUNDARY: u64 = 128;
-const LAST: u64 = 130;
+const LIMIT: u64 = 130;
+const LAST: u64 = 131;
 const UNIT: u64 = 1_000_000_000;
 pub(super) const MINIMUM: u64 = 3 * UNIT + 2;
 
@@ -95,11 +96,22 @@ pub(super) fn code(state: &AppState) -> u64 {
 fn trusted(app: &Node) {
     assert!(app.trust.is_ready(), "{:?}", app.trust.reason);
     let target = app.trust.target.as_ref().unwrap();
-    let recovery = app.state().unwrap().recovery.as_ref().unwrap();
+    let state = app.state().unwrap();
+    let (height, el, comet) = if state.last_height == LAST {
+        // After pruning, trust comes from the first G1 landing. The
+        // original genesis is still published even without state 126.
+        assert!(app.store.load_at(CHECKPOINT).unwrap().is_none());
+        let first = app.store.load_at(FIRST).unwrap().unwrap();
+        assert_eq!((first.generation, first.last_height), (1, FIRST));
+        (FIRST, first.parent.hash, first.last_comet_hash)
+    } else {
+        let recovery = state.recovery.as_ref().unwrap();
+        (CHECKPOINT, recovery.el_hash, recovery.comet_hash)
+    };
     let pin = app.l1().state().finalized;
-    assert_eq!((target.generation, target.height, target.l1_number), (1, CHECKPOINT, pin));
+    assert_eq!((target.generation, target.height, target.l1_number), (1, height, pin));
     assert_eq!(target.l1_hash, app.l1().state().headers[&pin].hash());
-    assert_eq!((target.hash, target.comet_hash), (recovery.el_hash, Some(recovery.comet_hash)));
+    assert_eq!((target.hash, target.comet_hash), (el, Some(comet)));
 }
 
 // Recreate the app, own-L1 wrapper and mock EL from durable data. As in
@@ -128,8 +140,77 @@ async fn reopen(app: &mut Node, cut: u64) {
         assert_eq!(status.last_block_app_hash.as_bytes(), disk.parent.hash.as_slice());
     }
     let pin = app.l1().state().finalized;
-    read_record(app, false, CHECKPOINT, pin).await.unwrap();
+    let height = if cut == LAST { FIRST } else { CHECKPOINT };
+    read_record(app, false, height, pin).await.unwrap();
     trusted(app);
+}
+
+// Rebuild the parent Inbox from its actual words before applying the
+// landing. Preserving its root checks that this projection includes all
+// prior records, including G0's two landings and G1's activation at 69.
+fn include(app: &Node, pin: u64, first: &AppState) {
+    let address = app.params.inbox;
+    let mut slots = inbox::anchor_slots();
+    slots.push(inbox::slot(inbox::CONFIG_HASH));
+    for generation in [0, 1] {
+        slots.extend(inbox::generation_slots(generation));
+    }
+    for height in [123, 124, CHECKPOINT] {
+        slots.extend(inbox::landing_record_slots(height));
+    }
+    let l1 = app.l1().state();
+    assert!(!l1.headers.contains_key(&(pin + 1)));
+    let parent = l1.headers[&pin].clone();
+    let proof = l1.states[&pin].witness(address, &slots);
+    drop(l1);
+    let mut words: Vec<_> = proof.storage.into_iter().map(|w| (w.slot, w.value)).collect();
+    assert_eq!(inbox_words_state(address, words.clone()).state_root(), parent.state_root());
+    let [link, el, comet] = inbox::landing_record_slots(FIRST);
+    words.extend([
+        (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(FIRST)),
+        (inbox::slot(inbox::LAST_CHECKPOINT_HASH), first.parent.hash.into()),
+        (link, (U256::from(1) << 48usize) | U256::from(CHECKPOINT)),
+        (el, first.parent.hash.into()),
+        (comet, first.last_comet_hash.into()),
+    ]);
+    let mut header = l1_header(pin + 1, Fixture::l1_timestamp(pin + 1));
+    header.parent_hash = parent.hash();
+    app.l1().insert_block(header, inbox_words_state(address, words));
+}
+
+// At depth four the next block needs a newer checkpoint. Inclusion
+// leaves the old target eligible. Finality lets the worker authenticate
+// both hashes. Neither observation can move the app's durable floor.
+async fn landing(app: &mut Node, pin: u64, finalized: bool) {
+    let before = app.store.load().unwrap().unwrap();
+    assert_eq!((before.last_height, before.anchor.number), (LIMIT, pin));
+    assert_eq!(before.anchor.inbox.last_checkpoint_height, CHECKPOINT);
+    assert_eq!(app.l1().state().finalized, pin);
+    let first = app.store.load_at(FIRST).unwrap().unwrap();
+    assert_eq!((first.generation, first.last_height), (1, FIRST));
+    if finalized {
+        app.l1().set_finalized(pin + 1);
+        read_record(app, false, FIRST, pin + 1).await.unwrap();
+        let target = app.trust.target.as_ref().unwrap();
+        assert!(app.trust.is_ready());
+        assert_eq!((target.generation, target.height, target.l1_number), (1, FIRST, pin + 1));
+        assert_eq!(target.l1_hash, app.l1().state().headers[&(pin + 1)].hash());
+        assert_eq!(
+            (target.hash, target.comet_hash),
+            (first.parent.hash, Some(first.last_comet_hash))
+        );
+    } else {
+        include(app, pin, &first);
+        assert!(matches!(app.own_anchor(pin + 1).await, Err(AbciError::L1Pending(_))));
+        app.l1().state().calls.clear();
+        app.refresh_trust().await.unwrap();
+        assert_eq!(app.l1().calls().first(), Some(&L1Call::Finalized));
+        trusted(app);
+    }
+    assert!(app.pending.is_none() && app.verdicts.0.is_empty());
+    assert_eq!(app.state(), Some(&before));
+    assert_eq!(app.store.load().unwrap().as_ref(), Some(&before));
+    assert_eq!(app.store.state_heights().unwrap(), (CHECKPOINT..=LIMIT).collect::<Vec<_>>());
 }
 
 // The RPC engine requires a canonical block for storage reads. Preloading
@@ -227,7 +308,14 @@ async fn apply(
     };
     assert_eq!(pending.next_validators, expected);
     snapshot::check_updates(&parent.next_validators, &expected, &finalize::updates_of(result));
-    let checkpoint = pending.recovery.as_ref().unwrap().el_hash;
+    let checkpoint = if h == LAST {
+        let child = env.anchor.as_ref().expect("H131 must carry the new anchor");
+        assert_eq!(child.l1_header, app.l1().state().headers[&anchor.number]);
+        assert_eq!(app.store.state_heights().unwrap(), (CHECKPOINT..=LIMIT).collect::<Vec<_>>());
+        app.store.load_at(FIRST).unwrap().unwrap().parent.hash
+    } else {
+        pending.recovery.as_ref().unwrap().el_hash
+    };
     assert_eq!(pending.anchor.inbox.last_checkpoint_hash, checkpoint);
     assert_eq!(
         successor::NextBlock::writes_since(app, start),
@@ -242,7 +330,24 @@ async fn apply(
 }
 
 // Record each successful ABCI operation independently of Go's vote sets.
-// Rows cover 126..130, with columns for reopen, prepare, process and commit.
+#[derive(Clone, Copy)]
+enum Event {
+    Reopen,
+    Prepare,
+    Process,
+    Commit,
+    Include,
+    Blocked,
+    Matched,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Events {
+    masks: [u64; 7],
+    floor: Option<u64>,
+    rechecked: Option<u64>,
+}
+
 struct Peer {
     app: Node,
     bit: u64,
@@ -250,7 +355,8 @@ struct Peer {
     cut: u64,
     pin: u64,
     history: Arc<snapshot::History>,
-    events: Arc<Mutex<[[u64; 4]; 5]>>,
+    baseline: Arc<AppState>,
+    events: Arc<Mutex<[Events; 6]>>,
 }
 
 impl AbciHandler for Peer {
@@ -267,22 +373,43 @@ impl AbciHandler for Peer {
             app.l1().insert_block(l1_header(self.pin, Fixture::l1_timestamp(self.pin)), state);
             app.l1().set_finalized(self.pin);
         }
-        let (height, col, out) = match req {
+        let (height, event, out) = match req {
             Request::Flush => return app.handle(req).await,
             Request::Echo(e) => {
-                assert_eq!(e.message, "reopen");
-                reopen(app, self.cut).await;
-                (h - 1, 0, Response::Echo(response::Echo { message: "ready".into() }))
+                let (height, event) = match e.message.as_str() {
+                    "reopen" => {
+                        reopen(app, self.cut).await;
+                        (h - 1, Event::Reopen)
+                    }
+                    "rollover/include" | "rollover/final" => {
+                        let finalized = e.message == "rollover/final";
+                        landing(app, self.pin, finalized).await;
+                        (h, if finalized { Event::Matched } else { Event::Include })
+                    }
+                    _ => panic!("unexpected G1 command {e:?}"),
+                };
+                (height, event, Response::Echo(response::Echo { message: "ready".into() }))
             }
             Request::PrepareProposal(ref p) => {
                 assert_eq!(p.height.value(), h);
+                let blocked = (h == LAST && app.l1().state().finalized == self.pin)
+                    .then(|| app.store.load().unwrap().unwrap());
+                let start = app.engine().state().calls.len();
                 let out = app.handle(req).await?;
-                assert!(
-                    matches!(&out, Response::PrepareProposal(p) if p.txs.len() == 1),
-                    "{:?}",
-                    app.halt
-                );
-                (h, 1, out)
+                let Response::PrepareProposal(ref proposal) = out else { unreachable!() };
+                if let Some(before) = blocked {
+                    assert!(proposal.txs.is_empty());
+                    assert_eq!(app.halt.as_deref(), Some("back_pressure"));
+                    assert_eq!(app.engine().state().calls.len(), start);
+                    assert!(app.pending.is_none() && app.verdicts.0.is_empty());
+                    assert_eq!(app.state(), Some(&before));
+                    assert_eq!(app.store.load().unwrap().as_ref(), Some(&before));
+                    (h, Event::Blocked, out)
+                } else {
+                    assert_eq!(proposal.txs.len(), 1, "{:?}", app.halt);
+                    assert!(app.halt.is_none());
+                    (h, Event::Prepare, out)
+                }
             }
             Request::ProcessProposal(ref p) => {
                 assert_eq!(p.height.value(), h);
@@ -295,7 +422,12 @@ impl AbciHandler for Peer {
                     app.halt
                 );
                 let block = app.verdicts.get(&hash).unwrap();
-                assert_eq!(block.anchor.number, if h == FIRST { 69 } else { self.pin });
+                let expected_pin = match h {
+                    FIRST => 69,
+                    LAST => self.pin + 1,
+                    _ => self.pin,
+                };
+                assert_eq!(block.anchor.number, expected_pin);
                 assert_eq!(block.anchor.inbox.min_total_stake, U256::from(MINIMUM));
                 assert_eq!(
                     block.anchor.hash,
@@ -306,7 +438,7 @@ impl AbciHandler for Peer {
                         block.anchor.inbox.recovery_generation,
                         block.anchor.inbox.last_checkpoint_height
                     ),
-                    (1, CHECKPOINT)
+                    (1, if h == LAST { FIRST } else { CHECKPOINT })
                 );
                 assert_eq!(
                     successor::NextBlock::writes_since(app, start),
@@ -314,20 +446,52 @@ impl AbciHandler for Peer {
                 );
                 assert!(app.pending.is_none());
                 assert_eq!(app.store.load().unwrap().as_ref(), app.state());
-                (h, 2, out)
+                (h, Event::Process, out)
             }
             Request::FinalizeBlock(p) => return apply(app, self.mode, &self.history, p).await,
             Request::Commit => {
                 let pending = app.pending.clone().unwrap();
+                assert_eq!(
+                    app.store.load_at(CHECKPOINT).unwrap().as_ref(),
+                    Some(self.baseline.as_ref())
+                );
                 let out = app.handle(req).await?;
                 assert_eq!(app.state(), Some(&pending));
                 assert_eq!(app.store.load().unwrap().as_ref(), Some(&pending));
                 assert!(app.pending.is_none() && app.verdicts.0.is_empty());
-                (h, 3, out)
+                (h, Event::Commit, out)
             }
             _ => panic!("unexpected G1 request {req:?}"),
         };
-        let mask = &mut self.events.lock().unwrap()[(height - CHECKPOINT) as usize][col];
+        let row = &mut self.events.lock().unwrap()[(height - CHECKPOINT) as usize];
+        if matches!(event, Event::Reopen) {
+            let record = app.trust.target.as_ref().unwrap().height;
+            assert_eq!(*row.rechecked.get_or_insert(record), record);
+        }
+        // Require the order of the barriers, even if the masks at the
+        // end of the height would agree after reordering the commands.
+        if height == LAST {
+            let [_, _, _, _, included, blocked, matched] = row.masks;
+            match event {
+                Event::Include => assert_eq!(blocked, 0),
+                Event::Blocked => assert_eq!((included, matched), (7, 0)),
+                Event::Matched => assert_eq!(blocked.count_ones(), 1),
+                Event::Prepare => assert_eq!((blocked, matched), (self.bit, 7)),
+                Event::Reopen => assert_eq!(row.masks[Event::Commit as usize], 7),
+                _ => {}
+            }
+        }
+        if matches!(event, Event::Commit) {
+            let retained = app.store.state_heights().unwrap();
+            let floor = *retained.first().unwrap();
+            assert_eq!(
+                retained,
+                (app.state().unwrap().anchor.inbox.last_checkpoint_height..=height)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(*row.floor.get_or_insert(floor), floor);
+        }
+        let mask = &mut row.masks[event as usize];
         assert_eq!(*mask & self.bit, 0);
         *mask |= self.bit;
         Ok(out)
@@ -345,7 +509,8 @@ pub(super) async fn run(
 ) -> Vec<Vec<u64>> {
     assert_eq!((nodes.len(), stores.len()), (3, 3));
     assert!(matches!(cut, 0 | CHECKPOINT..=LAST));
-    let baseline = nodes[0].state().unwrap().clone();
+    assert_eq!(fx.params.unsettled_limit, LIMIT - CHECKPOINT);
+    let baseline = Arc::new(nodes[0].state().unwrap().clone());
     let genesis = generation::published(&nodes[0]);
     let publications: Vec<_> =
         nodes.iter().map(|node| node.store.start_dir().join(GENESIS_FILE)).collect();
@@ -378,12 +543,12 @@ pub(super) async fn run(
     .unwrap();
     let pin = successor::fresh_pin(1);
     assert!(pin > 69);
-    let events = Arc::new(Mutex::new([[0; 4]; 5]));
+    let events = Arc::new(Mutex::new([Events::default(); 6]));
     let mut workers = JoinSet::new();
     let mut fresh = Vec::new();
     for (i, (app, port)) in nodes.into_iter().zip(ports).enumerate() {
         trusted(&app);
-        assert_eq!(app.state(), Some(&baseline));
+        assert_eq!(app.state(), Some(baseline.as_ref()));
         assert_eq!(generation::published(&app), genesis);
         assert_eq!(app.l1().state().headers[&69].timestamp(), recovery_time);
         fresh.push(app.store.clone());
@@ -394,6 +559,7 @@ pub(super) async fn run(
             cut,
             pin,
             history: history.clone(),
+            baseline: baseline.clone(),
             events: events.clone(),
         };
         let addr = port.address();
@@ -428,26 +594,36 @@ pub(super) async fn run(
     let mut lines = stdout.lines().filter_map(|line| line.strip_prefix("ETNA-ROLLOVER "));
     let mut rows: Vec<Vec<u64>> = serde_json::from_str(lines.next().unwrap()).unwrap();
     assert!(lines.next().is_none());
-    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.len(), 5);
     let events = *events.lock().unwrap();
-    let mut reopened = events[0][0];
+    let mut reopened = events[0].masks[0];
+    let mut rechecked = events[0].rechecked.unwrap_or_default();
     assert_eq!(reopened, if cut == CHECKPOINT { 7 } else { 0 });
     for (i, store) in fresh.iter().enumerate() {
-        assert_eq!(store.state_heights().unwrap(), (CHECKPOINT..=LAST).collect::<Vec<_>>());
+        assert_eq!(store.state_heights().unwrap(), (FIRST..=LAST).collect::<Vec<_>>());
         assert!(store.fatal_evidence().unwrap().is_none());
         assert_eq!(store.load_original_genesis().unwrap().as_ref(), Some(&genesis));
-        assert_eq!(store.load_at(CHECKPOINT).unwrap().as_ref(), Some(&baseline));
+        assert!(store.load_at(CHECKPOINT).unwrap().is_none());
         assert_eq!(stores[i].load().unwrap().as_ref(), Some(&old[i]));
     }
-    let mut parent = baseline;
+    let mut parent = baseline.as_ref().clone();
     for (index, row) in rows.iter_mut().enumerate() {
         let h = index as u64 + FIRST;
-        assert_eq!(row.len(), 13);
+        assert_eq!(row.len(), 14);
+        let probe = row.pop().unwrap();
         assert_eq!(row[0], h);
-        let [restart, prepared, processed, committed] = events[index + 1];
+        let event = events[index + 1];
+        let [restart, prepared, processed, committed, included, blocked, matched] = event.masks;
+        assert_eq!(blocked, probe);
+        let target = if h == LAST { [7, row[1], 7] } else { [0, 0, 0] };
+        assert_eq!([included, blocked, matched], target);
         assert_eq!(restart, if h == cut { 7 } else { 0 });
         assert_eq!([prepared, processed, committed], [row[1], 7, 7]);
         reopened |= restart;
+        if restart != 0 {
+            assert_eq!(rechecked, 0);
+            rechecked = event.rechecked.unwrap();
+        }
         let state = fresh[0].load_at(h).unwrap().unwrap();
         for store in &fresh[1..] {
             assert_eq!(store.load_at(h).unwrap().as_ref(), Some(&state));
@@ -472,6 +648,12 @@ pub(super) async fn run(
             sample.full,
             stake / UNIT,
             stake % UNIT,
+            included,
+            blocked,
+            matched,
+            state.anchor.inbox.last_checkpoint_height,
+            event.floor.unwrap(),
+            rechecked,
         ]);
         parent = state;
     }

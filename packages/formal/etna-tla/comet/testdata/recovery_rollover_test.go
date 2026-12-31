@@ -162,6 +162,87 @@ func (r *rolloverTrace) resume(t *testing.T, st sm.State, reopen bool) {
 	}
 }
 
+func checkRolloverPrepare(t *testing.T, proposer *recoveryPeer, block *types.Block) {
+	t.Helper()
+	prepare := proposer.wire.prepare
+	require.NotNil(t, prepare)
+	require.Empty(t, prepare.Txs)
+	require.Equal(t, proposer.Height, prepare.Height)
+	require.Equal(t, block.Time, prepare.Time)
+	require.Equal(t, proposer.state.NextValidators.Hash(), prepare.NextValidatorsHash)
+	require.Equal(t, []byte(proposer.key.Key.Address), prepare.ProposerAddress)
+	local := prepare.LocalLastCommit
+	require.Zero(t, local.Round)
+	require.Len(t, local.Votes, proposer.state.LastValidators.Size())
+	for j, vote := range local.Votes {
+		require.Equal(t, types.TM2PB.Validator(proposer.state.LastValidators.Validators[j]), vote.Validator)
+		require.Equal(t, cmtproto.BlockIDFlagCommit, vote.BlockIdFlag)
+	}
+}
+
+// The first matching landing is included but not final. Ask only the
+// scheduled proposer to prepare at the limit, without entering a round.
+func (r *rolloverTrace) blockedPrepare(t *testing.T, st sm.State) int64 {
+	t.Helper()
+	address := st.Validators.GetProposer().Address
+	checkParent := func() {
+		t.Helper()
+		for i, n := range r.peers {
+			n.checkLast(r.last[i])
+			require.True(t, st.Equals(n.stored()))
+			require.True(t, st.Equals(n.state))
+			require.Equal(t, cstypes.RoundStepNewHeight, n.Step)
+			require.Zero(t, n.Round)
+			require.Nil(t, n.Proposal)
+			require.Nil(t, n.ProposalBlock)
+			require.Equal(t, address, n.Validators.GetProposer().Address)
+			require.Equal(t, st.LastBlockHeight, n.blockStore.Height())
+			require.Nil(t, n.blockStore.LoadSeenCommit(n.Height))
+			require.Nil(t, n.blockStore.LoadBlockCommit(st.LastBlockHeight))
+			require.Equal(t, r.seen.ToProto(), n.blockStore.LoadSeenCommit(st.LastBlockHeight).ToProto())
+			local := n.LastCommit.MakeExtendedCommit(st.ConsensusParams.ABCI).ToCommit()
+			require.Equal(t, r.seen.ToProto(), local.ToProto())
+		}
+	}
+	echo := func(command string) {
+		t.Helper()
+		for _, n := range r.peers {
+			reply, err := n.wire.Echo(t.Context(), command)
+			require.NoError(t, err)
+			require.Equal(t, "ready", reply.Message)
+		}
+	}
+	checkParent()
+	echo("rollover/include")
+	var bit int64
+	for i, n := range r.peers {
+		if !bytes.Equal(n.key.Key.Address, address) {
+			continue
+		}
+		require.Zero(t, bit)
+		n.app = lateApp{}
+		n.wire.prepare = nil
+		block, err := n.createProposalBlock(t.Context())
+		require.NoError(t, err)
+		require.NotNil(t, block)
+		require.Equal(t, []string{"prepare"}, n.app.calls)
+		checkRolloverPrepare(t, n, block)
+		require.Empty(t, block.Txs)
+		require.Equal(t, st.ChainID, block.ChainID)
+		require.Equal(t, st.LastBlockHeight+1, block.Height)
+		require.Equal(t, address, block.ProposerAddress)
+		require.Equal(t, st.AppHash, []byte(block.AppHash))
+		require.Equal(t, st.Validators.Hash(), []byte(block.ValidatorsHash))
+		require.True(t, st.LastBlockID.Equals(block.LastBlockID))
+		require.Equal(t, r.seen.ToProto(), block.LastCommit.ToProto())
+		bit = 1 << i
+	}
+	require.NotZero(t, bit)
+	checkParent()
+	echo("rollover/final")
+	return bit
+}
+
 func (r *rolloverTrace) propose(t *testing.T, h int64) (int64, types.BlockID) {
 	t.Helper()
 	var proposer *recoveryPeer
@@ -173,6 +254,7 @@ func (r *rolloverTrace) propose(t *testing.T, h int64) (int64, types.BlockID) {
 		require.Equal(t, int32(-1), n.LockedRound)
 		n.prevote, n.precommit = nil, nil
 		n.app = lateApp{}
+		n.wire.prepare = nil
 		n.enterNewRound(h, 0)
 		if bytes.Equal(n.Validators.GetProposer().Address, n.key.Key.Address) {
 			require.Nil(t, proposer)
@@ -183,15 +265,9 @@ func (r *rolloverTrace) propose(t *testing.T, h int64) (int64, types.BlockID) {
 	proposer.app.step(t, proposer.State, "", nil)
 	batch := proposer.queueProposal(-1)
 	id := proposer.Proposal.BlockID
+	checkRolloverPrepare(t, proposer, proposer.ProposalBlock)
 	prepare := proposer.wire.prepare
-	require.Equal(t, h, prepare.Height)
-	require.Equal(t, []byte(proposer.key.Key.Address), prepare.ProposerAddress)
 	local := prepare.LocalLastCommit
-	require.Len(t, local.Votes, proposer.state.LastValidators.Size())
-	for j, vote := range local.Votes {
-		require.Equal(t, types.TM2PB.Validator(proposer.state.LastValidators.Validators[j]), vote.Validator)
-		require.Equal(t, cmtproto.BlockIDFlagCommit, vote.BlockIdFlag)
-	}
 	for _, n := range r.peers {
 		if n != proposer {
 			for _, mi := range batch {
@@ -214,6 +290,7 @@ func (r *rolloverTrace) propose(t *testing.T, h int64) (int64, types.BlockID) {
 		}
 		require.True(t, n.ProposalBlock.HashesTo(id.Hash))
 		require.Len(t, n.ProposalBlock.Txs, 1)
+		require.NotEmpty(t, n.ProposalBlock.Txs[0])
 	}
 	return bit, id
 }
@@ -416,7 +493,7 @@ func TestEtnaRecoveryRollover(t *testing.T) {
 	var in rolloverInput
 	require.NoError(t, json.Unmarshal(data, &in))
 	require.Contains(t, []int64{0, 1, 2, 3, 4}, in.Mode)
-	require.Contains(t, []int64{0, 126, 127, 128, 129, 130}, in.Cut)
+	require.Contains(t, []int64{0, 126, 127, 128, 129, 130, 131}, in.Cut)
 	r := in.start(t)
 	st := r.peers[0].state
 	states := []sm.State{st}
@@ -424,8 +501,16 @@ func TestEtnaRecoveryRollover(t *testing.T) {
 		r.resume(t, st, true)
 	}
 	var rows [][]int64
-	for h := st.InitialHeight; h < st.InitialHeight+4; h++ {
+	const successor = rolloverCheckpoint + 5
+	for h := st.InitialHeight; h <= successor; h++ {
+		var blocked int64
+		if h == successor {
+			blocked = r.blockedPrepare(t, st)
+		}
 		proposer, id := r.propose(t, h)
+		if h == successor {
+			require.Equal(t, blocked, proposer)
+		}
 		signers := r.roster(t, st.Validators)
 		pv, exactPV := r.relay(t, cmtproto.PrevoteType, id)
 		pc, exactPC := r.relay(t, cmtproto.PrecommitType, id)
@@ -438,7 +523,7 @@ func TestEtnaRecoveryRollover(t *testing.T) {
 			restarted = 1
 		}
 		rows = append(rows, []int64{h, proposer, signers, pv, pc, applied, r.roster(t, st.Validators),
-			r.roster(t, st.NextValidators), seen, confirmed, restarted, exactPV, exactPC})
+			r.roster(t, st.NextValidators), seen, confirmed, restarted, exactPV, exactPC, blocked})
 	}
 	r.readback(t, states)
 	result, err := json.Marshal(rows)

@@ -601,34 +601,45 @@ and advances its synthetic tag before the next reader starts.
 
 ### From an old lock to the first two committee changes
 
-The [four-block comparison](TLA.md#who-signs-the-first-four-blocks-after-recovery)
-continues six of the earlier G0 histories through the first G1 votes.
-It uses `7de6b358ee` and `c1f07d3a0c`. The
-staking contract, SPEC sections 3, 4.2, 4.3 and 8.4 and the ABCI app
+The [five-block comparison](TLA.md#who-signs-after-recovery-and-the-first-landing)
+continues six of the earlier G0 histories through the first G1 landing.
+It uses `7de6b358ee` and `f319e70cf9`. The
+staking contract, SPEC sections 3, 4.2, 4.3, 8.4 and 9 and the ABCI app
 logic match across them. The socket server and launcher differ. The
 comparison runs the server and uses local signing without the launcher.
 
 For each revision the [driver](alignment/recovery_rollover.py) compares
-180 histories in each direction. The 720 observations per direction
+210 histories in each direction. The 1,050 observations per direction
 count only the new blocks, after matching the earlier history through
-startup. TLC must reject 6,516 altered histories. These include 36
-swaps of the signers and votes at 129 and 130 that preserve total power.
+startup. TLC must reject 10,892 altered histories. These include 42
+swaps of the signers and votes at 129 and 130 that preserve total power
+and 140 histories that assign 131 to A alone as queued on G0.
 
-| Input              | Choices | What distinguishes the outcomes                                            |
-| ------------------ | ------: | -------------------------------------------------------------------------- |
-| Discarded L1 child |       2 | The old child names G0 or G1. Its replacement names G1.                    |
-| Old G0 heads       |       3 | No node, B and C, or all three have committed 129.                         |
-| Staking history    |       5 | Stay on fallback, switch to either pair, wait one block or change pairs.   |
-| Reopen after       |       6 | Run continuously, reopen after InitChain or after any of the four commits. |
+| Input              | Choices | What distinguishes the outcomes                                          |
+| ------------------ | ------: | ------------------------------------------------------------------------ |
+| Discarded L1 child |       2 | The old child names G0 or G1. Its replacement names G1.                  |
+| Old G0 heads       |       3 | No node, B and C, or all three have committed 129.                       |
+| Staking history    |       5 | Stay on fallback, switch to either pair, wait one block or change pairs. |
+| Reopen after       |       7 | Run continuously, reopen after InitChain or after a commit at 127–131.   |
 
-The [staking fixture](alignment/RolloverTrace.t.sol) exports 50 snapshots
+The [staking fixture](alignment/RolloverTrace.t.sol) exports 55 snapshots
 per revision from the two branches at checkpoint 126. The mock EL
 serves these words. [ABCI](alignment/recovery_rollover.rs) selects the
 sets. [CometBFT](comet/testdata/recovery_rollover_test.go) supplies the
-votes and saves the commits. In the change from AC to BC, the first
-pair's signatures are confirmed by 130. The second pair's signatures
-are still a seen commit. The controlled schedule includes every
-eligible signature and only clean, coordinated restarts.
+votes and saves the commits. In the change from AC to BC, 130 confirms
+AC's signatures and 131 confirms BC's. The controlled schedule includes
+every eligible signature and only clean, coordinated restarts.
+
+At 131 the proposer first makes an unsigned call with 127 included
+on mock L1 but still awaiting finality. This call leaves all three
+committed states at 130. The driver then finalizes the landing and
+checks the two hashes at each node before starting the round. After
+131 commits, every app retains 127 through 131. In 30 histories the apps
+then reopen and authenticate the record at 127 from a fresh L1 read.
+In 150 histories the apps restart earlier and authenticate 126. The
+other 30 run without an app restart. The comparison assumes successful
+storage and scheduled finality. It does not cover a signed
+empty proposal, a crash during cleanup or confirmation of 131 by 132.
 
 ### Native worker restarts
 
@@ -741,7 +752,7 @@ CI checks the clean export first. It then removes each history and
 each observation in turn and requires the validator to reject the
 result. For a consecutive, one-based `step` column, CI also repeats
 each nonterminal deletion with the remaining steps renumbered.
-The 52 exports exercise 2,400 history deletions, 24,651 row deletions and
+The 52 exports exercise 2,430 history deletions, 24,981 row deletions and
 17,185 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
@@ -781,7 +792,7 @@ or a different violation fails the check.
 | RecoveryRoundsTrace   |      29 | Lose the lock at the change of round         | `RoundOrder`       |
 | RecoveryFreshTrace    |      34 | Discard an earlier decision on a new round   | `FreshOrder`       |
 | RecoveryConfirmTrace  |      18 | Substitute a later prevote for the precommit | `ConfirmOrder`     |
-| RecoveryRolloverTrace |      27 | Reject a candidate exactly at the minimum    | `RolloverOrder`    |
+| RecoveryRolloverTrace |      40 | Acknowledge Commit before pruning            | `RolloverOrder`    |
 | PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace         |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -804,14 +815,14 @@ or a different violation fails the check.
 | LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 545 changes exercise 50 projections. The 52 baseline runs include
+These 558 changes exercise 50 projections. The 52 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 121 additional progress checks. Twenty-nine remove weak fairness
-across 27 trace modules, including both replay policies. The other 92 keep
+There are 128 additional progress checks. Twenty-nine remove weak fairness
+across 27 trace modules, including both replay policies. The other 99 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -850,8 +861,9 @@ omit the rebuild, prevotes, decision, second round change, last parts,
 last poll or G1 commit.
 Five successor probes stop proposal creation, assembly, relay, saving
 the child or reopening the stores.
-Seven probes stop the new generation during restore, proposal, prevote
-completion, partial or full precommit delivery, finalization or commit.
+Fourteen probes stop the new generation during restore, trust recheck, proposal, prevote
+completion, partial or full precommit delivery, finalization, app save,
+pruning, commit, inclusion, the unsigned probe, L1 finality or the record read.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

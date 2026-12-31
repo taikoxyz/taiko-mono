@@ -86,7 +86,11 @@ async fn prefix(
     let minimum = if history.is_some() { G0_MINIMUM } else { 1 };
     let landed =
         InboxStorage { min_total_stake: U256::from(minimum), ..landed(&app, fx, start + 3) };
-    insert(app.l1(), fx, 68, &landed, start + 1, None);
+    let words = checkpoint_words(&app, &landed, start);
+    app.l1().insert_block(
+        l1_header(68, Fixture::l1_timestamp(68)),
+        inbox_words_state(app.params.inbox, words),
+    );
     app.l1().set_finalized(68);
     app
 }
@@ -143,6 +147,20 @@ struct Peer {
     child: Option<recovery_confirm::Child>,
 }
 
+// Keep the earlier landing at 124 even after the app prunes its G0
+// state. The original L1 proof remains available at block 66.
+fn checkpoint_words(app: &Node, facts: &InboxStorage, start: u64) -> Vec<(B256, U256)> {
+    let mut words = facts.slots();
+    words.push((inbox::landing_record_slots(start + 3)[0], U256::from(start + 1)));
+    if start == SWITCH {
+        let slots = inbox::landing_record_slots(start + 1);
+        let prior = app.l1().state().states[&66].witness(app.params.inbox, &slots);
+        assert_eq!(prior.storage[0].value, U256::from(start));
+        words.extend(prior.storage.into_iter().map(|item| (item.slot, item.value)));
+    }
+    words
+}
+
 fn child(app: &Node, fx: &Fixture, generation: u64, branch: Option<u8>) -> RawL1Header {
     let start = fx.genesis.genesis_height;
     let checkpoint = start + 3;
@@ -156,8 +174,7 @@ fn child(app: &Node, fx: &Fixture, generation: u64, branch: Option<u8>) -> RawL1
     if generation == 1 {
         facts.fallback_keys_hash = fx.fallback_keys.hash();
     }
-    let mut words = facts.slots();
-    words.push((inbox::landing_record_slots(checkpoint)[0], U256::from(start + 1)));
+    let mut words = checkpoint_words(app, &facts, start);
     if generation == 1 {
         generation::mark_recovery(&mut words, checkpoint, 69, fx.fallback_keys.hash());
     }
@@ -967,12 +984,12 @@ async fn rollover() {
             .collect::<BTreeMap<_, _>>()
     };
     let old_words = load("g0-words.json", 124..=129);
-    let new_words = load("g1-words.json", 127..=130);
+    let new_words = load("g1-words.json", 127..=131);
     let mut native = Vec::new();
     for old in 0..=1 {
         for branch in 0..=2 {
             for mode in 0..=4 {
-                for cut in [0, 126, 127, 128, 129, 130] {
+                for cut in [0, 126, 127, 128, 129, 130, 131] {
                     native.push(vec![old, branch, mode, cut]);
                 }
             }
@@ -980,7 +997,7 @@ async fn rollover() {
     }
     for input in schedules(native) {
         let key @ [old, branch, mode, cut]: [u64; 4] = input.try_into().unwrap();
-        assert!(old <= 1 && mode <= 4 && matches!(cut, 0 | 126..=130));
+        assert!(old <= 1 && mode <= 4 && matches!(cut, 0 | 126..=131));
         let plan: &[u64] = match branch {
             0 => &[3, 0, 0, 1, 0, 2], // A still holds the original lock.
             1 => &[3, 1, 8, 10, 2],   // Only B and C have the deciding block.

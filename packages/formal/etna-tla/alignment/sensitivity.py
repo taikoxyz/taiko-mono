@@ -198,6 +198,10 @@ SUITES = {
         ("carry a pending G0 update", "Advance(first,Fallback)", 'Advance(first,Outstanding["B"])'),
         ("reset the live committee on restart", "!.live = s.disk", "!.live = Genesis"),
         ("reopen only A", "!.reopened = Peers", '!.reopened = {"A"}'),
+        ("reuse the recovery record after pruning", "!.rechecked = s.finalized", "!.rechecked = G1.start"),
+        ("trust the head on restart", "!.rechecked = s.finalized", "!.rechecked = s.disk.h"),
+        ("trust the restored file before the L1 read", '!.phase = "recheck", !.live = s.disk',
+         '!.phase = "recheck", !.live = s.disk, !.rechecked = s.finalized'),
         ("lose the restart marker", "!.restarted = TRUE", "!.restarted = FALSE"),
         ("drop C from the priority tie", "Tie == Power(2,3,1)", "Tie == Power(1,2,3)"),
         ("prepare with a different proposer", "!.prepared = cur.proposer", "!.prepared = 2"),
@@ -218,11 +222,23 @@ SUITES = {
         ("skip the intermediate ABCI set", "!.appNext = s.live.app", "!.appNext = s.live.current.power"),
         ("promote one height early", "Image(H,prior,next", "Image(H,next,next"),
         ("do not advance priorities", "next == Advance(prior,s.pending)", "next == StartSet(s.pending)"),
-        ("lose the latest seen commit", "next,s.commits,s.pending", "next,{},s.pending"),
+        ("lose the latest seen commit", "next,s.commits,s.stored.app", "next,{},s.stored.app"),
         ("confirm the current signers", "!.confirmed = s.live.seen", "!.confirmed = Eligible(cur.power)"),
         ("skip one Comet store", "!.applied = Peers", r'!.applied = Peers \ {"B"}'),
         ("skip one ABCI Commit", "!.committed = Peers", r'!.committed = Peers \ {"A"}'),
         ("overwrite G0 on commit", "!.disk = saved", "!.disk = saved, !.archive = <<0,0,0,0,0>>"),
+        ("skip inclusion on B", "!.included = Peers", r'!.included = Peers \ {"B"}'),
+        ("release on inclusion", "LET ready == H <= Anchor + Limit", "LET ready == H <= Landing + Limit"),
+        ("keep the previous finalized height", "!.finalized = Landing", "!.finalized = G1.start"),
+        ("check only one landing record", "!.matched = Peers", '!.matched = {"A"}'),
+        ("sign 131 with the old queued set", "cur == s.live.current",
+         r'cur == IF H = 131 /\ branch # 0 THEN StartSet(Outstanding["B"]) ELSE s.live.current'),
+        ("save the old checkpoint", "s.pending,s.anchor)", "s.pending,s.live.checkpoint)"),
+        ("prune when finality changes", "!.finalized = Landing]", "!.finalized = Landing, !.floor = Landing]"),
+        ("skip the durable app write", "!.stored = Stored(H,s.pending,s.anchor)", "!.stored = @"),
+        ("acknowledge the app commit before pruning", "!.stored = Stored(H,s.pending,s.anchor)]",
+         "!.stored = Stored(H,s.pending,s.anchor), !.committed = IF H = 131 THEN Peers ELSE {}]"),
+        ("leave the old floor after pruning", "!.floor = s.stored.checkpoint", "!.floor = @"),
     )),
     "RecoveryConfirmTrace": ("RecoveryConfirm", "ConfirmOrder", (
         ("count queued nil in seen", "route # 5 THEN signed", "TRUE THEN signed"),
@@ -981,10 +997,12 @@ FAIRNESS = {
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
     if module == "RecoveryRolloverTrace":
-        for phase, action in (("restore", "Reopen"), ("offer", "Propose"),
+        for phase, action in (("restore", "Reopen"), ("recheck", "Recheck"),
+                              ("include", "Include"), ("probe", "Probe"),
+                              ("finality", "FinalizeLanding"), ("read", "ReadLanding"), ("offer", "Propose"),
                               ("fullPV", "CompletePrevote"), ("partialPC", "PartialPrecommit"),
                               ("fullPC", "CompletePrecommit"), ("apply", "Finalize"),
-                              ("commit", "Commit")):
+                              ("save", "SaveApp"), ("prune", "Prune"), ("commit", "Commit")):
             yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
     if module == "RecoveryConfirmTrace":
         yield "never start Propose", "n = 3 -> s' =", "n = 3 -> FALSE /\\ s' ="

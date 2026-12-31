@@ -11,11 +11,13 @@ from check import changed
 
 
 def sample(key):
-    return tuple(rollover.Row(*key, 6, 37, 1, 1, 1, h, 4, 21, 7, 7, 7, 21, 21, 7,
+    return tuple(rollover.Row(*key, 6, 37, 1, 1, 1, h, actor, 21, 7, 7, 7, 21, 21, 7,
                               0 if h == 127 else 7, int(h == key[3]), 3, 3,
-                              7 if 126 <= key[3] <= h else 0, 4, 7, 7, 21, 21, 1,
-                              h, min(h, 128), 0, 0)
-                 for h in range(127, 131))
+                              7 if 126 <= key[3] <= h else 0, actor, 7, 7, 21, 21, 1,
+                              h, min(h, 128), 0, 0,
+                              *((7, actor, 7, 127, 127) if h == 131 else (0, 0, 0, 126, 126)),
+                              0 if not 126 <= key[3] <= h else 127 if key[3] == 131 else 126)
+                 for h, actor in enumerate((4, 1, 2, 4, 1), 127))
 
 
 def prefix(key):
@@ -34,7 +36,7 @@ class Rollover(unittest.TestCase):
         self.parents = {k[:2]: prefix(k) for k in self.logs}
 
     def test_full_schedule_and_order(self):
-        expected = set(product((0, 1), range(3), range(5), (0, 126, 127, 128, 129, 130)))
+        expected = set(product((0, 1), range(3), range(5), (0, 126, 127, 128, 129, 130, 131)))
         self.assertEqual(set(self.logs), expected)
         self.assertEqual(rollover.index(self.logs.values()), self.logs)
         rows = self.logs[0, 1, 3, 128]
@@ -66,7 +68,10 @@ class Rollover(unittest.TestCase):
                             (0, "exact_pc"), (1, "reopened"), (1, "saved"),
                             (2, "signers"), (2, "after"), (2, "processed"),
                             (1, "units"), (1, "remainder"), (1, "full"),
-                            (3, "confirmed"), (3, "source"), (3, "full"), (3, "stamp")):
+                            (3, "confirmed"), (3, "source"), (3, "full"), (3, "stamp"),
+                            (4, "included"), (4, "blocked"), (4, "matched"), (4, "checkpoint"),
+                            (4, "floor"), (4, "signers"), (4, "confirmed"), (4, "prepared"),
+                            (4, "rechecked"), (4, "restarted"), (4, "reopened")):
             with self.subTest(slot=slot, field=field):
                 self.assertIn(changed(rows, slot, **{field: getattr(rows[slot], field) ^ 1}), controls)
 
@@ -90,13 +95,47 @@ class Rollover(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 rollover.check_join({**logs, k: broken}, parents)
 
+    def test_successor_requires_a_wait_a_matching_landing_and_the_previous_votes(self):
+        k = (0, 1, 0, 130)
+        rows = self.logs[k]
+        parents = {k[:2]: changed(self.parents[k[:2]], -1, generation=1, halted=7, ready=7,
+                                  disk=42, applied=6, el45=6, prevote_two_x=1)}
+        rollover.check_join({k: rows}, parents)
+        for i, fields in ((3, dict(checkpoint=127)), (3, dict(floor=127)), (3, dict(blocked=4)),
+                          (4, dict(included=3)), (4, dict(blocked=0)), (4, dict(blocked=4)),
+                          (4, dict(matched=6)), (4, dict(checkpoint=126)), (4, dict(floor=126)),
+                          (4, dict(confirmed=1)), (4, dict(signers=1))):
+            with self.subTest(i=i, fields=fields), self.assertRaises(SystemExit):
+                rollover.check_join({k: changed(rows, i, **fields)}, parents)
+
+    def test_reopen_after_pruning_checks_a_different_record(self):
+        key = (0, 1, 0, 131)
+        parents = {key[:2]: changed(self.parents[key[:2]], -1, generation=1, halted=7, ready=7,
+                                    disk=42, applied=6, el45=6, prevote_two_x=1)}
+        runs = {k: rows for k, rows in self.logs.items() if k[:3] == key[:3]}
+        rollover.check_join(runs, parents)
+        for cut, at in ((0, 0), (126, 126), (130, 126), (131, 127)):
+            k = (*key[:3], cut)
+            rows = runs[k]
+            self.assertEqual(rows[-1].rechecked, at)
+            for bad in {0, 126, 127, 131} - {at}:
+                with self.subTest(cut=cut, bad=bad), self.assertRaises(SystemExit):
+                    rollover.check_join({k: changed(rows, 4, rechecked=bad)}, parents)
+        for slot in (0, 1, 2, 3):
+            with self.assertRaises(SystemExit):
+                rollover.check_join({key: changed(runs[key], slot, rechecked=127)}, parents)
+
     def test_equal_total_power_cannot_hide_different_keys(self):
         k = (1, 2, 4, 129)
         rows = changed(self.logs[k], 2, signers=33, prevotes=5, precommits=5, seen=5)
         rows = changed(rows, 3, signers=36, prevotes=6, precommits=6, seen=6, confirmed=5)
+        rows = changed(rows, 4, signers=36, prevotes=6, precommits=6, seen=6, confirmed=6)
         swapped = changed(rows, 2, signers=36, prevotes=6, precommits=6, seen=6)
         swapped = changed(swapped, 3, signers=33, prevotes=5, precommits=5, seen=5)
-        self.assertIn(swapped, list(rollover.controls({k: rows})))
+        controls = list(rollover.controls({k: rows}))
+        self.assertIn(swapped, controls)
+        self.assertIn(changed(rows, 4, signers=1, prevotes=1, precommits=1, seen=1,
+                              proposer=1, prepared=1), controls)
 
     def test_forge_timeseries_keep_both_branches_at_reused_heights(self):
         base = "0x" + "ab" * 32
@@ -107,13 +146,14 @@ class Rollover(unittest.TestCase):
                 "decoded_logs": [
                     *(f"G0 {mode} {h} 1 {124 if h < 128 else 128} {base} {data}"
                       for h in range(124, 130)),
-                    *(f"G1 {mode} {h} 1 {min(h, 128)} {base} {data}" for h in range(127, 131)),
+                    *(f"G1 {mode} {h} 1 {min(h, 128)} {base} {data}" for h in range(127, 132)),
                 ],
             } for mode in range(5)
         }
         old, new = rollover.snapshots(tests)
         self.assertEqual([rows[3][:4] for rows in old], [(i, 127, 1, 124) for i in range(5)])
         self.assertEqual([rows[0][:4] for rows in new], [(i, 127, 1, 127) for i in range(5)])
+        self.assertEqual([rows[-1][:4] for rows in new], [(i, 131, 1, 128) for i in range(5)])
         last = tests.pop("test_rollover4()")
         with self.assertRaises(SystemExit):
             rollover.snapshots(tests)

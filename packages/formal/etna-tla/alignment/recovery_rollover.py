@@ -1,4 +1,4 @@
-"""Continue three halted G0 histories through real G1 votes and two committee updates."""
+"""Follow G1 votes through two committee changes and the first wait for settlement."""
 
 import argparse
 import json
@@ -21,14 +21,14 @@ SCENARIO = "RecoveryRollover"
 Row = namedtuple("Row", "old branch mode cut heads129 old_a old_b old_c pv2 height proposer signers "
                         "prevotes precommits applied saved future seen confirmed restarted "
                         "exact_pv exact_pc reopened prepared processed committed app_next after source "
-                        "stamp full units remainder")
-GRID = set(product(range(2), range(3), range(5), (0, 126, 127, 128, 129, 130)))
+                        "stamp full units remainder included blocked matched checkpoint floor rechecked")
+GRID = set(product(range(2), range(3), range(5), (0, 126, 127, 128, 129, 130, 131)))
 
 
 def index(histories):
     logs = index_inputs(histories, GRID, inputs=lambda row: row[:4])
     for key, rows in logs.items():
-        if tuple(r.height for r in rows) != (127, 128, 129, 130):
+        if tuple(r.height for r in rows) != (127, 128, 129, 130, 131):
             raise SystemExit(f"Incomplete G1 history for {key}")
     return logs
 
@@ -54,10 +54,10 @@ def snapshots(tests):
         raise SystemExit("Unexpected staking history grid")
     for test in tests.values():
         labels = [line.split()[0] for line in test["decoded_logs"] if line.startswith(("G0 ", "G1 "))]
-        if labels != ["G0"] * 6 + ["G1"] * 4:
+        if labels != ["G0"] * 6 + ["G1"] * 5:
             raise SystemExit("Unexpected generation order in the staking history")
     return (observations(tests, modes, range(124, 130), "rollover", label="G0"),
-            observations(tests, modes, range(127, 131), "rollover", label="G1"))
+            observations(tests, modes, range(127, 132), "rollover", label="G1"))
 
 
 def stake_inputs(work, client):
@@ -103,8 +103,17 @@ def check_join(logs, parents):
         for i, r in enumerate(rows):
             if r[4:9] != (last.el45, *future, pv2):
                 raise SystemExit(f"Stale handoff evidence at {key}, height {r.height}")
-            if (r.restarted, r.reopened) != (int(cut == r.height), 7 if 126 <= cut <= r.height else 0):
+            reopened = 126 <= cut <= r.height
+            record = 127 if cut == 131 else 126
+            if (r.restarted, r.reopened, r.rechecked) != (
+                    int(cut == r.height), 7 if reopened else 0, record if reopened else 0):
                 raise SystemExit(f"Wrong restart boundary at {key}, height {r.height}")
+            # Only the fifth height needs the new checkpoint. The first
+            # prepare at that height is unsigned and cannot move the floor.
+            landing = (7, r.proposer, 7, 127, 127) if r.height == 131 else (0, 0, 0, 126, 126)
+            actual = (r.included, r.blocked, r.matched, r.checkpoint, r.floor)
+            if r.proposer not in (1, 2, 4) or actual != landing:
+                raise SystemExit(f"Wrong settlement boundary at {key}, height {r.height}")
             if (r.prepared, r.processed, r.committed, r.app_next, r.after) != (
                     r.proposer, 7, r.applied, r.saved, r.future):
                 raise SystemExit(f"ABCI and Comet disagree at {key}, height {r.height}")
@@ -112,7 +121,7 @@ def check_join(logs, parents):
                     rows[i - 1].seen if i else 0, rows[i - 1].saved if i else 21,
                     rows[i - 1].future if i else 21):
                 raise SystemExit(f"Broken G1 successor at {key}, height {r.height}")
-        same = tuple(r._replace(restarted=0, reopened=0)[9:] for r in rows)
+        same = tuple(r._replace(restarted=0, reopened=0, rechecked=0)[9:] for r in rows)
         if reference.setdefault(mode, same) != same:
             raise SystemExit(f"Different G1 votes or stores for mode {mode} at {key}")
 
@@ -124,7 +133,9 @@ def controls(logs):
             (0, "heads129 old_a old_b old_c pv2 proposer prepared exact_pv exact_pc prevotes precommits"),
             (1, "saved future restarted reopened app_next committed full units remainder"),
             (2, "signers exact_pv exact_pc processed seen applied after"),
-            (3, "confirmed source signers prevotes precommits reopened stamp full"),
+            (3, "confirmed source signers prevotes precommits reopened stamp full checkpoint floor"),
+            (4, "included blocked matched checkpoint floor signers confirmed prepared seen future "
+                "restarted reopened rechecked"),
         ):
             for field in fields.split():
                 yield changed(rows, slot, **{field: getattr(rows[slot], field) ^ 1})
@@ -134,7 +145,11 @@ def controls(logs):
             yield rows[:2] + tuple(
                 r._replace(signers=other.signers, prevotes=other.prevotes,
                            precommits=other.precommits, seen=other.seen)
-                for r, other in zip(rows[2:], rows[:1:-1]))
+                for r, other in zip(rows[2:4], rows[3:1:-1])) + rows[4:]
+        if rows[0].heads129:
+            # G0 validators that committed 129 had queued only A for 131.
+            yield changed(rows, 4, signers=1, prevotes=1, precommits=1, seen=1,
+                          proposer=1, prepared=1)
 
 
 def main():
