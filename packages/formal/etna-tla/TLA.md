@@ -2104,6 +2104,197 @@ CometBFT between steps 11 and 12 or check the recovery authorization nonce
 against a contract. See the [first-block restart limitation](#recovery-with-a-live-launcher-and-three-peers)
 and the separate [Inbox comparison](#from-a-block-prevote-to-local-commit-and-settlement).
 
+#### Can a lock survive a change of round?
+
+Yes. Compare **`0 4 4 4 1 6`** in the first command with **`0 1 4 6 0`**
+in the second. Both start from checkpoint 42 and local height 44.
+Both replace the unfinalized child of L1 block 68. G1 becomes final
+after step 6. A holds the lock on X and misses the round-one proposal.
+C receives A's round-zero prevote before proposing in the first run.
+In the second it sees no proof of a prior quorum. The runs also vary
+when B learns about the proposal and which votes each peer receives.
+
+```sh
+python3 alignment/recovery_rounds.py "$TLA2TOOLS_JAR" --traces
+python3 alignment/recovery_fresh.py "$TLA2TOOLS_JAR" --traces
+```
+
+The [round model](alignment/RecoveryRoundsTrace.tla) gives A, B and C
+powers 1, 1 and 2. Either pair containing C has 3/4 of the power.
+The identity masks use bits 1, 2 and 4. For example, 5 means A and C.
+Stopped validators keep their weight. Votes already sent can still arrive.
+
+| Step | C receives the old vote                                                                 | C misses the old vote                                             |
+| ---: | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+|    1 | A and C prevote X. B times out and prevotes nil.                                        | Same                                                              |
+|    2 | A locks and precommits X. B and C each see mixed prevotes and precommit nil on timeout. | Same                                                              |
+|    4 | C has the old quorum and reproposes X with `POLRound=0`.                                | C builds Y with `POLRound=-1`.                                    |
+|    6 | B learns the old quorum and prevotes X. A prevotes X on timeout.                        | B and C prevote Y. A still prevotes X.                            |
+|    8 | A relocks X at round 1. Its `ValidRound` stays at 0.                                    | The B+C quorum releases A's lock. A lacks Y and waits.            |
+|   10 | All three commit X.                                                                     | B and C commit Y. A signs nil, sees their quorum and waits for Y. |
+
+The [stock proposer](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1246-L1275)
+can reuse X without a second `PrepareProposal`. C still calls `ProcessProposal`
+again, with the same Comet ID and execution payload. B needs evidence of
+the earlier prevote quorum before it processes X. A
+[prevotes its lock](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1384-L1391)
+without a second judgment. [CONS-3.4-12](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L118)
+keeps the proposal's freshness test independent of a newer finalized L1 head.
+
+The [six inputs](alignment/recovery_rounds.py) are the discarded child's
+generation, three poll positions, the delivery route and the confirmation
+cutoff. Positions 0–4 poll after steps 2, 4, 6, 8 and 10 respectively.
+The control `5 5 5` retains G0 and polls after step 10. Route 0 delivers
+X to A. Route 1 lets A's proposal timer expire. Confirmation follows
+the named even step and precedes the next poll. The [Go fixture](comet/testdata/recovery_rounds_test.go)
+samples the ballot again at each L1 command. The [ABCI fixture](alignment/recovery_quorum.rs)
+checks the number of commands and the finalized L1 pin at each judgment.
+Before either round-one relay, a separate [vote set](comet/testdata/recovery_quorum_test.go)
+collects all signed votes of that type, even if the senders have stopped.
+It verifies any block commit with the validators for height 45. No node
+receives this combined commit. Each live recipient handles individual
+votes and stops receiving them when it decides.
+
+#### What if C never receives the old prevote?
+
+The [fresh proposal model](alignment/RecoveryFreshTrace.tla) takes the
+discarded and selected generations, a delivery route, the confirmation
+cutoff and a stop flag. With **`0 1 4 2 0`**, C sees G1 before building.
+It returns an empty proposal and keeps the pause reason `superseded`.
+B reports `placeholder_proposal`. A still prevotes X. The other two
+prevote nil, all three precommit nil and nobody applies 45.
+The [status reason](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/mod.rs#L416-L432)
+can be present while the worker is live and has no fatal evidence.
+The later trust poll records the durable halt.
+
+With the cutoff back at 6 the new proposal Y carries the earlier G0
+anchor. Compare the [delivery routes](comet/testdata/recovery_fresh_test.go)
+with `stop=0`. The table records A's round-one precommit and its own
+`SeenCommit` entry for Y.
+
+| Route | When A receives Y                                           | A signs | A's entry | A applies at step |
+| ----: | ----------------------------------------------------------- | ------- | --------- | ----------------: |
+|     0 | Full proposal before the prevote                            | Y       | Commit    |                10 |
+|     1 | Full proposal during the prevote wait                       | Y       | Commit    |                10 |
+|     2 | Full proposal after the nil precommit                       | Nil     | Nil       |                10 |
+|     3 | Proposal header at 12 and parts at 13                       | Nil     | Nil       |                13 |
+|     4 | Parts alone at 13                                           | Nil     | Nil       |                13 |
+|     5 | Precommit quorum before the wait expires, parts alone at 13 | Nil     | Absent    |                13 |
+
+On route 5 the quorum makes A sign nil. The fixture holds that vote
+outside A's local vote set. FilePV records the signature even though
+the saved commit omits it. The B+C signatures suffice on every route.
+On routes 3–5 the [commit step](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1662-L1724)
+waits for the matching block. A proposal header alone leaves A at 44.
+On routes 3–6 the last input can be 1 to release A's trust poll at step 11.
+If G1 is final, A stops at 44 and receives no more parts. All other
+workers poll at 14. Stopped workers retain their last observation.
+
+Whenever A applies Y it has only judged X. With anchor 68 the empty
+mock builder gives X and Y the same execution block hash. With a new
+G0 anchor at 69 the execution hash changes. The [ABCI fixture](alignment/recovery_quorum.rs)
+checks both hashes at C. The Comet proposal hash changes in either
+case, so A has no cached verdict for Y.
+[FinalizeBlock](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L65-L87)
+validates Y cold and submits it to the EL before changing fork choice.
+B and C use cached verdicts. All three wait for `Commit` to advance
+the ABCI store. The [driver](alignment/recovery_fresh.py) compares
+CometBFT's saved height with a separate read of each live ABCI store.
+
+#### Which round does A commit after signing again?
+
+Run `alignment/recovery_fresh.py` as above and compare **`0 1 8 10 0`**
+with **`0 1 8 10 2`**. Both end round zero with A locked on X. In
+round one the B+C prevotes for Y release the lock. A still has X as
+its last valid block and lacks Y's parts. A signs a nil precommit.
+
+1. At step 10 B and C commit Y. A holds its own nil and C's vote for Y.
+   Their combined power is 3/4, but Y has only 2/4 at A. This
+   [starts a timer](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1601-L1631)
+   (`mixed_wait=1`). L1 then confirms G1. Neither run polls at step 11.
+2. At step 12 the timer expires. A is the proposer for round two.
+   It reuses X with `POLRound=0`, processes X again and prevotes X.
+   B's delayed round-one precommit then completes the quorum for Y.
+   The [consensus state](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1633-L1688)
+   now has `Round=2`, `CommitRound=1` and no assembled block.
+3. At step 13 the first run delivers the round-one parts. A validates Y
+   cold and commits it. Its saved commit has B and C for Y and A nil.
+   The second run polls before the parts (`stop=2`). A stops at 44
+   with its round-two prevote for X still in FilePV. All remaining
+   workers poll at 14.
+
+The [fixture](comet/testdata/recovery_fresh_test.go) controls delivery
+across queues and preserves the order of local messages. For the same
+cutoff and `stop=0`, compare the last FilePV signature at A with the
+round that actually decides height 45.
+
+| Route | Event before B's precommit arrives                     | A's last signature     | A's saved commit |
+| ----: | ------------------------------------------------------ | ---------------------- | ---------------- |
+|     6 | A signs the proposal and holds its own messages        | Round 2 proposal for X | Round 1 for Y    |
+|     7 | Timeout after the proposal header and before the parts | Round 2 nil prevote    | Round 1 for Y    |
+|     8 | A processes the complete proposal                      | Round 2 prevote for X  | Round 1 for Y    |
+
+On route 7 the signed nil waits behind the queued parts. At receipt
+the prevote step has already started, so A skips the second judgment
+of X. The trace records `entered_two`, `prevoted_two` and `prevote_two_x`
+separately. None of the three routes produces a second decision.
+Stopping before the timer fires has the same prefix on all three
+routes, so only route 6 includes that early stop.
+
+The two models schedule stock timeout events and delayed messages.
+They use local signers, a mock L1 and a mock EL. No finalized L1
+block changes. The G1 suffix repeats the [four restart steps](#when-does-the-el-replace-the-old-suffix)
+after step 11 or 14 and checks the old EL heads against the single-round
+comparison. Progress assumes the scheduled events occur, including a
+supplied first G1 decision. These histories give no wall-clock bound.
+
+#### Which vote does the successor confirm?
+
+Run `python3 alignment/recovery_confirm.py "$TLA2TOOLS_JAR" --traces`.
+The [driver](alignment/recovery_confirm.py) first compares all 14
+observations of the G0 prefix with the fresh proposal model. Then
+the [successor model](alignment/RecoveryConfirmTrace.tla) starts at
+`NewHeight`. Its four inputs are the discarded generation, the route,
+the cutoff and when A's precommit for 45 reaches C. C proposes 46.
+
+For **`1 5 2 1`**, all three saved `SeenCommit` records for 45 show
+A absent. At `NewHeight` A handles its own queued nil vote. Its live
+`LastCommit` now contains the signature. The [stock vote selector](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/reactor.go#L940-L953)
+chooses it using the votes that C already has. The fixture controls
+when the chosen vote arrives and skips the network transport.
+
+At step 2 C [accepts the late nil](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L2189-L2226).
+Step 3 includes `PrepareProposal`, [block creation](https://github.com/cometbft/cometbft/blob/v0.40.1/state/execution.go#L148-L183)
+and proposal signing. At step 5 C first reads the embedded commit after
+reassembling the block from its own queued messages.
+At step 8 all three nodes save that same commit for 45 with block 46.
+At step 9 the [reopened databases](comet/testdata/recovery_confirm_test.go)
+still contain each original `SeenCommit`. Block 46 has its own seen
+commit and no successor yet.
+
+| Route | A's round-one precommit | A's local entry | Never reaches C (0) | At NewHeight (1) | After Propose begins (2) |
+| ----: | ----------------------- | --------------- | ------------------- | ---------------- | ------------------------ |
+|     0 | Y                       | Commit          | Absent              | Commit           | Absent                   |
+|     4 | Nil                     | Nil             | Absent              | Nil              | Absent                   |
+|     5 | Nil                     | Absent          | Absent              | Nil              | Absent                   |
+|  7, 8 | Nil                     | Nil             | Absent              | Nil              | Absent                   |
+
+Compare **`1 4 10 1`**, **`1 7 10 1`** and **`1 8 10 1`**.
+The three FilePV records differ at the end of height 45. Each successor
+trace must agree, field by field apart from the route, because A's
+round-one precommit is still the one available in `LastCommit`.
+
+The last three columns show A's flag in the successor's `LastCommit`.
+For `arrival=2` the vote was selected at `NewHeight` and held in transit
+until after C signed the proposal.
+Only the middle column on route 0 clears A's miss. A holds seat zero
+in the mock parent state. [CONS-3.4-7a](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L112)
+and [the app](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/last_commit.rs#L22-L46)
+count absent and nil alike. The [ABCI fixture](alignment/recovery_confirm.rs)
+supplies a recent finalized L1 anchor for the next real vote timestamps
+and retains checkpoint 42. It checks the parent seat read and the
+resulting header. The run ends before on-chain accounting or settlement.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

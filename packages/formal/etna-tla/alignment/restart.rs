@@ -7,6 +7,7 @@ use tendermint::abci::Code;
 mod execution;
 mod handshake;
 mod parent;
+mod recovery_confirm;
 mod recovery_quorum;
 mod resume;
 mod storage;

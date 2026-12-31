@@ -21,6 +21,7 @@ async fn prefix(fx: &Fixture, root: &Path, profile: u64) -> Node {
     let powers = match profile {
         1 => [1, 1, 1],
         2 => [1, 2, 3],
+        3 => [1, 1, 2],
         _ => panic!("unknown committee"),
     };
     let mut members =
@@ -52,14 +53,45 @@ async fn prefix(fx: &Fixture, root: &Path, profile: u64) -> Node {
     app
 }
 
+// A can decide the new proposal without having processed it. B and C
+// process it against their own L1 views, which can change between calls.
+#[derive(Copy, Clone)]
+enum Proposal {
+    Original,
+    Repeated,
+    New(Option<u64>),
+}
+
+#[derive(Copy, Clone)]
+struct Pin {
+    finalized: u64,
+    commands: Option<usize>,
+    proposal: Proposal,
+}
+
+pub(super) fn snapshot_at(app: &Node, height: u64, el: B256) {
+    let members = &app.state().unwrap().next_validators;
+    app.engine().set_staking_words(
+        el,
+        app.params.staking,
+        &signers::snapshot(height, members.iter().map(|p| p.1).sum(), members),
+    );
+}
+
 // Echo schedules the finalized view and the next worker read independently.
 // No wall-clock polling or launcher timing enters this comparison.
 struct Peer {
     app: Node,
     fx: Fixture,
-    proposal_pin: u64,
+    // Each ProcessProposal has a pinned L1 height and, across rounds,
+    // a count of the L1 commands already completed at this peer.
+    proposal_pins: std::collections::VecDeque<Pin>,
     branches: Option<[u64; 2]>,
+    split_views: Option<usize>,
     accepted: Option<(B256, B256)>,
+    expect_cold: bool,
+    finalized_cold: bool,
+    child: Option<recovery_confirm::Child>,
 }
 
 fn child(app: &Node, fx: &Fixture, generation: u64, branch: Option<u8>) -> RawL1Header {
@@ -101,34 +133,93 @@ async fn view(app: &Node, fx: &Fixture, child: &RawL1Header) -> [u64; 4] {
     [latest.inbox.recovery_generation, pin - 68, confirmed.inbox.recovery_generation, pending]
 }
 
-async fn replace(app: &mut Node, fx: &Fixture, [old, new]: [u64; 2]) -> String {
-    let a = child(app, fx, old, Some(1));
-    let first = view(app, fx, &a).await;
-    poll(app, false, 3).await;
-    let prior = app.trust.target.clone().unwrap();
-    assert!(app.trust.is_ready());
-    let b = child(app, fx, new, Some(2));
-    assert_ne!(a.hash(), b.hash());
-    assert_eq!(a.state_root() == b.state_root(), old == new);
-    let second = view(app, fx, &b).await;
-    app.l1().state().calls.clear();
-    app.refresh_trust().await.unwrap();
-    assert_eq!(app.l1().calls(), [L1Call::Finalized]);
-    assert_eq!(app.trust.target.as_ref(), Some(&prior));
-    assert!(app.trust.is_ready());
-    app.l1().set_finalized(69);
-    let third = view(app, fx, &b).await;
-    json!([first, second, third]).to_string()
+async fn sibling(app: &mut Node, fx: &Fixture, [old, new]: [u64; 2], stage: usize) -> [u64; 4] {
+    assert_eq!(app.l1().state().finalized, 68);
+    match stage {
+        0 => {
+            let a = child(app, fx, old, Some(1));
+            let first = view(app, fx, &a).await;
+            poll(app, false, 3).await;
+            assert!(app.trust.is_ready());
+            first
+        }
+        1 => {
+            let prior = app.trust.target.clone().unwrap();
+            let a = app.l1().state().headers[&69].clone();
+            let b = child(app, fx, new, Some(2));
+            assert_ne!(a.hash(), b.hash());
+            assert_eq!(a.state_root() == b.state_root(), old == new);
+            let second = view(app, fx, &b).await;
+            app.l1().state().calls.clear();
+            app.refresh_trust().await.unwrap();
+            assert_eq!(app.l1().calls(), [L1Call::Finalized]);
+            assert_eq!(app.trust.target.as_ref(), Some(&prior));
+            assert!(app.trust.is_ready());
+            second
+        }
+        2 => {
+            let b = app.l1().state().headers[&69].clone();
+            app.l1().set_finalized(69);
+            view(app, fx, &b).await
+        }
+        _ => panic!("extra L1 observation"),
+    }
 }
 
 impl AbciHandler for Peer {
     async fn handle_request(&mut self, req: Request) -> Result<Response, AbciError> {
         let app = &mut self.app;
+        if let Some(child) = &mut self.child {
+            let header = matches!(&req, Request::Echo(e) if e.message == "header");
+            if header ||
+                (matches!(
+                    &req,
+                    Request::PrepareProposal(_) |
+                        Request::ProcessProposal(_) |
+                        Request::FinalizeBlock(_) |
+                        Request::Commit
+                ) && app.state().unwrap().last_height == 6)
+            {
+                return child.handle(app, &self.fx, req).await;
+            }
+        }
         match &req {
             Request::Echo(e) => {
                 let message = match e.message.as_str() {
+                    "sample" => {
+                        let disk = app.store.load().unwrap().unwrap();
+                        assert_eq!(app.state(), Some(&disk));
+                        assert!(matches!(disk.last_height, 5 | 6));
+                        assert!(app.store.fatal_evidence().unwrap().is_none());
+                        let reason = app.halt.as_deref();
+                        assert!(matches!(
+                            reason,
+                            None | Some("superseded" | "placeholder_proposal")
+                        ));
+                        let message = json!([
+                            reason == Some("superseded"),
+                            reason == Some("placeholder_proposal"),
+                            self.finalized_cold,
+                            disk.last_height == 6
+                        ])
+                        .to_string();
+                        return Ok(Response::Echo(response::Echo { message }));
+                    }
                     "replace" => {
-                        let message = replace(app, &self.fx, self.branches.unwrap()).await;
+                        assert!(self.split_views.is_none());
+                        let mut views = vec![];
+                        for stage in 0..3 {
+                            views.push(sibling(app, &self.fx, self.branches.unwrap(), stage).await);
+                        }
+                        let message = json!(views).to_string();
+                        return Ok(Response::Echo(response::Echo { message }));
+                    }
+                    "show" | "select" | "confirm" => {
+                        let stage = self.split_views.as_mut().unwrap();
+                        assert_eq!(e.message, ["show", "select", "confirm"][*stage]);
+                        let sample = sibling(app, &self.fx, self.branches.unwrap(), *stage).await;
+                        *stage += 1;
+                        let message = json!(sample).to_string();
                         return Ok(Response::Echo(response::Echo { message }));
                     }
                     "recover" => {
@@ -139,6 +230,10 @@ impl AbciHandler for Peer {
                         "1"
                     }
                     "poll" => {
+                        if let Some(count) = self.split_views {
+                            assert_eq!(count, 3);
+                            assert!(self.proposal_pins.is_empty());
+                        }
                         let old = app.store.load().unwrap().unwrap();
                         assert_eq!(app.state(), Some(&old));
                         check_old_head(app, &old);
@@ -187,16 +282,44 @@ impl AbciHandler for Peer {
             }
             Request::ProcessProposal(p) => {
                 assert_eq!(p.height.value(), 6);
-                assert_eq!(app.l1().state().finalized, self.proposal_pin);
+                let pin = self.proposal_pins.pop_front().expect("extra ProcessProposal");
+                assert_eq!(app.l1().state().finalized, pin.finalized);
+                assert_eq!(self.split_views, pin.commands);
+                let empty = matches!(pin.proposal, Proposal::New(None));
+                assert_eq!(p.txs.len(), usize::from(!empty));
                 let hash = p.hash;
+                let before = app.engine().state().calls.len();
+                if empty {
+                    assert_eq!(
+                        app.halt.as_deref(),
+                        self.accepted.is_some().then_some("superseded")
+                    );
+                }
                 let reply = app.handle(req).await?;
+                if empty {
+                    assert!(matches!(
+                        reply,
+                        Response::ProcessProposal(response::ProcessProposal::Reject)
+                    ));
+                    assert!(app.verdicts.get(&hash).is_none());
+                    assert_eq!(app.engine().state().calls.len(), before);
+                    let reason =
+                        if self.accepted.is_some() { "superseded" } else { "placeholder_proposal" };
+                    assert_eq!(app.halt.as_deref(), Some(reason));
+                    assert!(app.store.fatal_evidence().unwrap().is_none());
+                    return Ok(reply);
+                }
                 assert!(
                     matches!(reply, Response::ProcessProposal(response::ProcessProposal::Accept)),
                     "{:?}",
                     app.halt
                 );
                 let block = app.verdicts.get(&hash).unwrap();
-                assert_eq!(block.anchor.number, 68);
+                let anchor = match pin.proposal {
+                    Proposal::New(Some(n)) => n,
+                    _ => 68,
+                };
+                assert_eq!(block.anchor.number, anchor);
                 assert_eq!(block.anchor.inbox.recovery_generation, 0);
                 assert_eq!(block.anchor.inbox.last_checkpoint_height, 3);
                 assert_eq!(
@@ -204,19 +327,61 @@ impl AbciHandler for Peer {
                     app.store.load_at(3).unwrap().unwrap().parent.hash
                 );
                 let el = block.block.header.hash_slow();
-                assert!(self.accepted.replace((B256::from_slice(hash.as_bytes()), el)).is_none());
-                let members = &app.state().unwrap().next_validators;
-                app.engine().set_staking_words(
-                    el,
-                    app.params.staking,
-                    &signers::snapshot(6, members.iter().map(|p| p.1).sum(), members),
-                );
+                let block_id = (B256::from_slice(hash.as_bytes()), el);
+                if let Some(prior) = self.accepted.replace(block_id) {
+                    match pin.proposal {
+                        Proposal::Original => panic!("duplicate original proposal"),
+                        Proposal::Repeated => assert_eq!(prior, block_id),
+                        Proposal::New(_) => {
+                            assert_ne!(prior.0, block_id.0);
+                            // The empty mock builder can produce the same execution
+                            // payload under a different Comet proposal at the same anchor.
+                            assert_eq!(prior.1 == block_id.1, anchor == 68);
+                        }
+                    }
+                }
+                // Every accepted proposal goes to the EL, including a repeat.
+                let submitted = app.engine().state().calls[before..]
+                    .iter()
+                    .filter_map(|call| {
+                        if let EngineCall::NewPayload(hash) = call { Some(*hash) } else { None }
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(submitted, [el]);
+                snapshot_at(app, 6, el);
                 Ok(reply)
             }
             Request::FinalizeBlock(p) => {
+                assert_eq!(p.height.value(), 6);
+                assert_eq!(p.txs.len(), 1);
+                let env = crate::envelope::EtnaEnvelope::decode(&p.txs[0]).unwrap();
+                let payload = env.block.header.hash_slow();
+                let cold = app.verdicts.get(&p.hash).is_none();
+                assert_eq!(cold, self.expect_cold);
+                if cold {
+                    // A only judged X. Supply the same EL snapshot read as
+                    // on B and C without calling ProcessProposal for Y.
+                    let id = B256::from_slice(p.hash.as_bytes());
+                    assert_ne!(self.accepted.unwrap().0, id);
+                    snapshot_at(app, 6, payload);
+                    self.accepted = Some((id, payload));
+                }
                 let (id, el) = self.accepted.unwrap();
+                assert_eq!(el, payload);
                 assert_eq!(p.hash.as_bytes(), id.as_slice());
+                let before = app.engine().state().calls.len();
                 let reply = app.handle(req).await?;
+                let calls = app.engine().state().calls[before..]
+                    .iter()
+                    .filter_map(|call| match call {
+                        EngineCall::NewPayload(hash) => Some((0, *hash)),
+                        EngineCall::Forkchoice { head, .. } => Some((1, *head)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let expected = [(0, el), (1, el)];
+                assert_eq!(calls, &expected[usize::from(!cold)..]);
+                self.finalized_cold = cold;
                 let Response::FinalizeBlock(ref result) = reply else { unreachable!() };
                 assert!(result.validator_updates.is_empty());
                 assert_eq!(result.app_hash.as_bytes(), el.as_slice());
@@ -346,9 +511,36 @@ async fn follow_fresh(nodes: &mut [Node], stores: &[Store]) -> [[u64; 5]; 4] {
     [installed, matched, finalized, sample_fresh(nodes, stores)]
 }
 
-async fn compare(fx: &Fixture, root: &Path, plan: &[u64], orphan: Option<u64>) {
-    assert_eq!(plan.len(), 5);
-    let stable = plan[1..4] == [4, 4, 4];
+enum Exercise {
+    Single(Option<u64>),
+    Repropose(u64),
+    Rebuild(u64),
+    Confirm(u64, u64),
+}
+
+async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) {
+    let (orphan, test, steps, width, applied_col, after, stable) = match exercise {
+        Exercise::Single(old) => {
+            (old, "TestEtnaRecoveryQuorum", 8, 20, 13, 0, inputs[1..4] == [4; 3])
+        }
+        Exercise::Repropose(old) => {
+            (Some(old), "TestEtnaRecoveryRounds", 11, 25, 21, inputs[5], inputs[1..4] == [5; 3])
+        }
+        Exercise::Rebuild(old) => {
+            (Some(old), "TestEtnaRecoveryFresh", 14, 36, 24, inputs[3], inputs[1] == 0)
+        }
+        Exercise::Confirm(old, _) => {
+            assert_eq!(inputs[1], 0);
+            (Some(old), "TestEtnaRecoveryConfirm", 14, 36, 24, inputs[3], true)
+        }
+    };
+    let arrival = if let Exercise::Confirm(_, at) = exercise { Some(at) } else { None };
+    let fresh_l1 = arrival.map(|_| successor::fresh_pin(1));
+    let multi = !matches!(exercise, Exercise::Single(_));
+    let repeat = matches!(exercise, Exercise::Repropose(_));
+    assert_eq!(inputs.len(), if repeat { 6 } else { 5 });
+    assert_eq!(inputs[0] == 3, multi);
+    let plan = &inputs[..5];
     let branches = orphan.map(|old| [old, u64::from(!stable)]);
     let mut nodes = Vec::new();
     for i in 0..3 {
@@ -364,6 +556,7 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64], orphan: Option<u64>) {
     let ports = [AbciPort::reserve(), AbciPort::reserve(), AbciPort::reserve()];
     let sockets = ports.each_ref().map(AbciPort::address);
     let case = json!({
+        "confirmAfter": after, "arrival": arrival,
         "plan": plan, "replace": branches.is_some(), "sockets": sockets, "chain": fx.request.chain_id.to_string(),
         "parentHash": parent.parent.hash.as_slice(), "parentID": parent.last_comet_hash.as_slice(),
         "time": bft_time(a), "current": Validators::from_members(&current.next_validators).unwrap().hash().as_bytes(),
@@ -381,8 +574,53 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64], orphan: Option<u64>) {
         stores.push(app.store.clone());
         backends.push((app.l1.clone(), app.engine.clone()));
         let marker = root.join(format!("halt-{i}"));
-        let proposal_pin = if i == 0 || (stable && branches.is_none()) { 68 } else { 69 };
-        let peer = Peer { app, fx: fx.clone(), proposal_pin, branches, accepted: None };
+        let proposal_pins = if multi {
+            let at = |step, proposal| Pin {
+                finalized: if step > after { 69 } else { 68 },
+                commands: Some(if step == 1 {
+                    0
+                } else if step > after {
+                    3
+                } else {
+                    2
+                }),
+                proposal,
+            };
+            let next = if repeat {
+                Proposal::Repeated
+            } else if after == 2 {
+                Proposal::New(stable.then_some(69))
+            } else {
+                Proposal::New(Some(68))
+            };
+            match i {
+                0 if !repeat && plan[2] == 8 => {
+                    vec![at(1, Proposal::Original), at(12, Proposal::Repeated)]
+                }
+                0 => vec![at(1, Proposal::Original)],
+                1 if repeat && plan[2] <= 1 => vec![], // B never learns the missing prevote.
+                1 => vec![at(6, next)],
+                2 => vec![at(1, Proposal::Original), at(4, next)],
+                _ => unreachable!(),
+            }
+        } else {
+            vec![Pin {
+                finalized: if i == 0 || (stable && branches.is_none()) { 68 } else { 69 },
+                commands: None,
+                proposal: Proposal::Original,
+            }]
+        };
+        let peer = Peer {
+            app,
+            fx: fx.clone(),
+            proposal_pins: proposal_pins.into(),
+            branches,
+            split_views: multi.then_some(0),
+            accepted: None,
+            expect_cold: multi && !repeat && i == 0,
+            finalized_cold: false,
+            child: fresh_l1.map(recovery_confirm::Child::new),
+        };
         let addr = port.address();
         drop(port);
         workers.spawn(async move {
@@ -398,7 +636,8 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64], orphan: Option<u64>) {
         wait_abci(addr).await;
     }
     let output = Command::new("./etna-wire.test")
-        .args(["-test.run=^TestEtnaRecoveryQuorum$", "-test.v", "-test.timeout=15s"])
+        .arg(format!("-test.run=^{test}$"))
+        .args(["-test.v", "-test.timeout=15s"])
         .env("ETNA_BALLOT_INPUT", input)
         .kill_on_drop(true)
         .output()
@@ -407,14 +646,42 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64], orphan: Option<u64>) {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
         output.status.success() &&
-            stdout.lines().any(|s| s.starts_with("--- PASS: TestEtnaRecoveryQuorum (")),
-        "{plan:?}: {stdout} {}",
+            stdout.lines().any(|s| s.starts_with(&format!("--- PASS: {test} ("))),
+        "{inputs:?}, orphan {orphan:?}: {stdout} {}",
         String::from_utf8_lossy(&output.stderr)
     );
     let mut traces = stdout.lines().filter_map(|s| s.strip_prefix("ETNA "));
-    let rows: [[u64; 20]; 8] = serde_json::from_str(traces.next().unwrap()).unwrap();
+    let mut rows: Vec<Vec<u64>> = serde_json::from_str(traces.next().unwrap()).unwrap();
     assert!(traces.next().is_none());
-    assert!(rows.iter().all(|row| &row[..5] == plan));
+    assert_eq!(rows.len(), steps);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row.len(), width);
+        assert_eq!(&row[..5], plan);
+        assert_eq!(row[5], i as u64 + 1);
+    }
+    let mut views = stdout.lines().filter_map(|s| s.strip_prefix("ETNA-VIEWS "));
+    if multi {
+        // The Go peer re-reads the ballots at the instant of each L1
+        // command. Bind the replies to those measured steps. Confirmation
+        // runs between a ballot and the following round of trust polls.
+        let observed: [[u64; 5]; 3] = serde_json::from_str(views.next().unwrap()).unwrap();
+        assert_eq!(observed.map(|v| v[0]), [1, 2, after], "L1 command at the wrong ballot");
+        for row in &mut rows {
+            let step = row[5];
+            let sample = if step == 1 {
+                0
+            } else if step <= observed[2][0] {
+                1
+            } else {
+                2
+            };
+            row[0] = orphan.unwrap();
+            if repeat {
+                row.insert(5, observed[2][0]);
+            }
+            row.extend_from_slice(&observed[sample][1..]);
+        }
+    }
     if stable {
         assert!(workers.try_join_next().is_none());
         workers.shutdown().await;
@@ -425,6 +692,7 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64], orphan: Option<u64>) {
     }
     let mut applied = 0;
     let mut first = None;
+    let mut successor_state = None;
     for (i, store) in stores.iter().enumerate() {
         let state = if stable {
             assert!(store.fatal_evidence().unwrap().is_none());
@@ -434,13 +702,20 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64], orphan: Option<u64>) {
         };
         if let Some(disk) = store.load_at(6).unwrap() {
             applied |= 1 << i;
-            assert_eq!(disk, state);
-            assert_eq!(first.get_or_insert(disk), &state);
+            assert_eq!(first.get_or_insert_with(|| disk.clone()), &disk);
+            if arrival.is_some() {
+                assert_eq!(state.last_height, 7);
+                assert_eq!(store.load_at(7).unwrap().as_ref(), Some(&state));
+                assert_eq!(successor_state.get_or_insert_with(|| state.clone()), &state);
+            } else {
+                assert_eq!(disk, state);
+            }
         } else {
             assert_eq!(state, parent);
         }
     }
-    assert_eq!(rows[7][13], applied);
+    let last = rows.last().unwrap();
+    assert_eq!(last[applied_col], applied);
     let mut trace: Vec<_> = rows.iter().map(|row| [row.as_slice(), &[0; 5]].concat()).collect();
     if !stable {
         let mut fresh = Vec::new();
@@ -451,19 +726,127 @@ async fn compare(fx: &Fixture, root: &Path, plan: &[u64], orphan: Option<u64>) {
             fresh.push(start_fresh(fx, &stores[i], &dir, l1, engine.reopen()).await);
         }
         for extra in follow_fresh(&mut fresh, &stores).await {
-            let mut row = rows[7];
-            row[5] = trace.len() as u64 + 1;
+            let mut row = last.clone();
+            row[if repeat { 6 } else { 5 }] = trace.len() as u64 + 1;
             trace.push([row.as_slice(), &extra].concat());
         }
     }
-    let mut views = stdout.lines().filter_map(|s| s.strip_prefix("ETNA-VIEWS "));
-    if let Some(old) = orphan {
+    let mut suffix = stdout.lines().filter_map(|s| s.strip_prefix("ETNA-CONFIRM "));
+    if let Some(at) = arrival {
+        assert_eq!(applied, 7);
+        let key = [orphan.unwrap(), plan[2], after, at];
+        let child = recovery_confirm::observations(suffix.next().unwrap(), key, &first.unwrap());
+        println!("ETNA {}", json!([trace, child]));
+    } else if let Some(old) = orphan.filter(|_| !multi) {
         let samples: [[u64; 4]; 3] = serde_json::from_str(views.next().unwrap()).unwrap();
         println!("ETNA {}", json!([old, samples, trace]));
     } else {
         println!("ETNA {}", json!(trace));
     }
     assert!(views.next().is_none());
+    assert!(suffix.next().is_none());
+}
+
+async fn drive_rounds(cuts: &[u64]) {
+    let fx = handshake::fixture();
+    let mut native = vec![];
+    for &cut in cuts {
+        let after = 2 * cut + 2;
+        for old in 0..=1 {
+            for route in 0..=1 {
+                native.push(vec![old, 5, 5, 5, route, after]);
+                for a in cut.max(2 * route)..=4 {
+                    for b in cut..=4 {
+                        for c in cut.max(1)..=4 {
+                            native.push(vec![old, a, b, c, route, after]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for mut plan in schedules(native) {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(plan.len(), 6);
+        assert!(cuts.iter().any(|cut| 2 * cut + 2 == plan[5]));
+        let old = std::mem::replace(&mut plan[0], 3);
+        assert!(old <= 1);
+        timeout(Duration::from_secs(30), compare(&fx, dir.path(), &plan, Exercise::Repropose(old)))
+            .await
+            .expect("round change timeout");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the stock CometBFT test built by recovery_rounds.py"]
+async fn rounds() {
+    drive_rounds(&[0]).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the stock CometBFT test built by recovery_rounds.py"]
+async fn later_rounds() {
+    drive_rounds(&[1, 2, 3, 4]).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the stock CometBFT test built by recovery_confirm.py"]
+async fn confirm() {
+    let fx = handshake::fixture();
+    let mut native = Vec::new();
+    for old in 0..=1 {
+        for route in [0, 4, 5, 7, 8] {
+            for after in [2, 10] {
+                for arrival in 0..=2 {
+                    native.push(vec![old, route, after, arrival]);
+                }
+            }
+        }
+    }
+    for input in schedules(native) {
+        let [old, route, after, arrival]: [u64; 4] = input.try_into().unwrap();
+        assert!(old <= 1);
+        let dir = tempfile::tempdir().unwrap();
+        let plan = [3, 0, route, after, 0];
+        timeout(
+            Duration::from_secs(30),
+            compare(&fx, dir.path(), &plan, Exercise::Confirm(old, arrival)),
+        )
+        .await
+        .expect("successor timeout");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the stock CometBFT test built by recovery_fresh.py"]
+async fn fresh() {
+    let fx = handshake::fixture();
+    let mut native = Vec::new();
+    for old in 0..=1 {
+        for after in [2, 4, 6, 8, 10] {
+            for route in 0..=8 {
+                native.push(vec![old, 0, route, after, 0]);
+                if after > 2 || matches!(route, 0 | 4) {
+                    native.push(vec![old, 1, route, after, 0]);
+                }
+                if after > 2 && (3..=6).contains(&route) {
+                    native.push(vec![old, 1, route, after, 1]);
+                }
+                if after > 2 && route >= 6 {
+                    native.push(vec![old, 1, route, after, 2]);
+                }
+            }
+        }
+    }
+    for mut plan in schedules(native) {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(plan.len(), 5);
+        let old = std::mem::replace(&mut plan[0], 3);
+        assert!(old <= 1);
+        timeout(Duration::from_secs(30), compare(&fx, dir.path(), &plan, Exercise::Rebuild(old)))
+            .await
+            .expect("fresh proposal timeout");
+    }
 }
 
 #[tokio::test]
@@ -496,7 +879,7 @@ async fn replay() {
     }
     for plan in schedules(native) {
         let dir = tempfile::tempdir().unwrap();
-        timeout(Duration::from_secs(30), compare(&fx, dir.path(), &plan, None))
+        timeout(Duration::from_secs(30), compare(&fx, dir.path(), &plan, Exercise::Single(None)))
             .await
             .expect("three-node timeout");
     }
@@ -527,8 +910,11 @@ async fn replace_children() {
         let dir = tempfile::tempdir().unwrap();
         let old = plan.pop().unwrap();
         assert!(old <= 1);
-        timeout(Duration::from_secs(30), compare(&fx, dir.path(), &plan, Some(old)))
-            .await
-            .expect("sibling replacement timeout");
+        timeout(
+            Duration::from_secs(30),
+            compare(&fx, dir.path(), &plan, Exercise::Single(Some(old))),
+        )
+        .await
+        .expect("sibling replacement timeout");
     }
 }

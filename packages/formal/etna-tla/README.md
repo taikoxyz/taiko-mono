@@ -158,6 +158,14 @@ child of block 68](TLA.md#which-l1-child-controls-the-vote). All three
 validators still trust the parent. When the new child becomes final,
 its generation determines what each validator sees on its next poll.
 
+**What if A is still locked when C takes over?** Compare
+[C receiving one late prevote](TLA.md#can-a-lock-survive-a-change-of-round)
+with [C preparing a new proposal](TLA.md#what-if-c-never-receives-the-old-prevote).
+A prevotes X in both runs. In the second run B and C can commit Y while
+A still lacks the block. Delay one more vote and [A proposes X again
+before committing Y](TLA.md#which-round-does-a-commit-after-signing-again).
+Then [follow the deciding round into the next block](TLA.md#which-vote-does-the-successor-confirm).
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

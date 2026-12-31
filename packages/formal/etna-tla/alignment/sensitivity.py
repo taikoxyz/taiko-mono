@@ -33,6 +33,9 @@ import recovery_lag
 import recovery_node
 import recovery_quorum
 import recovery_reorg
+import recovery_confirm
+import recovery_fresh
+import recovery_rounds
 import recovery_vote
 import peer_pool
 import reorg
@@ -133,6 +136,9 @@ def reference_baseline(histories):
 
 BASELINES = {
     "RecoveryQuorumTrace": (recovery_quorum.Row, recovery_quorum.index),
+    "RecoveryRoundsTrace": (recovery_rounds.Row, recovery_rounds.index),
+    "RecoveryFreshTrace": (recovery_fresh.Row, recovery_fresh.index),
+    "RecoveryConfirmTrace": (recovery_confirm.Row, recovery_confirm.index),
     "RecoveryVoteTrace": (recovery_vote.Row, recovery_vote.index),
     "FinalReorgTrace": (final_reorg.Row, final_reorg.index),
     "RecoveryLagTrace": (recovery_lag.Row, recovery_lag.index),
@@ -185,6 +191,104 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryConfirmTrace": ("RecoveryConfirm", "ConfirmOrder", (
+        ("count queued nil in seen", "route # 5 THEN signed", "TRUE THEN signed"),
+        ("send the later prevote instead of the deciding precommit",
+         "IF route = 0 THEN Commit", "IF route \\in {0,8} THEN Commit"),
+        ("give C A's record", '!.memory = seen["C"]', '!.memory = seen["A"]'),
+        ("forget the parent anchor", "THEN 69 ELSE 68", "THEN 69 ELSE 69"),
+        ("drop the vote at NewHeight", "IF arrival = slot", "IF FALSE"),
+        ("accept the vote during Propose", "IF s.prepare = 0 THEN s.signed", "IF TRUE THEN s.signed"),
+        ("prepare with the stored commit", "!.prepare = s.memory", '!.prepare = s.seen["C"]'),
+        ("use the signed vote regardless of delivery", "!.embedded = s.prepare", "!.embedded = s.signed"),
+        ("erase the nil at processing", "!.process = s.prepare",
+         "!.process = IF s.prepare = Nil THEN Absent ELSE s.prepare"),
+        ("clear A's bit for nil", "Bit(s.prepare # Commit)", "Bit(s.prepare = Absent)"),
+        ("count all signed votes as misses", "!.miss = Bit(s.prepare # Commit)", "!.miss = 1"),
+        ("claim early processing", '!.processed = {"C"}', "!.processed = Members"),
+        ("omit the proposer prevote", '!.votes = {"C"}', "!.votes = {}"),
+        ("leave A outside precommit", "!.commits = s.processed", r'!.commits = s.processed \ {"A"}'),
+        ("finalize with the local commit", "!.decided = s.embedded", '!.decided = s.seen["A"]'),
+        ("replace the confirmed record", "!.confirmed = s.embedded", '!.confirmed = s.seen["C"]'),
+        ("forget the child seen commit", "!.seen7 = Members", "!.seen7 = {}"),
+        ("reopen only C", "!.reopened = s.applied", '!.reopened = {"C"}'),
+    )),
+    "RecoveryFreshTrace": ("RecoveryFresh", "FreshOrder", (
+        ("let C lock on half", "BlockQuorum(1,1,2,keys)", r'BlockQuorum(1,1,2,keys) \/ keys = {"C"}'),
+        ("confirm the orphan", "step = 2 -> selected", "step = 2 -> old"),
+        ("poll before confirmation", "inbox'.generation = 1 /\\ step = 11",
+         "inbox.generation = 1 /\\ step = 11"),
+        ("stop the G0 controls", "inbox'.generation = 1 /\\ step = 14", "step = 14"),
+        ("lose the lock at round change", "!.entered = Members", "!.entered = Members, !.lockX = {}"),
+        ("prepare using the pending tip", "empty == inbox.generation", "empty == latest"),
+        ("build after supersession", "empty == inbox.generation = 1", "empty == FALSE"),
+        ("drop the proposer pause", '!.superseded = IF empty THEN {"C"}', "!.superseded = IF empty THEN {}"),
+        ("let B inherit C's pause", '!.placeholder = IF s.empty THEN {"B"}',
+         '!.placeholder = IF s.empty THEN {"C"}'),
+        ("process a proposal while locked", r"(delivered \ s.lockX)", "delivered"),
+        ("follow the new proposal with a lock", "!.votesX = s.lockX", "!.votesX = {}"),
+        ("retain X after a new quorum", "!.lockX = {}", "!.lockX = @"),
+        ("precommit before receiving parts", "IF yes THEN s.parts", "IF yes THEN Members"),
+        ("forget the old valid block on unlock", r"!.validX = @ \ lock", "!.validX = {}"),
+        ("time out before route one", "yes == s.waitPV", "yes == FALSE"),
+        ("lose the late proposal", "early == route \\in {1,2}", "early == route = 1"),
+        ("count a queued nil as ingested", "nil /\\ route # 5", "nil"),
+        ("substitute a different sufficient set", "IF atA THEN st.commits", "IF atA THEN BC"),
+        ("apply on quorum alone", r"(recipients \ halted) \cap st.parts", r"(recipients \ halted)"),
+        ("discard the cold execution", r"(done \ st.processed)", "{}"),
+        ("skip the app write", r"!.disk6 = @ \cup done", "!.disk6 = @"),
+        ("skip the header", 'route = 3 /\\ "A" \\notin halted', "FALSE"),
+        ("accept a header at a stopped peer", 'route = 3 /\\ "A" \\notin halted', "route = 3"),
+        ("require a header for late parts", "IF s.waitCommit /\\", "IF s.waitCommit /\\ s.header /\\"),
+        ("deliver late parts to a stopped peer", "s.waitCommit /\\ \"A\" \\notin halted'", "s.waitCommit"),
+        ("poll after consuming the parts", "s.waitCommit /\\ \"A\" \\notin halted'",
+         r's.waitCommit /\ "A" \notin halted'),
+        ("treat C's precommit as a decision", "others == Apply(local,BC)", "others == Apply(local,Members)"),
+        ("ignore a mixed precommit timer", "!.mixed = mixed", "!.mixed = FALSE"),
+        ("skip the repeated proposal", "!.enteredTwo = TRUE", "!.enteredTwo = FALSE"),
+        ("sign a prevote before delivery", "!.prevotedTwo = route # 6", "!.prevotedTwo = TRUE"),
+        ("ignore the proposal timeout", "!.prevoteTwoX = route = 8", "!.prevoteTwoX = route >= 7"),
+        ("discard an earlier decision", "!.waitCommit = Quorum(s.commits \\cap BC)", "!.waitCommit = FALSE"),
+        ("carry every EL at 45", "!.el45 = s.disk6", "!.el45 = Members"),
+        ("persist the new height before commit", "!.pending = Members", "!.pending = Members, !.disk = 43"),
+    )),
+    "RecoveryRoundsTrace": ("RecoveryRounds", "RoundOrder", (
+        ("treat half as a majority", "BlockQuorum(1,1,2,keys)",
+         r'BlockQuorum(1,1,2,keys) \/ keys = {"C"}'),
+        ("ignore the orphan", "step = 1 -> old", "step = 1 -> 0"),
+        ("stay on the orphan", "step = 2 -> Bit(~Stable)", "step = 2 -> old"),
+        ("finalize one step early", "IF step = after + 1 THEN 1", "IF step = after THEN 1"),
+        ("read the old generation", "step = after + 1 /\\ latest = 1", "step = after + 1 /\\ old = 1"),
+        ("stop one poll late", "2 * poll[v] = step", "2 * poll[v] + 2 = step"),
+        ("omit the timeout prevote", '!.nilVotes = {"B"}', "!.nilVotes = {}"),
+        ("lock on any prevote quorum", "!.lock0 = yes", "!.lock0 = any"),
+        ("count nil as block", "!.commits0 = yes", "!.commits0 = any"),
+        ("drop the late POL", r"!.pol = @ \cup learned", "!.pol = @"),
+        ("lose C's valid block", r"!.valid0 = @ \cup learned", "!.valid0 = @"),
+        ("clear a lock at round change", "!.entered = ready", "!.entered = ready, !.lock0 = {}"),
+        ("resume a stopped voter", "ready == {v \\in Live", "ready == {v \\in Members"),
+        ("skip the repeated process call", "!.processed = leader", "!.processed = {}"),
+        ("give B the POL with the proposal", r"!.pol = @ \cup learned",
+         r'!.pol = @ \cup learned \cup (ready \cap {"B"})'),
+        ("deliver X on timeout", "IF route = 0 THEN fresh", "IF TRUE THEN fresh"),
+        ("process a locked proposal again", r"(fresh \cap proposed \cap evidence) \ s.lock0",
+         r"fresh \cap proposed \cap evidence"),
+        ("require X to prevote a lock", r"locked == fresh \cap s.lock0",
+         r"locked == fresh \cap s.lock0 \cap proposed"),
+        ("discard votes in flight", "IF Quorum(s.votes) THEN Live",
+         r"IF Quorum(s.votes \cap Live) THEN Live"),
+        ("require X to relock", r"(s.proposal \cup s.lock0)", "s.proposal"),
+        ("overwrite the valid round on timeout", r"(enough \cap s.proposal)", "enough"),
+        ("lose the new valid block", r"!.valid1 = accepted \cap s.proposal", "!.valid1 = {}"),
+        ("discard precommits in flight", "IF Quorum(s.commits) THEN Live",
+         r"IF Quorum(s.commits \cap Live) THEN Live"),
+        ("apply at a stopped peer", "IF Quorum(s.commits) THEN Live", "IF Quorum(s.commits) THEN Members"),
+        ("wait for every signer", "IF Quorum(one) THEN one", "IF Quorum(one) THEN s.commits"),
+        ("carry lock into the next height", r"!.lock1 = @ \ done", "!.lock1 = @"),
+        ("start from an old speculative head", "!.disk = inbox.start", "!.disk = 45"),
+        ("forget retained EL heads", "!.el45 = s.applied", "!.el45 = {}"),
+        ("write through on FinalizeBlock", "!.pending = Members", "!.pending = Members, !.disk = 43"),
+    )),
     "RecoveryQuorumTrace": ("RecoveryQuorum", "QuorumOrder", (
         ("swap power profiles", "IF profile = 1 THEN BlockQuorum", "IF profile = 2 THEN BlockQuorum"),
         ("count A and C at the boundary", "BlockQuorum(1,2,3,senders)", "BlockQuorum(1,1,3,senders)"),
@@ -812,6 +916,9 @@ SUITES = {
 
 FAIRNESS = {
     "RecoveryQuorumTrace": "WF_vars(Next)",
+    "RecoveryRoundsTrace": "WF_vars(Next)",
+    "RecoveryFreshTrace": "WF_vars(Next)",
+    "RecoveryConfirmTrace": "WF_vars(Next)",
     "RecoveryVoteTrace": "WF_voteVars(VoteNext)",
     "RecoveryLagTrace": "WF_lagVars(LagNext)",
     "RecoveryNodeTrace": "WF_nodeVars(NodeNext)",
@@ -839,6 +946,27 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryConfirmTrace":
+        yield "never start Propose", "n = 3 -> s' =", "n = 3 -> FALSE /\\ s' ="
+        yield "never assemble the proposal", "n = 5 -> Propose", "n = 5 -> FALSE"
+        yield "never deliver to A and B", "n = 6 -> Relay", "n = 6 -> FALSE"
+        yield "never save the child", "n = 8 -> Save", "n = 8 -> FALSE"
+        yield "never reopen the stores", "n = 9 -> Reopen", "n = 9 -> FALSE"
+    if module == "RecoveryFreshTrace":
+        yield "never rebuild", "step = 4 -> Build", "step = 4 -> FALSE"
+        yield "never collect prevotes", "step = 8 -> RelayPrevotes", "step = 8 -> FALSE"
+        yield "wait forever for A's vote", "step = 10 -> Decide", "step = 10 -> FALSE"
+        yield "never change round again", "THEN ChangeAgain ELSE", "THEN FALSE ELSE"
+        yield "never finish the missing parts", "step = 13 -> LateParts", "step = 13 -> FALSE"
+        yield "leave the last worker running", "Len(rows) < End", "Len(rows) < 13"
+        yield "leave the G1 commit pending", "home.pending = Members", "FALSE"
+    if module == "RecoveryRoundsTrace":
+        yield "never time out on mixed votes", "any = Members", "FALSE"
+        yield "never change round", "step = 4 -> ChangeRound", "step = 4 -> FALSE"
+        yield "never release the old vote", "step = 6 -> PrevoteAgain", "step = 6 -> FALSE"
+        yield "never deliver round one votes", "step = 8 -> Relock", "step = 8 -> FALSE"
+        yield "stop before the last poll", "Len(rows) < End", "Len(rows) < 10"
+        yield "leave G1 pending", "home.pending = Members", "FALSE"
     if module == "RecoveryQuorumTrace":
         yield "never deliver prevotes", "step = 5 -> RelayPrevotes", "step = 5 -> FALSE"
         yield "never deliver precommits", "step = 7 -> RelayPrecommits", "step = 7 -> FALSE"

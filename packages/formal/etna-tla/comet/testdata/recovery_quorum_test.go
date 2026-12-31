@@ -27,11 +27,13 @@ import (
 // stock proposer priorities determine who prepares the common envelope.
 func recoveryRoster(t *testing.T, profile int64) (*types.ValidatorSet, *types.ValidatorSet) {
 	t.Helper()
-	require.Contains(t, []int64{1, 2}, profile)
+	require.Contains(t, []int64{1, 2, 3}, profile)
 	validator := func(i byte) *types.Validator {
 		power := int64(1)
 		if profile == 2 {
 			power += int64(i)
+		} else if profile == 3 && i == 2 {
+			power = 2
 		}
 		return types.NewValidator(secp256k1eth.PrivKey{31: 2 + i}.PubKey(), power)
 	}
@@ -46,6 +48,7 @@ func recoveryRoster(t *testing.T, profile int64) (*types.ValidatorSet, *types.Va
 type recoveryInput struct {
 	Plan                                []int64
 	Replace                             bool
+	ConfirmAfter                        int64
 	Sockets                             []string
 	Chain                               string
 	Time                                int64
@@ -111,15 +114,20 @@ func (in recoveryInput) start(t *testing.T) []*recoveryPeer {
 	return peers
 }
 
-// Serialize the vote from the local VoteSet before the next poll. A
-// message in flight survives the sender and shares no slices with it.
 func (n *recoveryPeer) sign(kind cmtproto.SignedMsgType, id types.BlockID) *types.Vote {
 	n.t.Helper()
-	v := n.vote(kind, 0, id)
+	return n.signAt(kind, 0, id)
+}
+
+// Serialize the vote from the local VoteSet before the next poll. A
+// message in flight survives the sender and shares no slices with it.
+func (n *recoveryPeer) signAt(kind cmtproto.SignedMsgType, round int32, id types.BlockID) *types.Vote {
+	n.t.Helper()
+	v := n.vote(kind, round, id)
 	n.deliver(v)
-	set := n.Votes.Prevotes(0)
+	set := n.Votes.Prevotes(v.Round)
 	if kind == cmtproto.PrecommitType {
-		set = n.Votes.Precommits(0)
+		set = n.Votes.Precommits(v.Round)
 	}
 	data, err := set.GetByAddress(n.key.Key.Address).ToProto().Marshal()
 	require.NoError(n.t, err)
@@ -182,18 +190,15 @@ func (n *recoveryPeer) readNil(st sm.State) {
 }
 
 // The collector can see a quorum even if no live recipient remains.
-// Routes 2, 3 and 4 withhold B's prevote, precommit or both only from A.
-func relayRecoveryVotes(t *testing.T, peers []*recoveryPeer, kind cmtproto.SignedMsgType, id types.BlockID, route int64) (mask, quorum int64) {
+func collectRecoveryVotes(t *testing.T, st sm.State, peers []*recoveryPeer, round int32, kind cmtproto.SignedMsgType, id types.BlockID, skipStopped bool) (messages [3]*types.Vote, mask int64, ok bool) {
 	t.Helper()
-	st := peers[0].stored()
-	set := types.NewVoteSet(st.ChainID, 6, 0, kind, st.Validators)
-	var messages [3]*types.Vote
+	set := types.NewVoteSet(st.ChainID, 6, round, kind, st.Validators)
 	for i, n := range peers {
 		v := n.prevote
 		if kind == cmtproto.PrecommitType {
 			v = n.precommit
 		}
-		if v == nil || (route == 1 && n.stopped) {
+		if v == nil || (skipStopped && n.stopped) {
 			continue
 		}
 		added, err := set.AddVote(v)
@@ -205,11 +210,21 @@ func relayRecoveryVotes(t *testing.T, peers []*recoveryPeer, kind cmtproto.Signe
 	chosen, ok := set.TwoThirdsMajority()
 	if ok {
 		require.True(t, chosen.Equals(id))
-		quorum = 1
 		if kind == cmtproto.PrecommitType {
 			commit := set.MakeExtendedCommit(st.ConsensusParams.ABCI).ToCommit()
 			require.NoError(t, st.Validators.VerifyCommit(st.ChainID, id, 6, commit))
 		}
+	}
+	return messages, mask, ok
+}
+
+// Routes 2, 3 and 4 withhold B's prevote, precommit or both only from A.
+func relayRecoveryVotes(t *testing.T, peers []*recoveryPeer, kind cmtproto.SignedMsgType, id types.BlockID, route int64) (mask, quorum int64) {
+	t.Helper()
+	st := peers[0].stored()
+	messages, mask, ok := collectRecoveryVotes(t, st, peers, 0, kind, id, route == 1)
+	if ok {
+		quorum = 1
 	}
 	// Each peer has already ingested its own vote. Only reorder the
 	// remaining precommits, leaving the passive collector unchanged.
@@ -277,9 +292,6 @@ func relayRecoveryVotes(t *testing.T, peers []*recoveryPeer, kind cmtproto.Signe
 func (n *recoveryPeer) check(id types.BlockID, peers []*recoveryPeer) (bool, int64) {
 	t := n.t
 	t.Helper()
-	require.Empty(t, n.internalMsgQueue)
-	last := n.saved()
-	require.Equal(t, last, n.key.LastSignState)
 	v := n.nilCommit
 	if v == nil {
 		v = n.precommit
@@ -287,6 +299,19 @@ func (n *recoveryPeer) check(id types.BlockID, peers []*recoveryPeer) (bool, int
 	if v == nil {
 		v = n.prevote
 	}
+	n.checkLast(v)
+	if v != nil {
+		require.Equal(t, []byte(id.Hash), n.app.process.Hash)
+	}
+	return n.checkStored(id, peers, 0)
+}
+
+func (n *recoveryPeer) checkLast(v *types.Vote) {
+	t := n.t
+	t.Helper()
+	require.Empty(t, n.internalMsgQueue)
+	last := n.saved()
+	require.Equal(t, last, n.key.LastSignState)
 	if v == nil {
 		require.Zero(t, last.Height)
 		require.Empty(t, last.Signature)
@@ -298,8 +323,18 @@ func (n *recoveryPeer) check(id types.BlockID, peers []*recoveryPeer) (bool, int
 		require.Equal(t, int8(v.Type)+1, last.Step)
 		require.Equal(t, v.Signature, []byte(last.Signature))
 		require.Equal(t, types.VoteSignBytes(n.state.ChainID, v.ToProto()), []byte(last.SignBytes))
-		require.Equal(t, []byte(id.Hash), n.app.process.Hash)
 	}
+}
+
+func (n *recoveryPeer) checkStored(id types.BlockID, peers []*recoveryPeer, round int32) (bool, int64) {
+	n.t.Helper()
+	return n.checkStoredProposal(id, peers, round, n.app.process)
+}
+
+// A locked validator can finalize a proposal processed only by its peers.
+func (n *recoveryPeer) checkStoredProposal(id types.BlockID, peers []*recoveryPeer, round int32, proposal *abci.RequestProcessProposal) (bool, int64) {
+	t := n.t
+	t.Helper()
 	st := n.stored()
 	if st.LastBlockHeight == 5 {
 		require.Nil(t, n.blockStore.LoadSeenCommit(6))
@@ -313,14 +348,16 @@ func (n *recoveryPeer) check(id types.BlockID, peers []*recoveryPeer) (bool, int
 	require.True(t, n.blockStore.LoadBlock(6).HashesTo(id.Hash))
 	require.Equal(t, cstypes.RoundStepNewHeight, n.Step)
 	require.Equal(t, []byte(id.Hash), n.app.finalize.Hash)
-	require.Equal(t, n.app.process.Txs, n.app.finalize.Txs)
+	require.NotNil(t, proposal)
+	require.Equal(t, []byte(id.Hash), proposal.Hash)
+	require.Equal(t, proposal.Txs, n.app.finalize.Txs)
 	require.Equal(t, []string{"finalize", "commit"}, n.app.calls[len(n.app.calls)-2:])
 	// A peer saves the first sufficient set it receives. Resolve each
 	// signature by validator address, independent of voting-power order.
 	seen := n.blockStore.LoadSeenCommit(6)
 	require.NotNil(t, seen)
 	require.NoError(t, seen.ValidateBasic())
-	require.Zero(t, seen.Round)
+	require.Equal(t, round, seen.Round)
 	require.Len(t, seen.Signatures, len(peers))
 	require.NoError(t, st.LastValidators.VerifyCommit(st.ChainID, id, 6, seen))
 	var mask int64
@@ -400,6 +437,7 @@ func TestEtnaRecoveryQuorum(t *testing.T) {
 	var in recoveryInput
 	require.NoError(t, json.Unmarshal(data, &in))
 	require.Len(t, in.Plan, 5)
+	require.Contains(t, []int64{1, 2}, in.Plan[0])
 	route := in.Plan[4]
 	stable := in.Plan[1] == 4
 	if stable {

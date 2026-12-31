@@ -92,7 +92,7 @@ under a future ruleset.
 
 | SPEC and behavior                                   | Model | Code | Example evidence                                                                                                              | Next gap                                                       |
 | --------------------------------------------------- | ----: | ---: | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [ProposalWait](alignment/wait_vote.py) and [online vote relay](alignment/delivery.py)                                         | Delay a vote across multiple consensus rounds                  |
+| §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [Late prevotes](alignment/recovery_rounds.py) and [successor commits](alignment/recovery_confirm.py)                          | Replay the second round change through the full reactor        |
 | §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization via HTTP](alignment/anchor_rpc.py) and [checkpoint checks](alignment/client.py)                            | Delay the L1 backend during live consensus with a real EL      |
 | §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Delayed validator return](alignment/handover_delay.py) and [late votes](alignment/delivery.py)                               | Change power during a multi-round handover                     |
 | §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)               | Repeat with delivery delays across successive full stores      |
@@ -531,6 +531,38 @@ then commit the same child within each run. These counts describe
 scheduled deliveries in one G0 round and a supplied G1 decision with
 mock L1 and EL data. They give no probabilities or settlement guarantees.
 
+Three further comparisons use powers 1, 1 and 2. Each row counts one
+direction at one revision. The last row counts only height 46 after
+the driver has matched the complete height 45 prefix against the
+fresh proposal model. Each altered history must fail the reverse check.
+
+| Comparison                                                               | Histories | Observations | Altered histories |
+| ------------------------------------------------------------------------ | --------: | -----------: | ----------------: |
+| [Reuse a locked block](TLA.md#can-a-lock-survive-a-change-of-round)      |       708 |       10,540 |            31,120 |
+| [Build a new proposal](TLA.md#what-if-c-never-receives-the-old-prevote)  |       222 |        3,636 |            13,002 |
+| [Confirm the votes for 45](TLA.md#which-vote-does-the-successor-confirm) |        60 |          540 |             1,616 |
+
+With the old prevote delivered to C, 688 histories select G1 and
+20 retain G0. Among the 688, a separate CometBFT vote set verifies a
+round-one block commit in 300. At least one worker applies the block
+in 242. In the other 58 all workers have stopped by the precommit relay.
+Only four of the 242 apply before G1 becomes final. A worker may
+still be voting between L1 finality and its next trust poll.
+
+Without the old prevote, four schedules yield an empty proposal,
+56 leave A stopped without the parts and 162 make A validate the
+new block for the first time at finalization. The [second change of round](TLA.md#which-round-does-a-commit-after-signing-again)
+accounts for 86 of these 222 histories. Eight stop A during the
+mixed precommit wait. Of the 78 that reach round two, 54 apply the
+round-one decision at A and 24 stop A before the parts arrive.
+
+The successor comparison keeps G0. Its blocks record A as absent in
+40 cases, nil in 16 and committed in four. Only those last four clear
+A's miss bit. These are bounded schedules with controlled message
+order, local signers, mock L1 and EL data and one successor. They
+exercise a vote selector. The full reactor, remote signing, live
+reorgs and on-chain penalty accounting remain outside these runs.
+
 To repeat the first four comparisons at the other tested revisions, use
 `--revision` with one of the following commits.
 
@@ -678,8 +710,8 @@ CI checks the clean export first. It then removes each history and
 each observation in turn and requires the validator to reject the
 result. For a consecutive, one-based `step` column, CI also repeats
 each nonterminal deletion with the remaining steps renumbered.
-The 48 exports exercise 1,230 history deletions, 9,215 row deletions and
-3,459 renumbered deletions. These checks reuse the same TLC output.
+The 51 exports exercise 2,220 history deletions, 23,931 row deletions and
+17,185 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -715,6 +747,9 @@ or a different violation fails the check.
 | RecoveryLagTrace     |      10 | Refuse a home before reaching its recovery   | `LagOrder`         |
 | RecoveryVoteTrace    |      14 | Confuse a nil prevote with a block prevote   | `VoteOrder`        |
 | RecoveryQuorumTrace  |      24 | Save every signature after reaching quorum   | `QuorumOrder`      |
+| RecoveryRoundsTrace  |      29 | Lose the lock at the change of round         | `RoundOrder`       |
+| RecoveryFreshTrace   |      34 | Discard an earlier decision on a new round   | `FreshOrder`       |
+| RecoveryConfirmTrace |      18 | Substitute a later prevote for the precommit | `ConfirmOrder`     |
 | PeerHeadTrace        |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace        |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -737,14 +772,14 @@ or a different violation fails the check.
 | LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 437 changes exercise 46 projections. The 48 baseline runs include
+These 518 changes exercise 49 projections. The 51 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 92 additional progress checks. Twenty-five remove weak fairness
-across 23 trace modules, including both replay policies. The other 67 keep
+There are 113 additional progress checks. Twenty-eight remove weak fairness
+across 26 trace modules, including both replay policies. The other 85 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -777,6 +812,12 @@ Five signing probes omit either initial failure, stop the timer, skip
 the stable retry or skip the final store read.
 Six quorum probes skip prevote delivery, precommit delivery, the last
 poll, G1 installation, finalization of its first block or the commit.
+Six round probes interrupt timeout, round change, old or new prevote
+delivery, the last poll or the G1 commit. Seven fresh proposal probes
+omit the rebuild, prevotes, decision, second round change, last parts,
+last poll or G1 commit.
+Five successor probes stop proposal creation, assembly, relay, saving
+the child or reopening the stores.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.
