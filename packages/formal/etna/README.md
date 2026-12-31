@@ -36,7 +36,7 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 ## Libraries
 
 - `EtnaModel`: definitions, structures and transitions; no theorems.
-- `EtnaStatements`: the 24 headline statements, each a definition of type `Prop`. Review these to
+- `EtnaStatements`: the headline statements, each a definition of type `Prop`. Review these to
   see what the package claims.
 - `EtnaProofs`: the theorems about the model. The text of a headline theorem is on its
   statement. Any other theorem without a docstring is a step of a proof.
@@ -409,7 +409,7 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   before the failure and still completes, one must be proven again, and one was paid against a
   made-up root and stays paid.
 
-- [`Accountability`](EtnaModel/Accountability.lean) states accountable finality (H2', section 1
+- [`Accountability`](EtnaModel/Accountability.lean) states accountable finality (section 1,
   "Finality" and "Slashing scope"). What a double sign costs depends on who signs:
 
   - `same_round_double_sign`: two commits that pass `validCommit` for one member list at one height

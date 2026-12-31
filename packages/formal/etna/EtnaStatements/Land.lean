@@ -3,9 +3,9 @@ import EtnaModel.Land
 namespace Etna.Design.Statements
 open Land L2StakingProtocol
 
-/-- Recoverability (H4'). After either recovery path, the landing (c, c + 1] of the new
-generation's first block is accepted and moves c to c + 1. The proof
-builds that one-block segment and takes its proof from `ProofComplete`; it does not assume
+/-- The chain can land again after a recovery (section 8). After either recovery path, `land`
+accepts the landing (c, c + 1] of the new generation's first block and moves c to c + 1. The
+theorem builds that one-block segment and takes its proof from `ProofComplete`; it does not assume
 that `land` succeeds.
 
 The premises are explicit: c's record has a nonzero EL hash, which `land` does not check when it
