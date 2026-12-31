@@ -768,27 +768,32 @@ observed retries. It leaves partial delivery and peer absence open.
 ### Rejoining while the other three validators advance
 
 The [catch-up comparison](TLA.md#who-signed-while-a-was-catching-up)
-runs two more four-validator networks per direction on each of the
+runs four more four-validator networks per direction on each of the
 same revisions. The returning validator A starts at 8 with an EL at 3.
 After two observed retries the other three validators advance the
-checkpoint once or twice. The test connects A's EL to a peer and reads
-the app directly before starting its Comet process.
+checkpoint from 4 to 5, 6, 8 or 9. The test connects A's EL to a peer
+and reads the app directly before starting its Comet process.
 
 | Release checkpoint | Network tip | A's ABCI height | Checkpoint in A's file | A's trusted checkpoint | First commit requiring A | Confirmed in |
 | -----------------: | ----------: | --------------: | ---------------------: | ---------------------: | -----------------------: | -----------: |
 |                  5 |           9 |               8 |                      4 |                      5 |                       10 |           11 |
 |                  6 |          10 |               8 |                      4 |                      6 |                       11 |           12 |
+|                  8 |          12 |               8 |                      4 |                      8 |                       13 |           14 |
+|                  9 |          13 |               8 |                      4 |          Still waiting |                       14 |           15 |
 
 The native and driven runs swap the physical validators playing A and
 B. Once A has caught up, B stops. The fixture checks each recorded
 commit against the successor on a continuously running peer and
-compares it with A's copy when A is online. The model and client each
-supply 15 observations. TLC rejects 240 histories with one missing
-observation or one changed output.
+compares it with A's copy when A is online. Each direction produces
+36 observations in four histories. TLC rejects 648 histories with one
+missing observation or one changed output.
 
-The two groups use a test verifier and one local L1 branch. A's saved
-history already covers the newer landing. These schedules leave open
-what happens when the new checkpoint exceeds A's last saved height.
+At checkpoint 9 the [launcher starts a follower](TLA.md#when-can-a-restart-with-its-validator-key)
+until the app can match the target. TLC exports five histories for
+the four inputs because two timings can give different safe tags at 13. Two controlled Reth replays check both outcomes separately from
+the network observations. The test uses a local L1 branch and a test
+verifier. It retains A's own signing state and does not simulate a
+handoff to a different machine.
 
 ### Native worker restarts
 
@@ -904,8 +909,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 57 exports exercise 2,672 history deletions, 25,858 row deletions and
-17,820 renumbered deletions. These checks reuse the same TLC output.
+The 57 exports exercise 2,675 history deletions, 25,890 row deletions and
+17,849 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -948,7 +953,7 @@ or a different violation fails the check.
 | RecoveryFinalityTrace |      30 | Skip a mixed prevote timeout                 | `FinalityOrder`    |
 | RecoveryEngineTrace   |      23 | Clear the safe tag on an unknown hash        | `EngineOrder`      |
 | RecoveryJointTrace    |      20 | Promote safe during peer sync                | `JointOrder`       |
-| RecoveryCatchupTrace  |      21 | Count current peers for the preceding commit | `CatchupOrder`     |
+| RecoveryCatchupTrace  |      32 | Count current peers for the preceding commit | `CatchupOrder`     |
 | RecoveryStoreTrace    |      44 | Reuse a saved response before the app save   | `StoreOrder`       |
 | PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
@@ -972,14 +977,14 @@ or a different violation fails the check.
 | LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 696 changes exercise 55 projections. The 57 baseline runs include
+These 707 changes exercise 55 projections. The 57 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 186 additional progress checks. Thirty-four remove weak fairness
-across 32 trace modules, including both replay policies. The other 152 keep
+There are 189 additional progress checks. Thirty-four remove weak fairness
+across 32 trace modules, including both replay policies. The other 155 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -1033,10 +1038,11 @@ request, the tag update or the RPC read.
 Nine joint probes prevent a landing, shutdown, EL restart, app restart,
 peer delivery, opening after sync, Info observation, final replay step
 or completion of the third handshake.
-Eleven catch-up probes prevent the second retry, peer delivery, opening,
+Fourteen catch-up probes prevent the second retry, peer delivery, opening,
 initial trust refresh, Comet restart, second stop, another landing,
-three-vote decision, application of the tip, refresh after application
-or progress with B offline.
+three-vote decision, replay as a follower, matching a replayed checkpoint,
+restart with the key at the tip, application of the tip, refresh after
+application or progress with B offline.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

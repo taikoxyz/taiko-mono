@@ -221,6 +221,13 @@ CometBFT restarts, A's app already trusts checkpoint 6. Let A catch
 up to 10 and stop B. Block 11 still carries B's signature for 10.
 Block 12 carries A's signature for 11.
 
+**Can A vote as soon as its execution client reaches block 8?**
+[Compare checkpoints 8 and 9](TLA.md#when-can-a-restart-with-its-validator-key).
+Both times the app reports height 8. At checkpoint 8 the saved
+history matches both hashes and the launcher starts with the key.
+At 9 it starts a follower. After the app catches up and matches 9,
+the launcher restarts with the key. Block 15 confirms A's vote for 14.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

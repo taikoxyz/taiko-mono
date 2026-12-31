@@ -3,8 +3,72 @@
 //! carried by the successor of the first block with the new quorum.
 use super::*;
 use abci::app::Status;
+use alloy_primitives::B256;
 
-type CatchupRow = [u64; 16];
+type CatchupRow = [u64; 18];
+
+// Read only complete launcher messages appended since this restart. A
+// successful status request alone can still be served by a follower.
+fn launch_route(log: &[u8]) -> Result<Option<u64>> {
+    const FOLLOW: &str = "the node runs without the validator key";
+    const RESTART: &str = "restarting with the validator key";
+    const SIGN: &str = "the node starts with the validator key";
+    let mut events = Vec::new();
+    for line in log.split_inclusive(|b| *b == b'\n').filter(|l| l.ends_with(b"\n")) {
+        let Some((_, text)) =
+            std::str::from_utf8(line)?.strip_prefix("I[").and_then(|s| s.split_once("] "))
+        else {
+            continue;
+        };
+        let Some((message, fields)) = text.split_once(" module=main") else { continue };
+        if !fields.starts_with(char::is_whitespace) {
+            continue;
+        }
+        match message.trim_end() {
+            FOLLOW => {
+                ensure!(
+                    fields.trim() == r#"reason="the app does not trust the chain yet""#,
+                    "unexpected follower reason"
+                );
+                events.push(FOLLOW);
+            }
+            RESTART => events.push(RESTART),
+            SIGN => events.push(SIGN),
+            _ => {}
+        }
+    }
+    match events.as_slice() {
+        [] | [FOLLOW] | [FOLLOW, RESTART] => Ok(None),
+        [SIGN] => Ok(Some(1)),
+        [FOLLOW, RESTART, SIGN] => Ok(Some(2)),
+        _ => anyhow::bail!("unexpected launch order {events:?}"),
+    }
+}
+
+fn observed_route(path: &std::path::Path, offset: usize) -> Result<Option<u64>> {
+    launch_route(fs::read(path)?.get(offset..).context("launcher log shrank")?)
+}
+
+#[test]
+fn launch_order() -> Result<()> {
+    let follow = "I[0] the node runs without the validator key   module=main reason=\"the app does not trust the chain yet\"\n";
+    let restart = "I[1] restarting with the validator key   module=main\n";
+    let sign = "I[2] the node starts with the validator key  module=main \n";
+    assert_eq!(launch_route(sign.as_bytes())?, Some(1));
+    assert_eq!(launch_route([follow, restart, sign].concat().as_bytes())?, Some(2));
+    assert_eq!(launch_route([follow, restart, sign.trim_end()].concat().as_bytes())?, None);
+    assert_eq!(launch_route(sign.replace("module=main", "module=other").as_bytes())?, None);
+    assert_eq!(launch_route(sign.replace("module=main", "module=main2").as_bytes())?, None);
+    for log in [
+        [follow, sign].concat(),
+        [sign, sign].concat(),
+        [restart, sign].concat(),
+        follow.replace("trust the chain", "have matching stores"),
+    ] {
+        assert!(launch_route(log.as_bytes()).is_err());
+    }
+    Ok(())
+}
 
 // The Comet RPC is down at this point. Read the app's own /status query
 // over the same ABCI port as Info. Validate the entire response, including
@@ -32,9 +96,62 @@ fn read_status(port: u16) -> Result<Status> {
 
 enum Stage {
     Live,
+    Rejoined(u64),
     Rebooted,
     Waiting(u64),
     Open(u16),
+}
+
+// Isolate Reth's interpretation of a zero safe hash. Feed the actual
+// network blocks to a separate EL. These controlled forkchoice calls
+// cannot identify when the live application refreshed its trust.
+async fn forkchoice_control(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    prefix: &[ExecutionBlock; 3],
+    matched_after: u64,
+) -> Result<()> {
+    let node = replica(f, prefix).await?;
+    let check = async {
+        let engine = node.engine()?;
+        let mut safe13 = 0;
+        for h in 4..=14 {
+            let block = nodes.cmt.envelope(h).await?.block;
+            let hash = block.header.hash_slow();
+            let safe = if h > matched_after { hash } else { B256::ZERO };
+            let checkpoint = if h > 8 {
+                nodes.cmt.envelope(h - 4).await?.block.header.hash_slow()
+            } else {
+                B256::ZERO
+            };
+            ensure!(
+                engine.new_payload(&block).await? == PayloadVerdict::Valid,
+                "control payload {h}"
+            );
+            ensure!(
+                engine.forkchoice(hash, safe, checkpoint).await? == PayloadVerdict::Valid,
+                "control forkchoice {h}"
+            );
+            let tags = el::tags(&node).await?;
+            let expected_safe = if h > matched_after { hash } else { prefix[2].header.hash_slow() };
+            let expected_final = if h > 8 { checkpoint } else { prefix[0].header.hash_slow() };
+            ensure!(
+                tags.map(|(_, hash)| hash) == [hash, expected_safe, expected_final],
+                "unexpected control tags at {h} after match at {matched_after}"
+            );
+            if h == 13 {
+                safe13 = tags[1].0;
+            } else if h == 14 {
+                println!("ETNA-FCU {matched_after} {safe13} {}", tags[1].0);
+            }
+        }
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    let stop = node.stop().await;
+    check?;
+    stop?;
+    Ok(())
 }
 
 struct Catchup {
@@ -68,21 +185,28 @@ impl Catchup {
         let i = self.returning;
         let tip = nodes.cmt.latest_height().await?;
         let (landing, hash) = f.checkpoint().await?;
-        let at = window
-            .saved
-            .iter()
-            .find(|s| s.last_height == landing)
-            .context("checkpoint outside saved history")?;
-        ensure!(hash == at.parent.hash, "different landed hash");
+        // At C9 the checkpoint can be ahead of every file on the returning
+        // peer. Use the uninterrupted peer as an independent reference.
+        ensure!(
+            hash == nodes.cmt.envelope(landing).await?.block.header.hash_slow(),
+            "different landed hash"
+        );
         let (disk, files) = window.files(app_dir(nodes, i))?;
         ensure!(files == 31, "returning app lost a retained file");
-        let (waited, reply, trusted, comet) = match stage {
-            Stage::Live => {
+        let route = if let Stage::Rejoined(route) = stage { route } else { 0 };
+        let (waited, reply, target, trusted, comet) = match stage {
+            Stage::Live | Stage::Rejoined(_) => {
                 let ([h, c, _], _) = window.online(f, nodes, i).await?;
-                (0, 0, c, h)
+                let identity = nodes.peers[i].call("status", &[]).await?;
+                ensure!(
+                    identity["validator_info"]["address"].as_str() ==
+                        Some(f.keys[i].address().as_str()),
+                    "unexpected live validator identity at {h}"
+                );
+                (0, 0, c, c, h)
             }
-            Stage::Rebooted => (0, 0, 0, 0),
-            Stage::Waiting(target) => (target, 0, 0, 0),
+            Stage::Rebooted => (0, 0, 0, 0, 0),
+            Stage::Waiting(target) => (target, 0, 0, 0, 0),
             Stage::Open(port) => {
                 let reply = info(port, &window.saved)?;
                 let status = wait_until(
@@ -91,7 +215,13 @@ impl Catchup {
                     Duration::from_millis(150),
                     || async {
                         let s = read_status(port)?;
-                        Ok((s.trust_phase == TrustPhase::Ready).then_some(s))
+                        let seen = s
+                            .trust_target
+                            .as_ref()
+                            .is_some_and(|t| t.height == landing && t.comet_hash.is_some());
+                        let resolved = s.trust_phase == TrustPhase::Ready ||
+                            (s.trust_phase == TrustPhase::CatchingUp && landing > s.head);
+                        Ok((seen && resolved).then_some(s))
                     },
                 )
                 .await?;
@@ -105,14 +235,18 @@ impl Catchup {
                             disk.anchor.inbox.last_checkpoint_height &&
                         target.generation == 1 &&
                         target.inbox == f.inbox &&
+                        target.height == landing &&
                         target.hash == hash &&
-                        target.comet_hash == Some(at.last_comet_hash),
+                        target.comet_hash ==
+                            Some(bootstrap::confirmed(f, nodes, 0, landing).await?.0),
                     "pre-Comet status disagrees with the saved head or landed hashes"
                 );
-                (0, reply, target.height, 0)
+                let trusted =
+                    if status.trust_phase == TrustPhase::Ready { target.height } else { 0 };
+                (0, reply, target.height, trusted, 0)
             }
         };
-        // In particular, sample the tags after the Ready reply and before
+        // In particular, sample the tags after the trust reply and before
         // launching Comet. A read during startup could see an older view.
         let [latest, safe, finalized, held] =
             window.execution(nodes.formal_el(&f.l2, i), &f.l2).await?;
@@ -143,8 +277,10 @@ impl Catchup {
             held,
             waited,
             reply,
+            target,
             trusted,
             comet,
+            route,
             confirmed,
             voters,
         ]);
@@ -195,10 +331,19 @@ impl Catchup {
             fs::read(nodes.signing_state_path(i))? == frozen,
             "signing state changed before rejoin"
         );
+        let path = nodes.comet_home(i).with_extension("log");
+        let offset = fs::metadata(&path)?.len().try_into()?;
         nodes.formal_start_comet(i)?;
+        let route = wait_until(
+            "validator launch",
+            Duration::from_secs(60),
+            Duration::from_millis(150),
+            || async { observed_route(&path, offset) },
+        )
+        .await?;
         ready(f, nodes, release + 4).await?;
         let restored = Window::capture(g, release + 4)?;
-        self.record(f, &g.current, &restored, Stage::Live).await?;
+        self.record(f, &g.current, &restored, Stage::Rejoined(route)).await?;
 
         g.current.stop_node(other).await;
         let stopped = fs::read(g.current.signing_state_path(other))?;
@@ -209,12 +354,21 @@ impl Catchup {
             self.record(f, &g.current, &window, Stage::Live).await?;
         }
         ensure!(fs::read(g.current.signing_state_path(other))? == stopped, "stopped peer signed");
+        ensure!(observed_route(&path, offset)? == Some(route), "launcher route changed");
+        if release == 9 {
+            for h in [9, 13] {
+                forkchoice_control(f, &g.current, &prefix, h).await?;
+            }
+        }
         Ok(())
     }
 }
 
 async fn run(release: u64, returning: usize) -> Result<()> {
-    ensure!(matches!(release, 5 | 6) && matches!(returning, 1 | 2), "invalid catch-up inputs");
+    ensure!(
+        matches!(release, 5 | 6 | 8 | 9) && matches!(returning, 1 | 2),
+        "invalid catch-up inputs"
+    );
     let mut trace = Catchup { release, returning, rows: Vec::new() };
     with_recovery(async |f, g| trace.observe(f, g).await).await?;
     println!("ETNA-ROLES {returning} {}", trace.other());
@@ -235,12 +389,26 @@ async fn native_two() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a disposable four-validator network"]
+async fn native_at_head() -> Result<()> {
+    run(8, 2).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a disposable four-validator network"]
+async fn native_beyond_head() -> Result<()> {
+    run(9, 1).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires ETNA_JOINT_INPUTS and a disposable four-validator network"]
 async fn driven() -> Result<()> {
     let [release]: [u64; 1] = serde_json::from_str(&std::env::var("ETNA_JOINT_INPUTS")?)?;
     match release {
         5 => run(5, 1).await,
         6 => run(6, 2).await,
+        8 => run(8, 1).await,
+        9 => run(9, 2).await,
         _ => anyhow::bail!("unknown release checkpoint {release}"),
     }
 }

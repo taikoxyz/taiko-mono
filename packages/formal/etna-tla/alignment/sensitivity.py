@@ -141,7 +141,7 @@ def reference_baseline(histories):
 
 
 BASELINES = {
-    "RecoveryCatchupTrace": (recovery_catchup.Row, recovery_catchup.index),
+    "RecoveryCatchupTrace": (recovery_catchup.Row, recovery_catchup.grid),
     "RecoveryJointTrace": (recovery_joint.Row, recovery_joint.index),
     "RecoveryEngineTrace": (recovery_engine.Row, recovery_engine.index),
     "RecoveryQuorumTrace": (recovery_quorum.Row, recovery_quorum.index),
@@ -204,9 +204,9 @@ BASELINES = {
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
     "RecoveryCatchupTrace": ("RecoveryCatchup", "CatchupOrder", (
-        ("stop B instead of A before the first landing", r"online \ {A}", r"online \ {B}"),
+        ("stop B instead of A before the first landing", r"online' = online \ {A}", r"online' = online \ {B}"),
         ("stop A again instead of B", r"online \ {B}", r"online \ {A}"),
-        ("count the offline validator", "Append(votes,online)", "Append(votes,Peers)"),
+        ("count the offline validator", "Append(votes,Voters)", "Append(votes,Peers)"),
         ("use the current roster as confirmed voters", "Mask(votes[Len(votes)-1],1)", "Mask(online,1)"),
         ("read the newest decision as confirmation", "votes[Len(votes)-1]", "votes[Len(votes)]"),
         ("confirm the tip", "<<Tip-1,Mask", "<<Tip,Mask"),
@@ -217,14 +217,27 @@ SUITES = {
         ("promote safe before replay", "![1] = waited]", "![1] = waited, ![2] = waited]"),
         ("promote finalized before replay", "![1] = waited]", "![1] = waited, ![3] = landing]"),
         ("return network height in Info", r"Last(files \cap held)", "Tip"),
-        ("reuse disk trust on reopen", "trusted' = landing",
-         """trusted' = IF phase = "refresh" THEN anchor ELSE landing"""),
+        ("reuse disk trust on reopen", "trusted' = IF",
+         """trusted' = IF phase = "refresh" THEN anchor ELSE IF"""),
+        ("forget an unmatched target", "target' = landing", "target' = IF landing > Last(files) THEN 0 ELSE landing"),
+        ("trust beyond the saved head", r"IF landing \in files \cap held", "IF TRUE"),
+        ("require a successor at the last saved file", r"IF landing \in files \cap held",
+         r"IF landing < Last(files) /\ landing \in files \cap held"),
+        ("count a follower as a voter", r"THEN online ELSE online \ {A}", "THEN online ELSE online"),
+        ("launch keyed while still behind", "starts' = <<trusted = target>>", "starts' = <<TRUE>>"),
+        ("restart before matching the target", r"~Keyed /\ trusted = target", "~Keyed"),
+        ("promote safe during untrusted replay", "IF trusted = 0 THEN tags[2] ELSE h", "h"),
+        ("clear safe on a zero-safe request", "THEN tags[2] ELSE h", "THEN 0 ELSE h"),
+        ("defer the first trusted safe update until keyed", "IF trusted = 0 THEN tags[2]", "IF ~Keyed THEN tags[2]"),
+        ("hide safe retained after late match", r"anchor>> \o tags",
+         r"anchor>> \o (IF route = 2 THEN [tags EXCEPT ![2] = d] ELSE tags)"),
+        ("hide a follower restart", "THEN Len(starts) ELSE 0", "THEN 1 ELSE 0"),
         ("skip the first catch-up block", "h == comet + 1", "h == Tip"),
         ("roll back refreshed trust during replay", r"UNCHANGED <<landing,waited,info,trusted,online",
          r"trusted' = anchor' /\ UNCHANGED <<landing,waited,info,online"),
         ("retain stale trust after takeover", "Poll \\/ (trusted = landing", "Poll \\/ (TRUE"),
-        *((f"overshoot trust at {phase}", "trusted' = landing",
-           f"""trusted' = IF phase = "{phase}" THEN landing+1 ELSE landing""")
+        *((f"overshoot trust at {phase}", "trusted' = IF",
+           fr"""trusted' = IF landing > release /\ phase = "{phase}" THEN landing+1 ELSE IF""")
           for phase in ("decide", "apply", "live")),
         ("prune the next checkpoint too soon", r"(files \ {anchor})", r"(files \ {anchor+1})"),
     )),
@@ -1181,7 +1194,10 @@ def progress_changes(module):
                               ("refresh", 'Refresh("info")'), ("join", "Join"), ("swap", "Swap")):
             yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
         yield "stall on the second landing", "landing < release + 2 /\\", "landing < 5 /\\"
-        yield "require all validators", "3 * Cardinality(online) > 2 * Cardinality(Peers)", "online = Peers"
+        yield "require all validators", "3 * Cardinality(Voters) > 2 * Cardinality(Peers)", "Voters = Peers"
+        yield "refuse to replay without the key", "h <= Tip", r"Keyed /\ h <= Tip"
+        yield "never match a replayed checkpoint", r"trusted = 0 /\ target \in files \cap held", "FALSE"
+        yield "miss the key restart at the tip", "~Keyed", r"~Keyed /\ comet < Tip"
         yield "leave the newest decision unapplied", "h <= Tip", "h < Tip"
         yield "stall trust after apply", "trusted < landing", r'trusted < landing /\ phase # "live"'
         yield "require B after takeover", "Tip + 1 <= landing + 4", r"B \in online /\ Tip + 1 <= landing + 4"

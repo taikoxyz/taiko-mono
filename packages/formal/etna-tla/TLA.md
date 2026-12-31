@@ -2865,9 +2865,58 @@ to catch up. The commit in 11 then demonstrates A's vote for 10.
 On later landings, `Poll` can run before the decision, between that
 decision and its application, or after application. The live sample
 waits for the refresh.
-These runs check the state before Comet starts and at quiet boundaries
-afterward. They do not time the later trust refreshes against individual
-votes or exercise the launcher's key admission policy.
+
+#### When can A restart with its validator key?
+
+Try the other two release points in the same command. In both runs
+A has files 4–8, its saved anchor names checkpoint 4, and the EL has
+just reached 8. ABCI `Info` gives the same answer in both runs.
+The [trust check](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L147-L187)
+also needs the execution and CometBFT hashes at the target.
+
+| Release | Tip | Target before Comet starts | App status  | Launch order             | First vote required from A | Confirmed in |
+| ------: | --: | -------------------------: | ----------- | ------------------------ | -------------------------: | -----------: |
+|       8 |  12 |                          8 | Ready       | Validator                |                         13 |           14 |
+|       9 |  13 |                          9 | Catching up | Follower, then validator |                         14 |           15 |
+
+Follow three separate observations through the second row.
+
+1. **Before Comet starts**, `target = 9` and `trusted = 0`. Zero here
+   means the app has yet to match its target. The fixture checks the
+   target against the landing and a continuously running peer, including
+   the commit carried in block 10. A's own history ends one block short.
+2. **During launch**, the [launcher](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L134-L176)
+   can start CometBFT without the key. In the model `Match` requires
+   both the saved block and EL state. A later `Promote` enables voting.
+   The fixture reads only new log lines and checks the order of the
+   follower, restart and validator messages. The `route` column is 2
+   for that sequence, 1 for direct admission and 0 outside that sample.
+3. **After rejoining**, check the validator address over Comet RPC, then
+   stop B. The successor of 14 confirms that A signed. These runs keep
+   the original Comet stores and signing state. They exercise the trust
+   condition of [SYNC-9-10](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L521-L524)
+   with the same signer throughout.
+
+**Why can two runs of 9 give different safe tags?** At each
+[forkchoice update](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L374-L427)
+the app supplies a zero safe hash until it trusts the chain. The pinned
+Reth versions retain the previous safe tag on that request. A trust
+refresh by itself sends no update. The model lets the first successful
+match occur after any block from 9 through 13.
+
+| Match occurs       | Latest, safe, finalized at 13 | At 14      |
+| ------------------ | ----------------------------- | ---------- |
+| Before applying 13 | 13, 13, 9                     | 14, 14, 10 |
+| After applying 13  | 13, 3, 9                      | 14, 14, 10 |
+
+The [driver](alignment/recovery_catchup.py) requires both histories
+in the TLC export. They may differ only in that one observation of
+`safe`. Each network run supplies its own actual tag. As a separate
+control, the [fixture](alignment/recovery_catchup.rs) feeds the same
+blocks to two fresh ELs and changes the safe hash input after block 9
+or after block 13. It checks every tag by hash through 14. These calls
+test both EL outcomes without controlling the live trust worker.
+The network samples do not establish the precise refresh height.
 
 #### Does every lander stop on the same fork?
 
