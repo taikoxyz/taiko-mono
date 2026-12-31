@@ -28,7 +28,7 @@ mod persistence;
 pub(super) enum Tail {
     Plain,
     Finality([u64; 2]),
-    Store([u64; 2]),
+    Store([u64; 3]),
 }
 
 const CHECKPOINT: u64 = 126;
@@ -170,7 +170,7 @@ async fn reopen(app: &mut Node, cut: u64) {
 // Rebuild the parent Inbox from its actual words before applying the
 // landing. Preserving its root checks that this projection includes all
 // prior records, including G0's two landings and G1's activation at 69.
-fn include(app: &Node, pin: u64, landed: &AppState) {
+fn landing_image(app: &Node, pin: u64, landed: &AppState) -> crate::test_utils::TestState {
     let height = landed.last_height;
     assert!(matches!(height, FIRST | EPOCH_BOUNDARY));
     let address = app.params.inbox;
@@ -186,7 +186,7 @@ fn include(app: &Node, pin: u64, landed: &AppState) {
         slots.extend(inbox::landing_record_slots(FIRST));
     }
     let l1 = app.l1().state();
-    assert!(!l1.headers.contains_key(&(pin + 1)));
+    assert_eq!(l1.finalized, pin);
     let parent = l1.headers[&pin].clone();
     let proof = l1.states[&pin].witness(address, &slots);
     drop(l1);
@@ -200,9 +200,14 @@ fn include(app: &Node, pin: u64, landed: &AppState) {
         (el, landed.parent.hash.into()),
         (comet, landed.last_comet_hash.into()),
     ]);
+    inbox_words_state(address, words)
+}
+
+fn include(app: &Node, pin: u64, landed: &AppState) {
+    assert!(!app.l1().state().headers.contains_key(&(pin + 1)));
     let mut header = l1_header(pin + 1, Fixture::l1_timestamp(pin + 1));
-    header.parent_hash = parent.hash();
-    app.l1().insert_block(header, inbox_words_state(address, words));
+    header.parent_hash = app.l1().state().headers[&pin].hash();
+    app.l1().insert_block(header, landing_image(app, pin, landed));
 }
 
 // At depth four the next block needs a newer checkpoint. Inclusion
@@ -265,7 +270,7 @@ async fn apply(
     history: &snapshot::History,
     req: request::FinalizeBlock,
     observer: Option<&finality::Observer>,
-    replay: bool,
+    replay: Option<&persistence::Trial>,
 ) -> Result<Response, AbciError> {
     let parent = app.state().unwrap().clone();
     let h = req.height.value();
@@ -303,7 +308,9 @@ async fn apply(
     let words = &sample.words;
     app.engine().set_staking_words(el, app.params.staking, words);
     let start = app.engine().state().calls.len();
-    let out = if anchor.is_some() || replay {
+    let out = if let Some(run) = replay {
+        run.replay(app, req, &parent).await?
+    } else if anchor.is_some() {
         app.handle(Request::FinalizeBlock(req)).await?
     } else {
         assert_eq!(h, LAST);
@@ -379,11 +386,13 @@ enum Event {
     Include,
     Blocked,
     Matched,
+    Waiting,
 }
 
 #[derive(Clone, Copy, Default)]
 struct Events {
     masks: [u64; 7],
+    waiting: u64,
     floor: Option<u64>,
     rechecked: Option<u64>,
 }
@@ -441,8 +450,14 @@ impl AbciHandler for Peer {
                     }
                     "rollover/include" | "rollover/final" => {
                         let finalized = e.message == "rollover/final";
-                        landing(app, self.pin, finalized).await;
-                        (h, if finalized { Event::Matched } else { Event::Include })
+                        if let Some(run) = self.persistence.as_ref().filter(|r| r.lagging(self.bit))
+                        {
+                            run.wait_at_parent(app, self.pin, finalized).await;
+                            (h, if finalized { Event::Waiting } else { Event::Include })
+                        } else {
+                            landing(app, self.pin, finalized).await;
+                            (h, if finalized { Event::Matched } else { Event::Include })
+                        }
                     }
                     _ => panic!("unexpected G1 command {e:?}"),
                 };
@@ -477,14 +492,24 @@ impl AbciHandler for Peer {
                     peer.view(app, self.pin);
                 }
                 let start = app.engine().state().calls.len();
+                let run = self
+                    .persistence
+                    .as_ref()
+                    .filter(|_| h >= LAST)
+                    .map(|run| (run, app.l1().state().calls.len()));
                 let out = app.handle(req).await?;
+                if let Some((run, before)) = run {
+                    run.process(app, self.bit, h, &out, before);
+                }
                 if let Some(peer) = observer.as_deref_mut() {
                     peer.process(app, self.pin, &out, empty);
-                    if matches!(out, Response::ProcessProposal(response::ProcessProposal::Reject)) {
-                        assert!(app.verdicts.get(&hash).is_none());
-                        assert!(successor::NextBlock::writes_since(app, start).is_empty());
-                        return Ok(out);
-                    }
+                }
+                if (run.is_some() || observer.is_some()) &&
+                    matches!(out, Response::ProcessProposal(response::ProcessProposal::Reject))
+                {
+                    assert!(app.verdicts.get(&hash).is_none());
+                    assert!(successor::NextBlock::writes_since(app, start).is_empty());
+                    return Ok(out);
                 }
                 assert!(
                     matches!(out, Response::ProcessProposal(response::ProcessProposal::Accept)),
@@ -526,7 +551,7 @@ impl AbciHandler for Peer {
                 if let Some(run) = self.persistence.as_ref().filter(|_| h == LAST) {
                     return run.decide(app, self.bit, &self.history, p).await;
                 }
-                return apply(app, self.mode, &self.history, p, observer.as_deref(), false).await;
+                return apply(app, self.mode, &self.history, p, observer.as_deref(), None).await;
             }
             Request::Commit => {
                 let pending = app.pending.clone().unwrap();
@@ -563,7 +588,13 @@ impl AbciHandler for Peer {
                 Event::Include => assert_eq!(blocked, 0),
                 Event::Blocked => assert_eq!((included, matched), (7, 0)),
                 Event::Matched => assert_eq!(blocked.count_ones(), 1),
-                Event::Prepare => assert_eq!((blocked, matched), (self.bit, 7)),
+                Event::Waiting => {
+                    assert_eq!(blocked.count_ones(), 1);
+                    assert_eq!(row.waiting, 0);
+                    row.waiting = self.bit;
+                    return Ok(out);
+                }
+                Event::Prepare => assert_eq!((blocked, matched | row.waiting), (self.bit, 7)),
                 Event::Reopen => assert_eq!(row.masks[Event::Commit as usize], 7),
                 _ => {}
             }
@@ -633,10 +664,10 @@ pub(super) async fn run(
             trial = Some(finality::Trial::new(&nodes, mode, [early, poll]));
             ("TestEtnaRecoveryFinality", "ETNA-FINALITY ")
         }
-        Tail::Store([target, stop]) => {
+        Tail::Store([target, stop, sibling]) => {
             config["target"] = json!(target);
             config["stop"] = json!(stop);
-            persistence = Some(persistence::Trial::new(mode, target, stop));
+            persistence = Some(persistence::Trial::new(mode, target, stop, sibling));
             ("TestEtnaRecoveryStore", "ETNA-STORE ")
         }
     };

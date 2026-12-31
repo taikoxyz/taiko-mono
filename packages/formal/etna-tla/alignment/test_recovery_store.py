@@ -10,7 +10,7 @@ from check import changed
 from test_recovery_rollover import prefix, sample
 
 
-def trace(mode, target, stop):
+def trace(mode, target, stop, sibling):
     voters = (7, 6, 5, 6, 6)[mode]
     code = (21, 36, 33, 36, 36)[mode]
     leader = (1, 4, 4, 2, 4)[mode]
@@ -23,27 +23,35 @@ def trace(mode, target, stop):
     disk = 130 if stop < 3 else 131
     live = 130 if stop < 4 else 131
     pending = 131 if 1 <= stop <= 3 else 0
-    key = mode, target, stop
+    key = mode, target, stop, sibling
+    trust = 126 if sibling else 127
+    view = sibling, 126 if sibling == 1 else 127, int(not sibling)
+    decided = (0, 127, 1, 2 if sibling else 0, 0)
     masks = code, code, signed, voters, voters
     saved = disk, 126 if disk == 130 else 127, 126 if stop <= 3 else 127
     replay = int(disk == 130)
     return (
         store.Row(*key, 0, 131, comet, latest, live, 0, int(stop > 0), int(stop > 3),
                   int(stop > 4), *masks, leader, voters, voters,
-                  saved[0], live, pending, el, *saved[1:], 127, code),
+                  saved[0], live, pending, el, *saved[1:], trust, code, *view, 0, int(not sibling)),
         store.Row(*key, 1, 131, comet, latest, disk, 0, 0, 0, 0, *masks, 0, 0, 0,
-                  saved[0], disk, 0, el, *saved[1:], 127, code),
+                  saved[0], disk, 0, el, *saved[1:], trust, code, *view, 0, 0),
         store.Row(*key, 2, 131, 131, 131, 131, int(comet == 130), replay, replay, replay,
-                  *masks, 0, 0, 0, 131, 131, 0, 131, 127, 126 if stop == 3 else 127, 127, code),
+                  *masks, 0, 0, 0, 131, 131, 0, 131, 127, 126 if stop == 3 else 127,
+                  trust, code, *decided),
         store.Row(*key, 3, 132, 132, 132, 132, 0, 1, 1, 1, code, code,
                   132 if voters & target else signed, voters, voters, child, voters, voters,
-                  132, 132, 0, 132, 128, 128, 128, code),
+                  132, 132, 0, 132, 128, 128, 128, code, 0, 128, 2, 0, 1),
     )
 
 
 class StoreReplay(unittest.TestCase):
     def setUp(self):
-        self.logs = {k: trace(*k) for k in product(range(5), (1, 2, 4), range(7))}
+        self.logs = {k: trace(*k) for k in product(range(5), (1, 2, 4), range(7), (0,))}
+        for mode, bit in ((1, 1), (2, 2), (3, 1), (4, 1)):
+            for sibling in (1, 2):
+                key = mode, bit, 0, sibling
+                self.logs[key] = trace(*key)
         self.old = prefix((0, 1))
         self.parents = {}
         for m in range(5):
@@ -56,17 +64,17 @@ class StoreReplay(unittest.TestCase):
                 else 5 if r.height == 129 and m == 4 else voters) for r in base)
 
     def test_exact_grid_and_phase_order(self):
-        rows = self.logs.pop((4, 1, 3))
+        rows = self.logs.pop((4, 1, 3, 0))
         for bad in ([], [rows[:3]], [rows[1:]], [rows[::-1]], [rows, rows], [rows+rows],
                     [changed(rows, 1, stop=5)], [rows[:2] + (rows[2]._replace(step=1), rows[3])]):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 store.index([*self.logs.values(), *bad])
-        self.logs[4, 1, 3] = rows
+        self.logs[4, 1, 3, 0] = rows
         self.assertEqual(store.GRID, self.logs.keys())
         self.assertEqual(store.index(self.logs.values()), self.logs)
 
     def test_both_paths_compare_both_prefixes(self):
-        results = [(self.old, self.parents[m], rows) for (m, _, _), rows in self.logs.items()]
+        results = [(self.old, self.parents[m], rows) for (m, _, _, _), rows in self.logs.items()]
         with patch.object(store, "replay", return_value=results) as run:
             for model in (None, self.logs):
                 self.assertEqual(store.observe("client", self.old, self.parents, model), self.logs)
@@ -88,19 +96,35 @@ class StoreReplay(unittest.TestCase):
                 (3, 2, dict(floor=127)), (3, 3, dict(floor=126)), (4, 0, dict(ack=1)),
                 (4, 2, dict(finals=1, commits=1)), (5, 0, dict(comet=131)), (6, 2, dict(replay=1)),
                 (6, 3, dict(confirmed=5)), (6, 3, dict(last_vote=132))):
-            key = (4, 1, stop)
+            key = (4, 1, stop, 0)
             with self.subTest(stop=stop, step=step, edits=edits), self.assertRaises(SystemExit):
                 store.check_join({key: changed(self.logs[key], step, **edits)}, self.parents)
 
+    def test_replacing_a_sibling_does_not_release_the_replay(self):
+        for sibling in (1, 2):
+            key = 4, 1, 0, sibling
+            rows = self.logs.pop(key)
+            for edits in ([], [changed(rows, 1, sibling=0)], [rows[:2] + self.logs[4, 1, 0, 0][2:]]):
+                with self.assertRaises(SystemExit):
+                    store.index([*self.logs.values(), *edits])
+            self.logs[key] = rows
+            store.check_join({key: rows}, self.parents)
+            for i, changes in ((0, dict(accepted=1)), (0, dict(tip=0)), (1, dict(finalized=1)),
+                               (1, dict(trust=127)), (1, dict(latest=126 if sibling == 2 else 127)),
+                               (2, dict(polls=1)), (2, dict(tip=sibling)), (2, dict(trust=127)),
+                               (2, dict(finalized=0)), (3, dict(polls=2)), (3, dict(accepted=0))):
+                with self.subTest(key=key, i=i, changes=changes), self.assertRaises(SystemExit):
+                    store.check_join({key: changed(rows, i, **changes)}, self.parents)
+
     def test_alter_each_boundary_including_only_the_durable_copy(self):
-        for k in ((4, 1, 3), (0, 1, 0), (2, 2, 5)):
+        for k in ((4, 1, 3, 0), (0, 1, 0, 0), (2, 2, 5, 0), (2, 2, 0, 2)):
             rows = self.logs[k]
             controls = list(store.controls({k: rows}))
             self.assertEqual(len(controls), len(set(controls)))
             self.assertNotIn(rows, controls)
             for i, row in enumerate(rows):
                 self.assertIn(rows[:i] + rows[i+1:], controls)
-                for col in range(3, len(row)):
+                for col in range(4, len(row)):
                     variant = list(row)
                     variant[col] ^= 1
                     altered = list(rows)

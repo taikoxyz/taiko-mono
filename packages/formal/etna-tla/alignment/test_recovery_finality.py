@@ -91,6 +91,13 @@ class Finality(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     finality.check_join({key: rows[:-1]}, self.parents)
 
+    def test_a_renumbered_retry_cannot_replace_the_initial_view(self):
+        for key, rows in self.logs.items():
+            if len(rows) == 2:
+                bad = (rows[1]._replace(round=0),)
+                with self.subTest(key=key), self.assertRaises(SystemExit):
+                    finality.index({**self.logs, key: bad}.values())
+
     def test_every_observation_and_a_dropped_retry_are_challenged(self):
         bad = list(finality.controls(self.logs))
         self.assertEqual(len(bad), len(set(bad)))
@@ -99,6 +106,7 @@ class Finality(unittest.TestCase):
         for rows in self.logs.values():
             if len(rows) == 2:
                 self.assertIn(rows[:-1], controls)
+                self.assertIn((rows[1]._replace(round=0),), controls)
             for n, row in enumerate(rows):
                 for field in row._fields[3:]:
                     self.assertIn(changed(rows, n, **{field: getattr(row, field) ^ 1}), controls)

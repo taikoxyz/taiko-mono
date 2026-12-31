@@ -11,14 +11,18 @@ from wait import index as index_inputs
 
 MODULE = "RecoveryStoreTrace"
 SCENARIO = "RecoveryStore"
-Row = namedtuple("Row", "mode target stop step block comet response info replay finals commits ack "
+Row = namedtuple("Row", "mode target stop sibling step block comet response info replay finals commits ack "
                         "signers next last_vote seen confirmed proposer pv pc "
-                        "disk local pending el checkpoint floor trust after")
-GRID = set(product(range(5), (1, 2, 4), range(7)))
+                        "disk local pending el checkpoint floor trust after "
+                        "tip latest finalized polls accepted")
+GRID = set(product(range(5), (1, 2, 4), range(7), (0,)))
+# Only an observer can lag without withholding voting power on these paths.
+GRID.update((m, peer, 0, sibling) for m, peer in ((1, 1), (2, 2), (3, 1), (4, 1))
+            for sibling in (1, 2))
 
 
 def index(histories):
-    logs = index_inputs(histories, GRID, inputs=lambda row: row[:3])
+    logs = index_inputs(histories, GRID, inputs=lambda row: row[:4])
     for key, rows in logs.items():
         if tuple(r.step for r in rows) != (0, 1, 2, 3):
             raise SystemExit(f"Incomplete store history for {key}")
@@ -37,19 +41,32 @@ def check_join(logs, parents):
     # Join the new FilePV observations to the last actual vote by this
     # key. A removed validator must keep that vote across both heights.
     for key, (cut, boot, replayed, child) in logs.items():
-        mode, bit, stop = key
+        mode, bit, stop, sibling = key
         prefix = parents[mode]
         end = prefix[-1]
         keys = end.seen
         last = max(r.height for r in prefix if r.seen & bit)
         if (end.height, end.checkpoint, end.floor) != (130, 126, 126):
             raise SystemExit(f"Wrong G1 parent at {key}")
+        if sibling and (keys & bit or stop):
+            raise SystemExit(f"Invalid lagging observer at {key}")
         for row in (cut, boot, replayed, child):
             if ((row.signers, row.next, row.after) != (end.saved, end.future, end.after)
                     or (row.seen, row.confirmed) != (keys, keys)
                     or row.last_vote != (row.block if keys & bit else last)):
                 raise SystemExit(f"Vote history changed at {key}, step {row.step}")
-            if (row.info != row.local or row.trust != row.block - 4
+            # The worker can still match 126 when the handshake has already
+            # adopted the new anchor. Refresh it before the next proposal.
+            tip = sibling if row.step < 2 else 0
+            latest = 126 if tip == 1 else row.block - 4
+            pin = 0 if tip else row.block - 130
+            waits = 2 if sibling and row.step == 2 else 0
+            accepted = row.step == 3 or (row.step == 0 and not sibling)
+            if ((row.tip, row.latest, row.finalized, row.polls, row.accepted)
+                    != (tip, latest, pin, waits, accepted)):
+                raise SystemExit(f"Wrong L1 view or replay at {key}, step {row.step}")
+            trust = 126 if sibling and row.step < 3 else row.block - 4
+            if (row.info != row.local or row.trust != trust
                     or row.checkpoint != row.disk - 4 or row.floor > row.checkpoint):
                 raise SystemExit(f"Wrong store or trust observation at {key}, step {row.step}")
         for row in (cut, child):
@@ -87,7 +104,7 @@ def controls(logs):
     for rows in logs.values():
         for i, row in enumerate(rows):
             yield rows[:i] + rows[i+1:]
-            for field in Row._fields[3:]:
+            for field in Row._fields[4:]:
                 altered = row._replace(**{field: getattr(row, field) ^ 1})
                 yield rows[:i] + (altered,) + rows[i+1:]
 
@@ -103,8 +120,8 @@ def main():
         driven = observe(client, old, parents, model)
         check_join(driven, parents)
     compare(jar, SCENARIO, MODULE, Row, model, driven, native, controls, traces,
-            peer="Forge + three ABCI apps + CometBFT", control_batch=312,
-            control_key=lambda rows: rows[0][:3])
+            peer="Forge + three ABCI apps + CometBFT", control_batch=248,
+            control_key=lambda rows: rows[0][:4])
 
 
 if __name__ == "__main__":

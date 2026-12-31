@@ -36,7 +36,7 @@ class SensitivityTest(unittest.TestCase):
                           "RecoveryVoteTrace": 6, "RecoveryQuorumTrace": 7,
                           "RecoveryRoundsTrace": 7, "RecoveryFreshTrace": 8,
                           "RecoveryConfirmTrace": 6, "RecoveryRolloverTrace": 15,
-                          "RecoveryFinalityTrace": 13, "RecoveryStoreTrace": 13}
+                          "RecoveryFinalityTrace": 13, "RecoveryStoreTrace": 16}
                 self.assertEqual(len(changes), counts.get(module, 1))
                 for i, (_, old, new) in enumerate(changes):
                     mutated = edit(source, old, new)
@@ -191,6 +191,28 @@ class SensitivityTest(unittest.TestCase):
             probe(Mock(side_effect=[None, ValueError("unexpected failure")]))
         with self.assertRaisesRegex(SystemExit, "accepted missing history 1"):
             probe(Mock(side_effect=[None, SystemExit(0)]))
+
+    def test_check_exports_renumbers_zero_based_steps_and_rounds(self):
+        from test_recovery_finality import make
+        from test_recovery_store import trace
+
+        for module, runner, rows in (
+            ("RecoveryFinalityTrace", sensitivity.recovery_finality, make(4, 4, 0)),
+            ("RecoveryStoreTrace", sensitivity.recovery_store, trace(4, 1, 0, 2)),
+        ):
+            row, validate = sensitivity.BASELINES[module]
+            field = "round" if module == "RecoveryFinalityTrace" else "step"
+            key = rows[0][:row._fields.index(field)]
+            output = json.dumps("ETNA " + json.dumps(rows))
+            checked = Mock(wraps=validate)
+            with self.subTest(module=module), patch.object(runner, "GRID", {key}), \
+                    patch.dict(sensitivity.BASELINES, {module: (row, checked)}):
+                sensitivity.check_exports(module, "Store", output)
+                calls = [c.args[0] for c in checked.call_args_list]
+                for i in range(len(rows) - 1):
+                    shifted = rows[:i] + tuple(r._replace(**{field: n})
+                                               for n, r in enumerate(rows[i+1:], i))
+                    self.assertIn({shifted}, calls)
 
     def test_renumbered_rpc_omissions_cannot_hide_behind_consecutive_steps(self):
         from test_anchor_rpc import fixture

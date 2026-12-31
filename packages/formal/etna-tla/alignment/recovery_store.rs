@@ -1,6 +1,41 @@
 //! Observe a single peer across interrupted H131 application, startup,
 //! the stock Comet handshake and the next committed settlement.
 use super::*;
+use crate::{envelope::AnchorWitness, l1::verify_anchor_witness, types::AnchorState};
+use alloy_primitives::Address;
+use std::{future::poll_fn, pin::pin};
+
+// Read the selected tip independently of the finalized pointer. The
+// reference is the anchor actually decided by the two unaffected peers.
+fn tip(l1: &MockL1, address: Address, b: &AnchorState) -> [u64; 3] {
+    let view = l1.state();
+    let (&n, header) = view.headers.last_key_value().unwrap();
+    assert!(n == b.number || n == b.number + 1);
+    let witness = AnchorWitness {
+        l1_header: header.clone(),
+        inbox: view.states[&n].witness(address, &inbox::anchor_slots()),
+    };
+    let anchor = verify_anchor_witness(&witness, address).unwrap();
+    let branch = if n > b.number {
+        assert_eq!(view.headers[&b.number].hash(), b.hash);
+        let mut child = l1_header(n, Fixture::l1_timestamp(n));
+        child.parent_hash = b.hash;
+        child.state_root = anchor.state_root;
+        assert_eq!(header, &RawL1Header::from(&child));
+        0
+    } else if anchor.hash == b.hash {
+        assert_eq!(&anchor, b);
+        0
+    } else {
+        let mut sibling = l1_header(n, Fixture::l1_timestamp(n));
+        sibling.parent_hash = view.headers[&(n - 1)].hash();
+        sibling.beneficiary = Address::repeat_byte(3);
+        sibling.state_root = anchor.state_root;
+        assert_eq!(header, &RawL1Header::from(&sibling));
+        if anchor.state_root == b.state_root { 2 } else { 1 }
+    };
+    [branch, anchor.inbox.last_checkpoint_height, view.finalized - (b.number - 1)]
+}
 
 #[derive(Default)]
 struct Trace {
@@ -12,23 +47,140 @@ struct Trace {
     saved: bool,
     reopened: bool,
     infos: usize,
-    samples: Vec<[u64; 8]>,
+    accepted: Option<bool>,
+    polls: u64,
+    samples: Vec<[u64; 13]>,
 }
 
 pub(super) struct Trial {
     mode: u64,
     target: u64,
     stop: u64,
+    sibling: u64,
     trace: Mutex<Trace>,
 }
 
 impl Trial {
-    pub(super) fn new(mode: u64, target: u64, stop: u64) -> Arc<Self> {
-        Arc::new(Self { mode, target, stop, trace: Mutex::default() })
+    pub(super) fn new(mode: u64, target: u64, stop: u64, sibling: u64) -> Arc<Self> {
+        Arc::new(Self { mode, target, stop, sibling, trace: Mutex::default() })
     }
 
     pub(super) fn first(&self) -> AppState {
         self.trace.lock().unwrap().first.clone().unwrap()
+    }
+
+    pub(super) fn lagging(&self, bit: u64) -> bool {
+        bit == self.target && self.sibling != 0
+    }
+
+    // The finality barrier advances the validators only. Keep this
+    // observer at the common parent through the proposal and restart.
+    pub(super) async fn wait_at_parent(&self, app: &mut Node, pin: u64, barrier: bool) {
+        let before = app.store.load().unwrap().unwrap();
+        assert_eq!((before.last_height, before.anchor.number), (LIMIT, pin));
+        assert_eq!(app.l1().state().finalized, pin);
+        if !barrier {
+            assert!(!app.l1().state().headers.contains_key(&(pin + 1)));
+            let mut header = l1_header(pin + 1, Fixture::l1_timestamp(pin + 1));
+            header.parent_hash = before.anchor.hash;
+            header.beneficiary = Address::repeat_byte(3);
+            let state = if self.sibling == 1 {
+                app.l1().state().states[&pin].clone()
+            } else {
+                landing_image(app, pin, &app.store.load_at(FIRST).unwrap().unwrap())
+            };
+            app.l1().insert_block(header, state);
+        }
+        assert!(matches!(app.own_anchor(pin + 1).await, Err(AbciError::L1Pending(_))));
+        app.refresh_trust().await.unwrap();
+        check_target(app, pin, CHECKPOINT);
+        assert!(app.pending.is_none() && app.verdicts.0.is_empty());
+        assert_eq!(app.state(), Some(&before));
+        assert_eq!(app.store.load().unwrap().as_ref(), Some(&before));
+        assert_eq!(app.store.state_heights().unwrap(), (CHECKPOINT..=LIMIT).collect::<Vec<_>>());
+    }
+
+    pub(super) fn process(&self, app: &Node, bit: u64, height: u64, out: &Response, before: usize) {
+        let accepted = matches!(out, Response::ProcessProposal(response::ProcessProposal::Accept));
+        if height == LAST && self.lagging(bit) {
+            assert!(matches!(out, Response::ProcessProposal(response::ProcessProposal::Reject)));
+            assert_eq!(app.halt.as_deref(), Some("anchor_not_final"));
+            assert_eq!(&app.l1().calls()[before..], &[L1Call::Finalized]);
+            assert!(app.pending.is_none() && app.verdicts.0.is_empty());
+            assert_eq!(app.store.load().unwrap().as_ref(), app.state());
+        } else {
+            assert!(accepted);
+        }
+        if bit == self.target {
+            assert!(self.trace.lock().unwrap().accepted.replace(accepted).is_none());
+        }
+    }
+
+    // Keep one actual cold FinalizeBlock pending across two distinct
+    // reads of the parent. Replacing its child does not finalize the child.
+    pub(super) async fn replay(
+        &self,
+        app: &mut Node,
+        req: request::FinalizeBlock,
+        parent: &AppState,
+    ) -> Result<Response, AbciError> {
+        if self.sibling == 0 {
+            return app.handle(Request::FinalizeBlock(req)).await;
+        }
+        let b = self.trace.lock().unwrap().decided.as_ref().unwrap().2.anchor.clone();
+        let pin = parent.anchor.number;
+        assert_eq!(b.number, pin + 1);
+        check_target(app, pin, CHECKPOINT);
+        let (l1, engine, store) = (app.l1.clone(), app.engine.clone(), app.store.clone());
+        let address = app.params.inbox;
+        let state = landing_image(app, pin, &store.load_at(FIRST).unwrap().unwrap());
+        let mut replacement = l1_header(pin + 1, Fixture::l1_timestamp(pin + 1));
+        replacement.parent_hash = parent.anchor.hash;
+        let mut start = l1.state().calls.len();
+        let before = engine.state().calls.len();
+        let mut polls = 0;
+        let mut future = pin!(app.handle(Request::FinalizeBlock(req)));
+        let out = poll_fn(|cx| {
+            let result = future.as_mut().poll(cx);
+            if result.is_pending() &&
+                polls < 2 &&
+                l1.calls()[start..] == [L1Call::Finalized, L1Call::Header(pin)]
+            {
+                let [branch, _, finalized] = tip(&l1, address, &b);
+                assert_eq!(finalized, 0);
+                assert_eq!(l1.state().headers[&pin].hash(), parent.anchor.hash);
+                assert_eq!(engine.state().calls.len(), before);
+                let el = engine.state();
+                let (&h, header) = el.chain.last_key_value().unwrap();
+                assert_eq!((h, header.hash_slow()), (LIMIT, parent.parent.hash));
+                assert_eq!(store.load().unwrap().as_ref(), Some(parent));
+                assert_eq!(
+                    store.state_heights().unwrap(),
+                    (CHECKPOINT..=LIMIT).collect::<Vec<_>>()
+                );
+                assert!(store.fatal_evidence().unwrap().is_none());
+                if polls == 0 {
+                    assert_eq!(branch, self.sibling);
+                    let selected = l1.insert_block(replacement.clone(), state.clone());
+                    assert_eq!(selected.hash(), b.hash);
+                    assert_eq!(l1.state().finalized, pin);
+                } else {
+                    assert_eq!(branch, 0);
+                    l1.set_finalized(pin + 1);
+                }
+                start += 2;
+                polls += 1;
+            }
+            result
+        })
+        .await?;
+        assert_eq!(polls, 2);
+        assert!(
+            l1.calls()[start..].starts_with(&[L1Call::Finalized, L1Call::CanonicalHash(pin + 1)])
+        );
+        assert_eq!(tip(&l1, address, &b), [0, FIRST, 1]);
+        self.trace.lock().unwrap().polls = polls;
+        Ok(out)
     }
 
     pub(super) async fn info(
@@ -63,7 +215,7 @@ impl Trial {
             assert_eq!(self.trace.lock().unwrap().samples.len(), 2);
         }
         assert_eq!(app.verdicts.get(&req.hash).is_none(), replay);
-        let out = apply(app, self.mode, history, req.clone(), None, replay).await?;
+        let out = apply(app, self.mode, history, req.clone(), None, replay.then_some(self)).await?;
         let Response::FinalizeBlock(reply) = &out else { unreachable!() };
         let pending = app.pending.as_ref().unwrap();
         let mut trace = self.trace.lock().unwrap();
@@ -120,9 +272,11 @@ impl Trial {
                 assert_eq!(app.state(), Some(&disk));
                 assert_eq!(generation::published(app), doc);
                 assert!(app.pending.is_none() && app.verdicts.0.is_empty());
-                assert_eq!(app.l1().state().finalized, pin + 1);
-                read_record(app, false, FIRST, pin + 1).await.unwrap();
-                check_target(app, pin + 1, FIRST);
+                let (checkpoint, finalized) =
+                    if self.sibling == 0 { (FIRST, pin + 1) } else { (CHECKPOINT, pin) };
+                assert_eq!(app.l1().state().finalized, finalized);
+                read_record(app, false, checkpoint, finalized).await.unwrap();
+                check_target(app, finalized, checkpoint);
                 assert_eq!(app.store.state_heights().unwrap(), retained);
                 let mut trace = self.trace.lock().unwrap();
                 assert_eq!((trace.samples.len(), trace.infos), (1, 1));
@@ -160,8 +314,13 @@ impl Trial {
         let executed = if el == LAST { &trace.decided.as_ref().unwrap().2 } else { local };
         assert_eq!((el, header.hash_slow()), (executed.last_height, executed.parent.hash));
         let target = app.trust.target.as_ref().unwrap();
-        let offset = u64::from(step == 3);
-        check_target(app, pin + 1 + offset, FIRST + offset);
+        let offset = if step == 3 { 2 } else { u64::from(self.sibling == 0) };
+        check_target(app, pin + offset, CHECKPOINT + offset);
+        let [branch, latest, finalized] =
+            tip(app.l1(), app.params.inbox, &trace.decided.as_ref().unwrap().2.anchor);
+        let polls = std::mem::take(&mut trace.polls);
+        let accepted = trace.accepted.take();
+        assert_eq!(accepted.is_some(), matches!(step, 0 | 3));
         trace.samples.push([
             disk.last_height,
             local.last_height,
@@ -171,6 +330,11 @@ impl Trial {
             floor,
             target.height,
             code(&disk),
+            branch,
+            latest,
+            finalized,
+            polls,
+            u64::from(accepted.unwrap_or(false)),
         ]);
     }
 
@@ -187,6 +351,10 @@ impl Trial {
         assert_eq!(app.state(), Some(&disk));
         assert!(app.pending.is_none() && app.verdicts.0.is_empty());
         assert_eq!(app.l1().state().finalized, pin + 1);
+        if self.lagging(bit) {
+            check_target(app, pin, CHECKPOINT);
+            read_record(app, false, FIRST, pin + 1).await.unwrap();
+        }
         check_target(app, pin + 1, FIRST);
         let first = app.store.load_at(FIRST).unwrap().unwrap();
         {
@@ -219,11 +387,14 @@ impl Trial {
             if step == 0 {
                 let commits = if self.stop == 3 { 7 ^ self.target } else { 7 };
                 let actor = sample[14];
-                assert_eq!(events[5].masks, [0, actor, 7, commits, 7, actor, 7]);
+                let waiting = if self.sibling == 0 { 0 } else { self.target };
+                assert_eq!(events[5].waiting, waiting);
+                let current = 7 ^ waiting;
+                assert_eq!(events[5].masks, [0, actor, current, commits, 7, actor, current]);
             } else if step == 3 {
                 assert_eq!(events[6].masks, [0, sample[14], 7, 7, 0, 0, 0]);
             }
-            let mut row = vec![self.mode, self.target, self.stop];
+            let mut row = vec![self.mode, self.target, self.stop, self.sibling];
             row.extend(sample);
             row.extend(app);
             rows.push(row);

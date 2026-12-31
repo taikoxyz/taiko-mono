@@ -208,7 +208,7 @@ SUITES = {
         ("expose the pending height as committed", "!.pending = s.block,", "!.pending = s.block, !.local = s.block,"),
         ("skip saving the response", "!.response = s.block", "!.response = @"),
         ("leave the app file at its parent", "!.disk = s.pending", "!.disk = @"),
-        ("save the old checkpoint", "!.checkpoint = s.trust", "!.checkpoint = @"),
+        ("save the old checkpoint", "!.checkpoint = s.latest", "!.checkpoint = @"),
         ("prune before the save interruption", 'After(3,"prune")', '"prune"'),
         ("leave the old retained file", "!.floor = s.checkpoint", "!.floor = @"),
         ("lose the application commit", "!.commits = @ + 1", "!.commits = @"),
@@ -218,13 +218,23 @@ SUITES = {
         ("reopen at the consensus height", "!.local = s.disk", "!.local = s.comet"),
         ("reopen with the old trust", "!.trust = 0", "!.trust = @"),
         ("reset the execution head on reopen", '!.phase = "read",', '!.phase = "read", !.el = s.disk,'),
-        ("authenticate the previous checkpoint", "!.trust = 127", "!.trust = 126"),
+        ("authenticate the previous checkpoint", "!.trust = record", "!.trust = 126"),
         ("count a synchronized store as a replay", "!.replay = todo", "!.replay = 1"),
-        ("reuse a response before the app save", 's.local = s.comet -> "execute"',
-         's.local = s.comet -> IF s.response = s.block THEN "record" ELSE "execute"'),
+        ("reuse a response before the app save", 's.local = s.comet -> IF',
+         's.local = s.comet -> IF s.response = s.block THEN "record" ELSE IF'),
         ("miss the state-only replay", 's.response = s.block -> "state"', 's.response = s.block -> "record"'),
         ("omit the handshake replay count", "!.replay = todo", "!.replay = 0"),
         ("advance the next checkpoint too far", "!.trust = 128", "!.trust = 129"),
+        ("accept a proposal before local finality", "!.accepted = Bit(localOK)", "!.accepted = 1"),
+        ("confuse a matching root with the selected child", "tip |-> sibling",
+         "tip |-> IF sibling = 2 THEN 0 ELSE sibling"),
+        ("invent a landing on the other branch", "IF sibling = 1 THEN 126 ELSE 127", "127"),
+        ("restore trust from the latest header", "record == 126 + s.finalized", "record == s.latest"),
+        ("execute while the old sibling is current", 'THEN "replace" ELSE "execute"', 'THEN "execute" ELSE "execute"'),
+        ("execute immediately on replacement", '!.phase = "wait", !.tip', '!.phase = "execute", !.tip'),
+        ("lose the second pending observation", "!.finalized = 1, !.polls = @ + 1", "!.finalized = 1, !.polls = @"),
+        ("drop the worker refresh", "!.trust = s.checkpoint", "!.trust = @"),
+        ("persist the old worker target", "!.checkpoint = s.latest", "!.checkpoint = s.trust"),
     )),
     "RecoveryFinalityTrace": ("RecoveryFinality", "FinalityOrder", (
         ("reuse the fallback committee at 131", "Advance(h130,Signing(mode,131))", "Advance(h130,Fallback)"),
@@ -1071,7 +1081,9 @@ def progress_changes(module):
         for phase, action in (("decide", "Decide"), ("execute", "Execute"), ("result", "SaveResult"),
                               ("save", "SaveApp"), ("prune", "Prune"), ("commit", "Commit"),
                               ("ack", "Reply"), ("state", "SaveState"), ("reopen", "Reopen"),
-                              ("read", "Authenticate"), ("handshake", "Handshake"), ("land", "LandNext")):
+                              ("read", "Authenticate"), ("handshake", "Handshake"),
+                              ("replace", "WaitForSibling"), ("wait", "WaitForFinality"),
+                              ("refresh", "Refresh"), ("land", "LandNext")):
             yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
     if module == "RecoveryFinalityTrace":
         yield "do not start a new round", 's.phase = "retry" THEN Retry', 's.phase = "retry" THEN FALSE'
@@ -1231,6 +1243,15 @@ def counterexample(code, output):
             and any(line.startswith("State 1: ") for line in lines))
 
 
+def sequence_field(rows):
+    """Identify consecutive step or round numbers, starting at zero or one."""
+    for field in ("step", "round"):
+        start = getattr(rows[0], field, None) if rows else None
+        if start in (0, 1) and all(getattr(r, field) == n for n, r in enumerate(rows, start)):
+            return field
+    return None
+
+
 def check_exports(module, scenario, output):
     """Verify the clean baseline and that its validator detects every omission."""
     row, validate = BASELINES[module]
@@ -1249,15 +1270,15 @@ def check_exports(module, scenario, output):
     for i, rows in enumerate(sorted(traces), 1):
         others = traces - {rows}
         require_rejection(others, f"history {i}")
-        numbered = all(getattr(r, "step", None) == n for n, r in enumerate(rows, 1))
+        field = sequence_field(rows)
         for j in range(len(rows)):
             shortened = rows[:j] + rows[j + 1:]
             omission = f"history {i}, observation {j + 1}"
             require_rejection(others | {shortened}, omission)
-            # A missing sample before numbering leaves no gap in the step column.
-            if numbered and j + 1 < len(rows):
-                renumbered = rows[:j] + tuple(r._replace(step=r.step - 1) for r in rows[j + 1:])
-                require_rejection(others | {renumbered}, omission + " with renumbered steps")
+            # A missing sample before numbering leaves no gap in the exported sequence.
+            if field and j + 1 < len(rows):
+                suffix = tuple(r._replace(**{field: getattr(r, field) - 1}) for r in rows[j + 1:])
+                require_rejection(others | {rows[:j] + suffix}, f"{omission} with renumbered {field}s")
 
 
 def probe(jar, module, scenario, invariant=None, change=None):

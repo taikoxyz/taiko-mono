@@ -20,7 +20,8 @@ GRID = set(product(range(5), range(8), range(2)))
 def index(histories):
     logs = index_inputs(histories, GRID, inputs=lambda row: row[:3])
     for key, rows in logs.items():
-        if (tuple(r.round for r in rows) not in ((0,), (0, 1))
+        # A retry renumbered as round zero has a different L1 view.
+        if (rows[0].view != rows[0].early or tuple(r.round for r in rows) not in ((0,), (0, 1))
                 or rows[-1].applied != 7 or any(r.applied for r in rows[:-1])):
             raise SystemExit(f"Incomplete round history for {key}")
     return logs
@@ -77,6 +78,7 @@ def controls(logs):
     for rows in logs.values():
         if len(rows) == 2:
             yield rows[:-1]
+            yield (rows[1]._replace(round=0),)
         for i, row in enumerate(rows):
             for field in Row._fields[3:]:
                 yield changed(rows, i, **{field: getattr(row, field) ^ 1})

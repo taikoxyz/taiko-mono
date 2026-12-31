@@ -2496,7 +2496,8 @@ measures neither autonomous poll timing nor the time needed for a quorum.
 #### Does the handshake execute 131 again?
 
 Keep [the same parent at 130](#who-has-to-wait-for-l1-at-131).
-All three nodes now see the finalized landing of 127 before round zero.
+Start with the cases where all three nodes see the finalized landing
+of 127 before round zero.
 Two apply the decision. Interrupt only the third node, reopen its stores,
 run the stock CometBFT handshake and let all three sign or observe 132.
 
@@ -2504,11 +2505,13 @@ run the stock CometBFT handshake and let all three sign or observe 132.
 python3 alignment/recovery_store.py "$TLA2TOOLS_JAR" --traces
 ```
 
-Compare **`4 1 2`** and **`4 1 3`**. Mode 4 changes the signing set from
-AC at 129 to BC at 130. Target 1 selects A, whose last signature stays
-at 129. The third number selects an interruption. In both runs Comet has
-saved block 131 and its `FinalizeBlock` response. The live app still says 130. After reopening, `Info` reports 130 in the first case and 131 in
-the second. That single difference changes the [handshake](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L404-L451).
+Compare **`4 1 2 0`** and **`4 1 3 0`**. Mode 4 changes the signing
+set from AC at 129 to BC at 130. Target 1 selects A, whose last
+signature stays at 129. The third number selects the interruption.
+The final zero keeps the L1 tip fixed during the handshake. In both
+runs Comet has saved block 131 and its `FinalizeBlock` response. The
+live app reports height 130. After reopening, `Info` reports 130 in the
+first case and 131 in the second. That difference changes the [handshake](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L404-L451).
 
 | Stop | Last completed operation on the target          | Comet state | Last app file | Handshake        |
 | ---: | :---------------------------------------------- | ----------: | ------------: | :--------------- |
@@ -2545,8 +2548,40 @@ The [model](alignment/RecoveryStoreTrace.tla) separates the app file,
 live state, execution head and each Comet store. It assumes a successful
 reopen, a responsive L1 and EL, and delivery of all eligible votes.
 The test controls call boundaries and reopens local stores cleanly.
-It does not simulate power loss, partial file writes, WAL replay,
-a new L1 fork during the handshake or a launcher restart.
+It does not simulate power loss, partial file writes, WAL replay
+or a launcher restart.
+
+#### Can a new L1 head release a replay?
+
+Compare **`4 1 0 1`** and **`4 1 0 2`** from the same command.
+B and C have committed 131. A is an observer and its own L1 still
+reports the parent as final. It rejects the proposal locally, receives
+the decision and stops after saving the block. The replacement at the
+same L1 height affects only an unfinalized child.
+
+| A's view                                                       | Latest checkpoint | Locally finalized checkpoint | App height |
+| :------------------------------------------------------------- | ----------------: | ---------------------------: | ---------: |
+| Child 1 lacks the landing                                      |               126 |                          126 |        130 |
+| Alternative start with child 2, same root and a different hash |               127 |                          126 |        130 |
+| Either start after switching to the selected child             |               127 |                          126 |        130 |
+| The selected child becomes final and the handshake finishes    |               127 |                          127 |        131 |
+
+The last input selects the starting child. The [app fixture](alignment/recovery_store.rs)
+reads the sibling's header and verifies the Inbox witness. Both paths
+restart on that sibling. They keep the same `FinalizeBlock` request
+pending across two [local anchor reads](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L433-L459).
+After the first read the fixture replaces the child. After the second it
+reports the new child as final. Both times the app file and execution
+head still identify 130. These two waits are scheduled by the test.
+They give no bound on the number of retries in a running node.
+
+In the trace, `tip` identifies the observed child and `latest` gives its
+checkpoint. `finalized` is the local finalized L1 height relative to the
+common parent. `polls` counts the waits in this replay. `accepted` records
+acceptance of a live proposal and is zero on steps without a proposal.
+At step 2 the replay has adopted checkpoint 127 while the worker's
+last matched record is still 126. The fixture refreshes the worker at
+127 before advancing to 128. At step 3, block 132 confirms 131.
 
 #### Does every lander stop on the same fork?
 

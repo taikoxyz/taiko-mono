@@ -186,6 +186,12 @@ Comet has saved the same block and response in both cases. With the last
 app file at 130 it repeats `FinalizeBlock` and `Commit`. With that file at
 131 it uses the saved response, even if it never received the Commit reply.
 
+**Is switching to the right L1 branch enough to finish a replay?**
+[Follow one observer through the switch](TLA.md#can-a-new-l1-head-release-a-replay).
+It has the decided block in its block store. The app keeps waiting even
+when the new L1 tip matches the block. Its own L1 must report finality
+before the execution head moves.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes
