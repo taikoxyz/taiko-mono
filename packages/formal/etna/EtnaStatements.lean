@@ -2,6 +2,8 @@ import EtnaStatements.PerBlockCommittee
 import EtnaStatements.PerBlockGuest
 import EtnaStatements.L2Staking
 import EtnaStatements.L2StakingProtocol
+import EtnaStatements.NodeRun
+import EtnaStatements.Land
 import EtnaStatements.Funds
 import EtnaStatements.Settlement
 import EtnaStatements.Accountability

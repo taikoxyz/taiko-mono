@@ -1,4 +1,4 @@
-import EtnaModel.Land
+import EtnaStatements.Land
 import EtnaProofs.L2StakingProtocol
 import EtnaProofs.Encoding
 import EtnaProofs.PerBlockCommittee
@@ -393,35 +393,9 @@ private theorem recovery_keeps {committee : Rules} {inbox recovered : Inbox}
     exact recover_keeps accepted
   | newKeys _ accepted => exact recover_keeps accepted
 
-/-- Recoverability (H4'). After either recovery path, the landing (c, c + 1] of the new
-generation's first block is accepted and moves c to c + 1. The proof
-builds that one-block segment and takes its proof from `ProofComplete`; it does not assume
-that `land` succeeds.
-
-The premises are explicit: c's record has a nonzero EL hash, which `land` does not check when it
-writes one (`nonzero`); if this landing's statement is certified, a proof of it verifies
-(`complete`); more than 2/3 of the origin's fallback keys sign c + 1 (`signs`); a valid block c + 1
-exists (`executes`); L1 is live (`l1`); c + 1 fits uint48 and `maxBatchBlocks` is at least 1. None
-is about the old generation: the statement takes no L2 staking state, validator set or pending
-update, the landing opens no set at its origin, and c + 1's post-state words `next.block.input` are
-free. -/
-theorem recovery_lands_again {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid}
-    {inbox recovered : Inbox} {l1Block timestamp : Nat} {authorization : RecoveryAuthorization}
-    {env : L1Env} {originKeys : List Hash} {next : NextBlock} {record : Checkpoint}
-    {generation : Nat}
-    (recordAt : inbox.landingAt inbox.checkpoint = some record) (nonzero : record.elHash ≠ 0)
-    (recovery : Recovery guest.boundary.committee inbox l1Block timestamp authorization recovered)
-    (current : inbox.generation = some generation)
-    (complete : ProofComplete rules guest valid
-      (statement rules env (generation + 1) (next.input inbox.checkpoint) record []))
-    (signs : FallbackSigns guest recovered (generation + 1) originKeys next.block)
-    (executes : ExecutionLive rules valid env recovered (generation + 1) next)
-    (l1 : L1Live guest env recovered (generation + 1) next.reference)
-    (heightBound : inbox.checkpoint + 1 < limit48) (batch : 1 ≤ rules.maxBatchBlocks) :
-    ∃ proof landed,
-      land rules env recovered (next.input inbox.checkpoint) [] proof = some landed ∧
-      landed.checkpoint = inbox.checkpoint + 1 ∧
-      landed.generation = some (generation + 1) := by
+theorem recovery_lands_again : Statements.RecoveryLandsAgain := by
+  intro rules guest valid inbox recovered l1Block timestamp authorization env originKeys next
+    record generation recordAt nonzero recovery current complete signs executes l1 heightBound batch
   obtain ⟨g, hg, recGen, ⟨origin, recOrigin, originHeight⟩, recC, recLandings⟩ :=
     recovery_keeps recovery
   cases Option.some.inj (hg.symm.trans current)

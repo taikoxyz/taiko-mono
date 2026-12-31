@@ -1,5 +1,5 @@
 import EtnaProofs.L2Staking
-import EtnaModel.NodeRun
+import EtnaStatements.NodeRun
 import EtnaProofs.PerBlockCommittee
 import EtnaProofs.LandingSegment
 import EtnaProofs.ValidatorState
@@ -607,24 +607,9 @@ theorem node_genesis_accepted {rules : Rules} {address : Hash → Nat}
   have weights := weights_ordered address members
   exact ⟨_, genesis_accepted addressLossless opened, rfl, weights, weights⟩
 
-/-- At every validator state a node's run reaches, a target that passes `validMembers` is
-accepted: FinalizeBlock's update list commits, and the CometBFT set it schedules for H + 2 has
-exactly the target's keys and powers, whether it changes some members or replaces all of them
-(COMM-4.3-8, COMM-4.3-13, COMM-4.3-13a). `targetLossless` is a premise of its own: CometBFT refuses
-two updates of one address, and `validMembers` compares only keys. -/
-theorem node_update_accepted {rules : Rules} {address : Hash → Nat}
-    {origin : GenerationOrigin} {originKeys : List Hash} {chainGeneration : Nat}
-    {staking : L2Staking.State} {genesis validators : CommitState}
-    {blocks : List BlockInput} {trace : List NodeBlock} {target : List Member}
-    (addressLossless : lossless address (signingKeys rules origin originKeys (nodeInput trace)))
-    (targetLossless : lossless address (· ∈ target.map Member.key))
-    (started : genesisValidators rules address origin originKeys = some genesis)
-    (ran : nodeRun rules address origin chainGeneration staking genesis blocks = some trace)
-    (reached : validators ∈ genesis :: trace.map NodeBlock.validators)
-    (valid : PerBlockCommittee.validMembers rules target = true) :
-    ∃ next, advanceValidators address validators target = some next ∧
-      next.height = validators.height + 1 ∧ next.current = validators.next ∧
-      (cometWeights next.next).Perm (weights target) := by
+theorem node_update_accepted : Statements.NodeUpdateAccepted := by
+  intro rules address origin originKeys chainGeneration staking genesis validators blocks trace
+    target addressLossless targetLossless started ran reached valid
   obtain ⟨-, -, -, next, nextAt, scheduled, nextValid⟩ :=
     (node_agrees addressLossless started ran).2 validators reached
   exact ⟨_, advance_accepted (addressLossless.on_set nextAt) targetLossless scheduled nextValid
@@ -683,43 +668,10 @@ theorem node_state_holds_4_3 {rules : Rules} {address : Hash → Nat}
     (node_agrees addressLossless started ran).2 s reached
   exact ⟨current, ⟨next, decided, scheduled⟩, last⟩
 
-/-- Under execution equivalence, the guest and the node agree at every landed height: the set
-the guest checks at H, read over the landed post-states, is the node's 4.3 set at H, and the
-node's state at H − 1 holds exactly that set, in CometBFT order, to sign H. No vote of the node is
-modeled. Execution equivalence says each landed block carries the decision words of the node's
-post-state at its height. The node's genesis and the landings open the same key list, `originKeys`,
-for the origin's fallback key hash. The address premise is that of `node_signs_4_3`, and the guest
-premises are those of `landed_run_covered`. -/
-theorem node_signs_landed {rules : PerBlockGuest.BoundaryRules} {verify : PerBlockGuest.VerifyVote}
-    {chainId : String} {address : Hash → Nat} {origin : GenerationOrigin}
-    {originKeys : List Hash} {chainGeneration : Nat} {staking : L2Staking.State}
-    {genesis : CommitState} {blocks : List BlockInput} {trace : List NodeBlock}
-    {start : LandingSegment.Segment} {run : List LandingSegment.Segment}
-    (addressLossless : lossless address
-      (signingKeys rules.committee origin originKeys (nodeInput trace)))
-    (started : genesisValidators rules.committee address origin originKeys = some genesis)
-    (ran : nodeRun rules.committee address origin chainGeneration staking genesis blocks =
-      some trace)
-    (setHashBinds : rules.SetHashBinds
-      (LandingSegment.setsRead rules origin originKeys (start :: run)))
-    (postStateOpening : ∀ seg ∈ start :: run, ∀ last ∈ seg.blocks.getLast?,
-      rules.openParentDecision last.header.height last.elHash = some last.input)
-    (fromOrigin : start.checkpoint.height = origin.height)
-    (chained : LandingSegment.consecutive (start :: run) = true)
-    (accepted : ∀ seg ∈ start :: run,
-      LandingSegment.acceptSegment rules verify chainId origin originKeys seg = true)
-    (sameExecution : ∀ b ∈ (start :: run).flatMap LandingSegment.Segment.blocks,
-      nodeInput trace b.header.height = some b.input)
-    {blk : LandingSegment.SegmentBlock}
-    (landed : blk ∈ (start :: run).flatMap LandingSegment.Segment.blocks) :
-    ∃ members,
-      signingSet rules.committee origin originKeys
-          (LandingSegment.landedInput ((start :: run).flatMap LandingSegment.Segment.blocks))
-          blk.header.height = some members ∧
-        signingSet rules.committee origin originKeys (nodeInput trace) blk.header.height =
-          some members ∧
-        ∃ s ∈ genesis :: trace.map NodeBlock.validators, s.height + 1 = blk.header.height ∧
-          s.current = ValidatorState.ordered (cometValidators address members) := by
+theorem node_signs_landed : Statements.NodeSignsLanded := by
+  intro rules verify chainId address origin originKeys chainGeneration staking genesis blocks trace
+    start run blk addressLossless started ran setHashBinds postStateOpening fromOrigin chained
+    accepted sameExecution landed
   obtain ⟨⟨members, -, guestSet, -⟩, -⟩ := LandingSegment.landed_run_covered setHashBinds
     postStateOpening fromOrigin chained accepted landed
   have nodeSet := signingSet_input guestSet fun input read ↦ by

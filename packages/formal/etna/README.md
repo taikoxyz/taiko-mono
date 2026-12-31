@@ -34,7 +34,7 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 ## Libraries
 
 - `EtnaModel`: definitions, structures and transitions; no theorems.
-- `EtnaStatements`: the 20 headline statements, each a definition of type `Prop`. Review these to
+- `EtnaStatements`: the 23 headline statements, each a definition of type `Prop`. Review these to
   see what the package claims.
 - `EtnaProofs`: the theorems about the model. The text of a headline theorem is on its
   statement. Any other theorem without a docstring is a step of a proof.
@@ -208,31 +208,31 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   the candidate still uses its fallback-signed parent. Processing the zero bit resets the count only
   when the call applies.
 
-- [`NodeRun`](EtnaModel/NodeRun.lean) models a node's run of one generation: the CometBFT genesis
-  at the origin o, whose sets for o + 1 and o + 2 are the origin's fallback keys at power 1, then
-  for each block H its block start on the parent's post-state, the staking calls of its
-  transactions, and the update list FinalizeBlock(H) returns, `changesFor` from the set for H + 1
-  to the 4.3 target. The next block starts from the state after those calls. A stated premise says
-  the adapter's addresses fit 160 bits and are injective on the keys of the run's 4.3 sets
+- [`NodeRun`](EtnaModel/NodeRun.lean) models a node's run of one generation: the CometBFT genesis at
+  the origin o, whose sets for o + 1 and o + 2 are the origin's fallback keys at power 1, then for
+  each block H its block start on the parent's post-state, the staking calls of its transactions,
+  and the update list FinalizeBlock(H) returns, `changesFor` from the set for H + 1 to the 4.3
+  target. The next block starts from the state after those calls. A stated premise says the
+  adapter's addresses fit 160 bits and are injective on the keys of the run's 4.3 sets
   (`signingKeys`). It cannot cover every valid key, because there are more of them than 160-bit
   addresses, and the fixture has two valid keys that share one. Under it, the CometBFT set for each
   height the run reaches holds exactly the keys and powers `signingSet` gives over the run's own
-  post-states. Stock CometBFT also accepts every other target that passes `validMembers`, if the
-  addresses are injective on the target's keys too: `validMembers` rejects a repeated key, not two
-  keys that share an address.
-  The node and guest agree under two more premises, beside those of `landed_run_covered`. Under
-  execution equivalence each landed block carries the decision words of the node's post-state at its
-  height. The node's genesis and the landings open the same key list for the origin's fallback key
-  hash. Then at every landed height the set the guest checks is the node's 4.3 set, and the CometBFT
-  set that the node holds for that height has exactly its keys and powers. The node casts no votes
-  in this model, so nothing here shows that it signed. Regressions run six blocks that switch to the
-  fallback key set and back, and build an accepted landing from the node's blocks. A landing that
-  opens its first two sets in CometBFT's order instead of seat order is accepted too. A key
-  registered in block 127 signs from block 130, after the full store at 128. From the genesis set
-  CometBFT accepts a target of 129 members. It halts on a target that lists a new key at two powers,
-  gives a new key power 0 or sums above MAX. 4.3's valid-set check rejects all four targets. EL
-  execution other than the staking calls, the ABCI transport, consensus and the hand-over at a
-  recovery are outside the model.
+  post-states. `node_update_accepted`: stock CometBFT also accepts every other target that passes
+  `validMembers`, if the addresses are injective on the target's keys too: `validMembers` rejects a
+  repeated key, not two keys that share an address. `node_signs_landed`: the node and guest agree
+  under two more premises, beside those of `landed_run_covered`. Under execution equivalence each
+  landed block carries the decision words of the node's post-state at its height. The node's genesis
+  and the landings open the same key list for the origin's fallback key hash. Then at every landed
+  height the set the guest checks is the node's 4.3 set, and the CometBFT set that the node holds
+  for that height has exactly its keys and powers. The node casts no votes in this model, so nothing
+  here shows that it signed. Regressions run six blocks that switch to the fallback key set and
+  back, and build an accepted landing from the node's blocks. A landing that opens its first two
+  sets in CometBFT's order instead of seat order is accepted too. A key registered in block 127
+  signs from block 130, after the full store at 128. From the genesis set CometBFT accepts a target
+  of 129 members. It halts on a target that lists a new key at two powers, gives a new key power 0
+  or sums above MAX. 4.3's valid-set check rejects all four targets. EL execution other than the
+  staking calls, the ABCI transport, consensus and the hand-over at a recovery are outside the
+  model.
 - [`CheckpointStart`](EtnaModel/CheckpointStart.lean) models a start from a landed checkpoint s
   more than two blocks above the generation's start o. The light client opens the header at s by
   its trusted Comet hash and follows last-block hashes to s − 2. It accepts three sets whose hashes
@@ -263,7 +263,8 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   words fit, as does `setFallbackKeys` with valid keys followed by `recover`. Either writes the next
   origin at c with the fallback key hash the Inbox then holds. After either path the landing (c, c +
   1] is accepted and moves c to c + 1; the proof builds that one-block segment and does not assume
-  that `land` succeeds. Its premises are these, each about that one landing:
+  that `land` succeeds (`recovery_lands_again`). Its premises are these, each about that one
+  landing:
 
   - `ProofComplete` (MODEL-1-1, MODEL-1-2): if the landing's statement is certified, both verifiers
     accept a proof of it. The guests, the provers and the pinned verifier discharge it.

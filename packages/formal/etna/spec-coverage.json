@@ -8,7 +8,10 @@
     "accountable_finality": "The landings of both runs that start at o or o + 1 open the same key list for the origin’s fallback key hash. Two valid sets that the runs read have one validator-set hash exactly when they list the same members, which stock_hash_binds_sets derives for CometBFT’s hash and one pair of sets, if their leaves do not collide and the keys of one set have distinct addresses. A terminal block’s post-state opening returns its executed post-state. These are the premises of landed_run_covered; vote verification is an adapter. Runs conflict when their Comet hashes differ; that equal Comet hashes give one EL hash is the execution check of PROOF-6.2-20, which is not modeled. That two runs never conflict while Byzantine power stays below a third is CometBFT’s own safety and is not shown. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
     "candidate_slashing": "The ledger at the decision ends one history of calls in height order from the empty ledger, and later calls lie between the decision and the report. A governance recovery below the decision voids the calls above its checkpoint, so a bond registered there is gone and an exit can come earlier on the new ledger (RECOV-8-59, LIMIT-12-25). That case is not covered. Registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-6, STAKE-4.1-8, STAKE-4.1-10), the report is not reentrant, the token makes the payments that the slash orders, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
     "staking_ledger": "The ledger is reachable from its empty state with a validated configuration through modeled staking calls and block starts, whose heights and timestamps are inputs that need not increase. DAO message delivery, registration checks, vote recovery and token transfers are adapters, and a rejected token transfer reverts its call. Forfeiture is shown to keep a bond from ever holding a seat again only for calls below height 2^48 − 1. Snapshot powers are not linked to the supply check of validMembers (total power, distinct keys, key validity), the uint256 bound of snapshotTotalStake is not shown, and tokens sent to the contract outside the modeled calls are not counted, and neither the recipient of a payment nor its use is shown. The verifier-failure rollback and governance recovery are not modeled.",
-    "rules_schedule": "The modeled writes of slot 260 are scheduleRules, scheduleStop and recover, and recover starts another generation. Both anchors are fresh for the block, as rule 7 requires, and the parent’s timestamp is not after the block’s. Reading slot 260 at the anchor, deriving the ruleset’s transition function and the enforcement by nodes, guests and L1 are external."
+    "rules_schedule": "The modeled writes of slot 260 are scheduleRules, scheduleStop and recover, and recover starts another generation. Both anchors are fresh for the block, as rule 7 requires, and the parent’s timestamp is not after the block’s. Reading slot 260 at the anchor, deriving the ruleset’s transition function and the enforcement by nodes, guests and L1 are external.",
+    "node_run": "The run starts from the CometBFT genesis at the generation’s origin. Each block’s extraData, anchor, LastCommit flags, block-start outcome and staking calls are inputs. The adapter’s validator addresses fit 160 bits and are injective on the keys of the run’s 4.3 sets, and of the target where the claim takes one. EL execution other than the staking calls, the ABCI transport, consensus, proposer priorities and the hand-over at a recovery are not modeled, and the node casts no votes.",
+    "landed_run": "Each landed block carries the decision words of the node’s post-state at its height, and the node’s genesis and the landings open the same key list for the origin’s fallback key hash. Two valid sets that the landings read have one validator-set hash exactly when they list the same members, which stock_hash_binds_sets derives for CometBFT’s hash and one pair of sets, if their leaves do not collide and the keys of one set have distinct addresses. A terminal block’s post-state opening returns its executed post-state. Header opening and vote verification are adapters.",
+    "recovery_landing": "The landing is (c, c + 1], the first of the recovered generation. That the recovery call succeeds is a premise, which reachable_recoverWithFallback and reachable_setFallbackKeys_recover give from every reachable Inbox state. c’s record has a nonzero EL hash. If the landing’s statement is certified, a proof of it verifies (MODEL-1-1, MODEL-1-2). More than 2/3 of the origin’s fallback keys sign c + 1. The L2 execution layer and proposers build a valid block c + 1. L1 and the lander supply a readable past reference block that holds the origin record, 1 to 6 blobs and a permitted SignalService write. c + 1 fits uint48 and maxBatchBlocks is at least 1. Hashing, header opening and vote verification are adapters, and reentrancy and later landings are not covered."
   },
   "claims": {
     "MissBitmapBitIff": {
@@ -65,6 +68,21 @@
       "statement": "Etna.Design.Statements.FreshAnchorsAgreeOnSchedule",
       "theorem": "Etna.Design.L2StakingProtocol.fresh_anchors_agree_on_schedule",
       "assumptions": ["rules_schedule"]
+    },
+    "NodeUpdateAccepted": {
+      "statement": "Etna.Design.Statements.NodeUpdateAccepted",
+      "theorem": "Etna.Design.NodeRun.node_update_accepted",
+      "assumptions": ["node_run"]
+    },
+    "NodeSignsLanded": {
+      "statement": "Etna.Design.Statements.NodeSignsLanded",
+      "theorem": "Etna.Design.NodeRun.node_signs_landed",
+      "assumptions": ["node_run", "landed_run"]
+    },
+    "RecoveryLandsAgain": {
+      "statement": "Etna.Design.Statements.RecoveryLandsAgain",
+      "theorem": "Etna.Design.Land.recovery_lands_again",
+      "assumptions": ["recovery_landing"]
     },
     "CheckpointsOnlyGrow": {
       "statement": "Etna.Design.Statements.CheckpointsOnlyGrow",
