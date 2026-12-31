@@ -87,7 +87,7 @@ abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapB
     }
 
     /// @dev Reads the Inbox, so only `setUp` calls it (the measured call must find slots cold).
-    function _recoveryActions() internal returns (Controller.Action[] memory actions_) {
+    function _recoveryActions() internal view returns (Controller.Action[] memory actions_) {
         EtnaInbox inbox = _inbox();
         actions_ = new Controller.Action[](2);
         actions_[0] = Controller.Action({
@@ -105,7 +105,7 @@ abstract contract EtnaFallbackRecoveryGasBase is EtnaInboxGasBase, EtnaTxGasCapB
         });
     }
 
-    function _assertRecovered() internal {
+    function _assertRecovered() internal view {
         bytes32 keysHash = _fallbackKeysHash(_sortedKeys(128));
         EtnaInbox inbox = _inbox();
         assertEq(inbox.recoveryGeneration(), 1, "recovered");

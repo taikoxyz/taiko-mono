@@ -20,7 +20,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
     // Constants
     // ---------------------------------------------------------------
 
-    /// @dev Consensus keys are the private keys 1 to `KEY_COUNT`.
+    /// @dev Consensus keys are the key numbers 1 to `KEY_COUNT`.
     uint256 public constant KEY_COUNT = 40;
 
     /// @dev T, T + 1 and the 256 record words at T + 3 to T + 258.
@@ -73,7 +73,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
 
     uint256[] internal _keyOfBond;
     address[] internal _ownerOfBond;
-    /// @dev Bond id + 1 of each private key a registration used; 0 if unused.
+    /// @dev Bond id + 1 of each key number a registration used; 0 if unused.
     mapping(uint256 pk => uint256 bondIdPlusOne) internal _bondOfKey;
 
     mapping(uint256 bondId => uint48 exitHeight) public seenExitHeight;
@@ -242,7 +242,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         uint256 sinkBefore = token.balanceOf(slashSink);
 
         vm.prank(reporter);
-        try staking.slashDoubleSign(generation, a, b) {
+        try staking.slashDoubleSign(bondId, generation, a, b) {
             _checkAccepted("slashDoubleSign", expected);
             if (token.balanceOf(reporter) - reporterBefore != bounty) {
                 _violate("slashDoubleSign: wrong bounty");
@@ -359,12 +359,12 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         return _keyOfBond.length;
     }
 
-    /// @notice The private key of a bond.
+    /// @notice The key number of a bond.
     function keyOfBond(uint256 _bondId) external view returns (uint256) {
         return _keyOfBond[_bondId];
     }
 
-    /// @notice Whether a registration used private key `_pk`, and its bond id.
+    /// @notice Whether a registration used key number `_pk`, and its bond id.
     function bondOfKey(uint256 _pk) external view returns (bool used_, uint256 bondId_) {
         uint256 bondIdPlusOne = _bondOfKey[_pk];
         if (bondIdPlusOne != 0) return (true, bondIdPlusOne - 1);
@@ -397,7 +397,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
             : _bound(_amountSeed >> 2, minStake, 3 * minStake);
         address owner = _owners[_ownerSeed % _owners.length];
         bytes memory publicKey = EtnaTestKeys.publicKey(pk);
-        bytes memory pop = EtnaVoteKeys.popSig(pk, staking, owner);
+        EtnaVoteKeys.proveRegistration(pk, staking, owner);
         _fund(owner, amount);
 
         (bool full, uint8 seat) = _lowestEmptySeat();
@@ -407,7 +407,7 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         uint256 bondId = _keyOfBond.length;
 
         vm.prank(owner);
-        try staking.register(publicKey, amount, pop) returns (uint256 issued) {
+        try staking.register(publicKey, amount) returns (uint256 issued) {
             _checkAccepted("register", expected);
             if (issued != bondId) _violate("register: not the next bond id");
             _keyOfBond.push(pk);
@@ -454,13 +454,13 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         return _bond.owner == address(0) ? EtnaStaking.NotBondOwner.selector : bytes4(0);
     }
 
+    /// @dev Two conflicting votes, which the next transaction proves for key `_pk`.
     function _doubleSign(
         uint256 _pk,
         uint256 _seed,
         uint48 _generation
     )
         internal
-        view
         returns (IEtnaStaking.Vote memory a_, IEtnaStaking.Vote memory b_)
     {
         bytes memory chainId = LibCometVote.chainId(
@@ -468,8 +468,9 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
                 staking.l1ChainId(), block.chainid, staking.inbox(), _generation
             )
         );
-        a_ = EtnaVoteKeys.signVote(_pk, _vote(_seed, "a"), chainId);
-        b_ = EtnaVoteKeys.signVote(_pk, _vote(_seed, "b"), chainId);
+        a_ = _vote(_seed, "a");
+        b_ = _vote(_seed, "b");
+        EtnaVoteKeys.proveVotes(_pk, a_, b_, chainId);
     }
 
     function _vote(
@@ -488,7 +489,6 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
         v_.partsTotal = 1;
         v_.partsHash = abi.encodePacked(keccak256(abi.encode(blockHash)));
         v_.timestampSeconds = uint64(1_700_000_000 + (_seed >> 48) % 1_000_000);
-        v_.signature = new bytes(65);
     }
 
     function _checkSeat(
@@ -561,10 +561,10 @@ contract EtnaStakingHandler is CommonBase, StdUtils {
             (bool occupied, uint256 bondId) = staking.bondInSeat(uint8(seat));
             if (!occupied) continue;
             uint256 effStake = staking.bondAt(bondId).effStake;
-            (uint8 ckPrefix, bytes32 ckX) = EtnaTestKeys.fallbackKey(_keyOfBond[bondId]);
+            (bytes32 ckHead, bytes8 ckTail) = EtnaTestKeys.fallbackKey(_keyOfBond[bondId]);
             total += effStake;
-            expected[2 + 2 * seat] = ckX;
-            expected[3 + 2 * seat] = bytes32(uint256(ckPrefix) | (effStake / vpUnit) << 8);
+            expected[2 + 2 * seat] = ckHead;
+            expected[3 + 2 * seat] = bytes32(uint64(ckTail) | (effStake / vpUnit) << 64);
         }
         expected[1] = bytes32(total);
 

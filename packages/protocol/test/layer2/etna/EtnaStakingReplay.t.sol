@@ -17,7 +17,7 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
     uint256 private constant _KEYS = 9;
 
-    /// @dev The private key of key i is `_PK + i`.
+    /// @dev Key i of a run is key number `_PK + i`.
     uint256 private constant _PK = 1000;
 
     uint256 private constant _STAKERS = 5;
@@ -27,13 +27,13 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
     uint256 private constant _LAST_ACCOUNT = 9;
 
     /// @dev The numbers by which a run names consensus keys and accounts.
-    mapping(bytes32 ckX => mapping(uint8 ckPrefix => uint256 key)) private _keyNumbers;
+    mapping(bytes32 ckHead => mapping(bytes8 ckTail => uint256 key)) private _keyNumbers;
     mapping(address account => uint256 number) private _accountNumbers;
 
     function test_replay_EveryCallLeavesTheModelState() external {
         for (uint256 i = 1; i <= _KEYS; ++i) {
-            (uint8 ckPrefix, bytes32 ckX) = EtnaTestKeys.fallbackKey(_PK + i);
-            _keyNumbers[ckX][ckPrefix] = i;
+            (bytes32 ckHead, bytes8 ckTail) = EtnaTestKeys.fallbackKey(_PK + i);
+            _keyNumbers[ckHead][ckTail] = i;
         }
         for (uint256 i = 1; i <= _LAST_ACCOUNT; ++i) {
             _accountNumbers[_account(i)] = i;
@@ -121,30 +121,39 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
     function _registerData(Reader memory _r) private returns (bytes memory) {
         uint256 pk = _PK + _read(_r, 1);
         uint256 amount = _read(_r, 16);
-        bytes memory pop = EtnaVoteKeys.popSig(pk, staking, _account(_read(_r, 1)));
-        return abi.encodeCall(staking.register, (EtnaTestKeys.publicKey(pk), amount, pop));
+        EtnaVoteKeys.proveRegistration(pk, staking, _account(_read(_r, 1)));
+        return abi.encodeCall(staking.register, (EtnaTestKeys.publicKey(pk), amount));
     }
 
-    function _slashData(Reader memory _r) private pure returns (bytes memory) {
+    /// @dev A run names the signer of each vote. The call names the bond of vote A's signer, or an id
+    /// that no bond has.
+    function _slashData(Reader memory _r) private returns (bytes memory) {
         uint48 generation = uint48(_read(_r, 1));
         bytes memory chainId = LibCometVote.chainId(
             LibCometVote.chainDomain(L1_CHAIN_ID, L2_CHAIN_ID, INBOX, uint48(_read(_r, 1)))
         );
-        IEtnaStaking.Vote memory a = _signedVote(_r, chainId, 5);
-        IEtnaStaking.Vote memory b = _signedVote(_r, chainId, 7);
-        return abi.encodeCall(IEtnaStaking.slashDoubleSign, (generation, a, b));
+        bytes[] memory claims = new bytes[](2);
+        uint256 pkA = _PK + _read(_r, 1);
+        IEtnaStaking.Vote memory a = _vote(_r, 5);
+        claims[0] = EtnaVoteKeys.voteClaim(pkA, a, chainId);
+        uint256 pkB = _PK + _read(_r, 1);
+        IEtnaStaking.Vote memory b = _vote(_r, 7);
+        claims[1] = EtnaVoteKeys.voteClaim(pkB, b, chainId);
+        EtnaVoteKeys.prove(claims);
+
+        (bool registered, uint256 bondId) = staking.bondForKey(EtnaTestKeys.ckAddr(pkA));
+        if (!registered) bondId = _bondCount();
+        return abi.encodeCall(IEtnaStaking.slashDoubleSign, (bondId, generation, a, b));
     }
 
-    function _signedVote(
+    function _vote(
         Reader memory _r,
-        bytes memory _chainId,
         uint64 _seconds
     )
         private
         pure
         returns (IEtnaStaking.Vote memory v_)
     {
-        uint256 pk = _PK + _read(_r, 1);
         v_.voteType = uint8(_read(_r, 1));
         v_.height = uint64(_read(_r, 8));
         v_.round = uint32(_read(_r, 4));
@@ -153,7 +162,6 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
         v_.partsHash = _hash(_read(_r, 1));
         v_.timestampSeconds = _seconds;
         v_.timestampNanos = uint32(_seconds + 1);
-        return EtnaVoteKeys.signVote(pk, v_, _chainId);
     }
 
     // ---------------------------------------------------------------
@@ -166,7 +174,7 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
         for (uint256 i; i < count; ++i) {
             IEtnaStaking.Bond memory bond = staking.bondAt(i);
             digest_ = _add(digest_, _accountNumber(bond.owner));
-            digest_ = _add(digest_, _keyNumbers[bond.ckX][bond.ckPrefix]);
+            digest_ = _add(digest_, _keyNumbers[bond.ckHead][bond.ckTail]);
             digest_ = _add(digest_, bond.effStake);
             digest_ = _add(digest_, bond.exitHeight);
             digest_ = _add(digest_, _orZero(bond.holdsSeat, bond.seat));
@@ -196,14 +204,14 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
         digest_ = _add(digest_, totalStake);
         for (uint256 i; i < members.length; ++i) {
             digest_ = _add(digest_, members[i].seat);
-            digest_ = _add(digest_, _keyNumbers[members[i].ckX][members[i].ckPrefix]);
+            digest_ = _add(digest_, _keyNumbers[members[i].ckHead][members[i].ckTail]);
             digest_ = _add(digest_, members[i].power);
         }
         // `snapshot` drops the bits that belong to no field, and one of them makes the candidate
         // unusable (STOR-B-21a).
         for (uint256 seat; seat < 128; ++seat) {
             uint256 packed = uint256(vm.load(address(staking), bytes32(uint256(T) + 4 + 2 * seat)));
-            assertEq(packed >> 72, 0, "snapshot record width");
+            assertEq(packed >> 128, 0, "snapshot record width");
         }
     }
 

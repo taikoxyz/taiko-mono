@@ -236,7 +236,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         assertEq(_register(_PK_B, Bob, MIN_STAKE), 1, "bond 1");
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_PK_B);
         vm.prank(Carol);
-        staking.slashDoubleSign(0, a, b);
+        staking.slashDoubleSign(1, 0, a, b);
         _assertForfeitReverts(1, block.timestamp, EtnaStaking.NothingToForfeit.selector, "zero");
         _assertForfeitReverts(1, expired, EtnaStaking.AuthorizationExpired.selector, "zero, late");
 
@@ -283,20 +283,20 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         assertEq(_register(_PK_B, Bob, 2 * MIN_STAKE), 1, "bond 1 in seat 1");
         _blockStart(0, 0);
         uint256 x = block.number;
-        (, bytes32 ckX) = EtnaTestKeys.fallbackKey(_PK);
-        assertEq(bytes32(_word(3)), ckX, "record 0 holds bond 0 at X");
+        (bytes32 ckHead,) = EtnaTestKeys.fallbackKey(_PK);
+        assertEq(bytes32(_word(3)), ckHead, "record 0 holds bond 0 at X");
         assertEq(_word(1), 3 * MIN_STAKE, "total at X");
 
         _forfeit(0);
         assertEq(_keySeatWord(EtnaTestKeys.ckAddr(_PK)), bytes32(0), "key word zero in X");
         _assertBondInSeat(0, false, 0, "seat 0 empty in X");
-        assertEq(bytes32(_word(3)), ckX, "record 0 unchanged in X");
+        assertEq(bytes32(_word(3)), ckHead, "record 0 unchanged in X");
         assertEq(_word(1), 3 * MIN_STAKE, "total unchanged in X");
         assertEq(_word(0), x, "height X");
 
         _blockStart(0, 0);
         assertEq(_word(0), x + 1, "height X + 1");
-        assertEq(bytes32(_word(3)), ckX, "forfeited key stays in the candidate");
+        assertEq(bytes32(_word(3)), ckHead, "forfeited key stays in the candidate");
         assertEq(_word(1), 3 * MIN_STAKE, "forfeited stake stays in the total");
 
         vm.roll(127);
@@ -330,10 +330,10 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         }
         _fund(Bob, MIN_STAKE);
         bytes memory publicKey = EtnaTestKeys.publicKey(_PK_B);
-        bytes memory pop = EtnaVoteKeys.popSig(_PK_B, staking, Bob);
+        EtnaVoteKeys.proveRegistration(_PK_B, staking, Bob);
         vm.expectRevert(EtnaStaking.NoEmptySeat.selector);
         vm.prank(Bob);
-        staking.register(publicKey, MIN_STAKE, pop);
+        staking.register(publicKey, MIN_STAKE);
 
         _forfeit(0);
         assertEq(staking.bondAt(0).effStake, 0, "all stake forfeited");
@@ -341,7 +341,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         _assertBondInSeat(0, false, 0, "seat 0 released");
 
         vm.prank(Bob);
-        assertEq(staking.register(publicKey, MIN_STAKE, pop), N_MAX, "the next bond");
+        assertEq(staking.register(publicKey, MIN_STAKE), N_MAX, "the next bond");
         _assertSeatOfBond(N_MAX, true, 0, "it takes seat 0");
     }
 
@@ -354,7 +354,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_PK);
         _deposit(7 ether);
         vm.prank(Bob);
-        staking.slashDoubleSign(0, a, b);
+        staking.slashDoubleSign(0, 0, a, b);
         assertEq(token.balanceOf(Bob), 781_250.7 ether, "bounty on both");
         assertEq(token.balanceOf(SLASH_SINK), 7_031_256.3 ether, "the rest of both");
         assertEq(staking.bondAt(0).effStake, 0, "nothing left");
@@ -374,7 +374,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         _forfeit(0);
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_PK);
         vm.prank(Bob);
-        staking.slashDoubleSign(0, a, b);
+        staking.slashDoubleSign(0, 0, a, b);
         assertEq(staking.bondAt(0).effStake, 0, "nothing left");
         assertEq(token.balanceOf(Bob), 928_125 ether, "bounty on the rest");
         assertEq(token.balanceOf(SLASH_SINK), 9_384_375 ether, "penalty and the rest");
@@ -395,13 +395,13 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         vm.prank(Alice);
         reentrant.approve(address(staking), type(uint256).max);
         bytes memory publicKey = EtnaTestKeys.publicKey(_PK);
-        bytes memory pop = EtnaVoteKeys.popSig(_PK, staking, Alice);
+        EtnaVoteKeys.proveRegistration(_PK, staking, Alice);
         vm.prank(Alice);
-        staking.register(publicKey, MIN_STAKE, pop);
+        staking.register(publicKey, MIN_STAKE);
         (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflict(_PK);
 
         bytes[3] memory reentries = [
-            abi.encodeCall(staking.slashDoubleSign, (0, a, b)),
+            abi.encodeCall(staking.slashDoubleSign, (0, 0, a, b)),
             abi.encodeCall(staking.requestExit, (0)),
             abi.encodeCall(staking.topUp, (0, 1))
         ];
@@ -410,7 +410,7 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
             reentrant.armReentry(address(staking), reentries[i]);
             vm.expectRevert(EssentialContract.REENTRANT_CALL.selector);
             vm.prank(Bob);
-            staking.slashDoubleSign(0, a, b);
+            staking.slashDoubleSign(0, 0, a, b);
             _assertUntouched(string.concat("slash re-entering ", labels[i]));
 
             reentrant.armReentry(address(staking), reentries[i]);
@@ -474,16 +474,17 @@ contract EtnaStakingForfeitTest is EtnaStakingTestBase {
         );
     }
 
-    /// @dev Two conflicting generation-0 precommits signed by `_pk`.
+    /// @dev Two conflicting generation-0 precommits, which the next transaction proves for `_pk`.
     function _conflict(uint256 _pk)
         private
-        pure
         returns (IEtnaStaking.Vote memory a_, IEtnaStaking.Vote memory b_)
     {
-        bytes memory chainId =
-            LibCometVote.chainId(LibCometVote.chainDomain(L1_CHAIN_ID, L2_CHAIN_ID, INBOX, 0));
-        a_ = EtnaVoteKeys.signVote(_pk, _precommit(keccak256("block a")), chainId);
-        b_ = EtnaVoteKeys.signVote(_pk, _precommit(keccak256("block b")), chainId);
+        bytes memory chainId = LibCometVote.chainId(
+            LibCometVote.chainDomain(L1_CHAIN_ID, L2_CHAIN_ID, INBOX, 0)
+        );
+        a_ = _precommit(keccak256("block a"));
+        b_ = _precommit(keccak256("block b"));
+        EtnaVoteKeys.proveVotes(_pk, a_, b_, chainId);
     }
 
     function _precommit(bytes32 _blockHash) private pure returns (IEtnaStaking.Vote memory v_) {

@@ -19,6 +19,9 @@ const MAX_MISS_LIMIT = 65_535;
 const MAX_UNSETTLED_LIMIT = 262_144;
 const PUBLIC_CHAIN_IDS = [167000, 167009, 167013];
 
+// EtnaStaking calls HasClaim where the deterministic deployment proxy puts it with a zero salt.
+const DEPLOYMENT_PROXY = "0x4e59b44847b379578588920cA78FbF26c0B4956C";
+
 const STAKING_IMMUTABLES = [
     "token",
     "l1ChainId",
@@ -375,6 +378,23 @@ export async function deployEtna(
         };
         result.storageLayouts[contractName] = storageLayout;
     }
+
+    console.log("generating genesis.alloc for HasClaim");
+
+    const hasClaim = require(
+        path.join(ARTIFACTS_PATH, "./HasClaim.yul/HasClaim.json"),
+    );
+    const hasClaimAddress = ethers.utils.getCreate2Address(
+        DEPLOYMENT_PROXY,
+        ethers.constants.HashZero,
+        ethers.utils.keccak256(hasClaim.bytecode.object),
+    );
+    result.alloc[hasClaimAddress] = {
+        contractName: "HasClaim",
+        storage: {},
+        code: hasClaim.deployedBytecode.object,
+        balance: "0x0",
+    };
 
     return result;
 }

@@ -42,7 +42,7 @@ interface IEtnaStaking {
         address registrar;
     }
 
-    /// @notice A CometBFT vote submitted as double-sign evidence.
+    /// @notice A CometBFT vote submitted as double-sign evidence. The transaction proves its signature.
     struct Vote {
         /// @notice 1 for prevote, 2 for precommit.
         uint8 voteType;
@@ -60,16 +60,16 @@ interface IEtnaStaking {
         uint64 timestampSeconds;
         /// @notice A signed int32 as its two's-complement pattern; every value is accepted.
         uint32 timestampNanos;
-        /// @notice 65 bytes R ‖ S ‖ V, with V in {0, 1} and S at most n / 2.
-        bytes signature;
     }
 
     /// @notice An occupied record of the candidate snapshot.
     struct SeatMember {
         /// @notice Below 128.
         uint8 seat;
-        uint8 ckPrefix;
-        bytes32 ckX;
+        /// @notice The first 32 bytes of the consensus key.
+        bytes32 ckHead;
+        /// @notice The last 8 bytes of the consensus key.
+        bytes8 ckTail;
         /// @notice floor(effStake / vpUnit) when the record was written.
         uint64 power;
     }
@@ -78,13 +78,15 @@ interface IEtnaStaking {
     struct Bond {
         /// @notice Zero once withdrawn.
         address owner;
-        uint8 ckPrefix;
         bool holdsSeat;
         /// @notice Meaningful only while `holdsSeat` is set.
         uint8 seat;
         /// @notice An L2 block; 2^48 - 1 while no exit is set.
         uint48 exitHeight;
-        bytes32 ckX;
+        /// @notice The first 32 bytes of the consensus key, which never changes.
+        bytes32 ckHead;
+        /// @notice The last 8 bytes of the consensus key.
+        bytes8 ckTail;
         /// @notice In token base units; zero once slashed or withdrawn.
         uint256 effStake;
     }
@@ -96,17 +98,17 @@ interface IEtnaStaking {
     /// @notice Emitted when a validator registers; the new bond takes `seat` in the same call.
     /// @param bondId The new bond id.
     /// @param owner The bond owner, the caller.
-    /// @param ckAddr The consensus key's address, keccak256(ckX ‖ ckY)[12:].
-    /// @param ckPrefix The SEC1 prefix of the consensus key.
-    /// @param ckX The X coordinate of the consensus key.
+    /// @param ckAddr The consensus key's address, keccak256(publicKey)[12:].
+    /// @param ckHead The first 32 bytes of the consensus key.
+    /// @param ckTail The last 8 bytes of the consensus key.
     /// @param amount The stake pulled from the owner.
     /// @param seat The seat the bond takes.
     event Registered(
         uint256 indexed bondId,
         address indexed owner,
         address indexed ckAddr,
-        uint8 ckPrefix,
-        bytes32 ckX,
+        bytes32 ckHead,
+        bytes8 ckTail,
         uint256 amount,
         uint8 seat
     );
@@ -179,15 +181,14 @@ interface IEtnaStaking {
 
     /// @notice Registers a consensus key with a stake pulled from the caller, who becomes the bond
     /// owner; the new bond takes the lowest empty seat.
-    /// @dev With a nonzero `registrar`, only a key it allowed can register.
-    /// @param _publicKey The 33-byte SEC1 compressed consensus key.
+    /// @dev A proof frame of the transaction must prove the key's signature over
+    /// `registerMessage(msg.sender)`. With a nonzero `registrar`, only a key it allowed can register.
+    /// @param _publicKey The 40-byte leanSPHINCS consensus key.
     /// @param _amount The stake, approved by the caller.
-    /// @param _popSig The key's 65-byte signature over `registerDigest(msg.sender)`.
     /// @return bondId_ The new bond id.
     function register(
         bytes calldata _publicKey,
-        uint256 _amount,
-        bytes calldata _popSig
+        uint256 _amount
     )
         external
         returns (uint256 bondId_);
@@ -210,13 +211,15 @@ interface IEtnaStaking {
     /// @param _to The recipient of the stake; unused when nothing is paid.
     function withdraw(uint256 _bondId, address _to) external;
 
-    /// @notice Slashes the whole stake of the signer's bond for a same-round double sign.
-    /// @dev Callable by anyone, including the owner or signer, who receives the same bounty. The
-    /// bond is the one the signer's key registered.
+    /// @notice Slashes the whole stake of a bond whose key signed two conflicting votes of a round.
+    /// @dev Callable by anyone, including the owner or signer, who receives the same bounty. Proof
+    /// frames of the transaction must prove the signature of the bond's key over both votes.
+    /// @param _bondId The bond that the signer's key registered.
     /// @param _generation The recovery generation of the chain id both votes are signed under.
     /// @param _voteA One vote.
     /// @param _voteB The conflicting vote.
     function slashDoubleSign(
+        uint256 _bondId,
         uint48 _generation,
         Vote calldata _voteA,
         Vote calldata _voteB
@@ -244,7 +247,7 @@ interface IEtnaStaking {
     /// disallowed key keeps a seat it holds, but cannot take one through `register` or `topUp`
     /// until allowed again. Every upgrade keeps every flag, including one that changes
     /// `registrar`.
-    /// @param _ckAddr The consensus key's address, keccak256(ckX ‖ ckY)[12:].
+    /// @param _ckAddr The consensus key's address, keccak256(publicKey)[12:].
     /// @param _allowed Whether the key may take a seat.
     function setKeyAllowed(address _ckAddr, bool _allowed) external;
 
@@ -277,10 +280,10 @@ interface IEtnaStaking {
         view
         returns (uint256 height_, uint256 totalStake_, SeatMember[] memory members_);
 
-    /// @notice Returns the EIP-712 digest a registration's proof of possession signs.
+    /// @notice Returns the message that a consensus key signs to be registered by an owner.
     /// @param _owner The bond owner.
-    /// @return The digest.
-    function registerDigest(address _owner) external view returns (bytes32);
+    /// @return The 40-byte message, derived from the EIP-712 encoding of `Register(address owner)`.
+    function registerMessage(address _owner) external view returns (bytes memory);
 
     /// @notice Returns a bond's record.
     /// @param _bondId The bond id.

@@ -100,10 +100,10 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
 
         _fund(Alice, 1e27);
         bytes memory publicKey = EtnaTestKeys.publicKey(_K4);
-        bytes memory pop = EtnaVoteKeys.popSig(_K4, staking, Alice);
+        EtnaVoteKeys.proveRegistration(_K4, staking, Alice);
         vm.expectRevert(EtnaStaking.StakeTooLow.selector);
         vm.prank(Alice);
-        staking.register(publicKey, 1e27, pop);
+        staking.register(publicKey, 1e27);
         assertEq(_bondCount(), 3, "no bond issued");
     }
 
@@ -191,12 +191,12 @@ contract EtnaStakingSetMinStakeTest is EtnaStakingTestBase {
         _setMinStake(2 * _M);
         _fund(Bob, 2 * _M);
         bytes memory publicKey = EtnaTestKeys.publicKey(_K1);
-        bytes memory pop = EtnaVoteKeys.popSig(_K1, staking, Bob);
+        EtnaVoteKeys.proveRegistration(_K1, staking, Bob);
         vm.expectRevert(EtnaStaking.StakeTooLow.selector);
         vm.prank(Bob);
-        staking.register(publicKey, 2 * _M - 1, pop);
+        staking.register(publicKey, 2 * _M - 1);
         vm.prank(Bob);
-        assertEq(staking.register(publicKey, 2 * _M, pop), 0, "the raised value is enough");
+        assertEq(staking.register(publicKey, 2 * _M), 0, "the raised value is enough");
 
         _setMinStake(_M / 2);
         assertEq(_register(_K2, Carol, _M / 2), 1, "the lowered value is enough");

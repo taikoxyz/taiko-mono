@@ -5,7 +5,7 @@ import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 
 /// @dev Pins the fixed staking storage that nodes read to its raw slots.
 contract EtnaStakingLayoutTest is EtnaStakingTestBase {
-    /// @dev K_i is the key of private key i.
+    /// @dev K_i is key number i.
     uint256 private constant _K1 = 1;
 
     function test_layout_TransactionsNeverWriteSnapshotWords() external {

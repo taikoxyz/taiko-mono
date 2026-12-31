@@ -154,16 +154,6 @@ library LibEtnaVectors {
         return _VM.parseJsonKeys(_json, _family).length;
     }
 
-    /// @dev Reads the domain tag named at `_key`: its ASCII name right-padded with zero bytes.
-    /// @param _json The vectors document.
-    /// @param _key The JSON path of the tag's name.
-    /// @return The tag.
-    function tagAt(string memory _json, string memory _key) internal pure returns (bytes32) {
-        bytes memory name = bytes(_VM.parseJsonString(_json, _key));
-        require(name.length <= 32, "tag longer than 32 bytes");
-        return bytes32(name);
-    }
-
     /// @dev Returns the number of elements of the array at `_key`.
     /// @param _json The vectors document.
     /// @param _key The JSON path of the array.

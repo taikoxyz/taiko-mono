@@ -168,10 +168,10 @@ contract EtnaStakingInvariantTest is EtnaStakingTestBase {
             if (expected[2 + 2 * seat] == 0 && expected[3 + 2 * seat] == 0) continue;
             IEtnaStaking.SeatMember memory member = members[m++];
             assertEq(member.seat, seat, "snapshot(): seat order");
-            assertEq(member.ckX, expected[2 + 2 * seat], "snapshot(): ckX");
+            assertEq(member.ckHead, expected[2 + 2 * seat], "snapshot(): ckHead");
             uint256 word = uint256(expected[3 + 2 * seat]);
-            assertEq(member.ckPrefix, uint8(word), "snapshot(): ckPrefix");
-            assertEq(member.power, uint64(word >> 8), "snapshot(): power");
+            assertEq(uint64(member.ckTail), uint64(word), "snapshot(): ckTail");
+            assertEq(member.power, word >> 64, "snapshot(): power");
         }
         assertEq(members.length, m, "snapshot(): the occupied records");
     }

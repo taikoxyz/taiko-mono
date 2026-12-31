@@ -2,17 +2,30 @@
 pragma solidity ^0.8.26;
 
 import { EtnaInboxTestBase } from "./EtnaInboxTestBase.sol";
+import { Vm } from "forge-std/src/Vm.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
 import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 
 /// @title EtnaInboxFallbackKeysTest
 /// @notice The Inbox's DAO fallback key set and `minTotalStake`.
-/// @dev K_i is the compressed key of private key i; `setUp` stores [K1].
+/// @dev K_i is key number i; `setUp` stores [K1].
 contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
-    /// @dev The spec's literal hash of [K1].
+    /// @dev The literal hash of [K1].
     bytes32 private constant _HASH_K1 =
-        0x9dd1f7298a08cbe8d9579af09f0c713fc35137e6c534a74f8c439b63252f046f;
+        0xac9159a759827ffb7dcb59351554925bf124a69c1264d627efd90d041e6850ac;
+
+    /// @dev The literal hash of [K1, K2].
+    bytes32 private constant _HASH_K1_K2 =
+        0x32cf3ced0c3304ecfffcf4197e0771a66598f29d4bae2d061347e7330060517a;
+
+    /// @dev The literal ABI encoding of [K1, K2].
+    bytes private constant _ENCODED_K1_K2 = hex"0000000000000000000000000000000000000000000000000000000000000020"
+        hex"0000000000000000000000000000000000000000000000000000000000000002"
+        hex"00000000000000000000000000000001076088ce46fd506d808282df3073669b"
+        hex"d86ebc0945281fe8000000000000000000000000000000000000000000000000"
+        hex"00000000000000000000000000000002b5c7823c7f8516eb2876d9c291301d27"
+        hex"2346fd4e75d03933000000000000000000000000000000000000000000000000";
 
     // ---------------------------------------------------------------
     // Both setters
@@ -72,6 +85,101 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     }
 
     // ---------------------------------------------------------------
+    // The key list
+    // ---------------------------------------------------------------
+
+    /// @dev Compares the calldata, the event, the getters and the storage with literals.
+    function test_setFallbackKeys_EncodesTheListAsTheLiterals() external {
+        assertEq(_inbox().fallbackKeysHash(), _HASH_K1, "hash of [K1]");
+
+        vm.recordLogs();
+        (bool ok, bytes memory ret) = inboxProxy.call(bytes.concat(hex"6ed296e5", _ENCODED_K1_K2));
+        assertTrue(ok, "setFallbackKeys((bytes32,bytes8)[])");
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 1, "one event");
+        assertEq(logs[0].emitter, inboxProxy, "the Inbox's event");
+        assertEq(logs[0].topics.length, 2, "one indexed value");
+        assertEq(
+            logs[0].topics[0],
+            0xc1dcef3b1866089d7214c51b98960e5f942afdbc651b036e49c682e586ea4c30,
+            "FallbackKeysUpdated(bytes32,(bytes32,bytes8)[])"
+        );
+        assertEq(logs[0].topics[1], _HASH_K1_K2, "the event's hash");
+        assertEq(logs[0].data, _ENCODED_K1_K2, "the event's list");
+
+        assertEq(_inbox().fallbackKeysHash(), _HASH_K1_K2, "hash of [K1, K2]");
+        (, ret) = inboxProxy.staticcall(abi.encodeCall(IEtnaInbox.getFallbackKeys, ()));
+        assertEq(ret, _ENCODED_K1_K2, "getFallbackKeys()");
+
+        assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_SLOT)), bytes32(uint256(2)), "slot 261");
+        bytes32[4] memory words = [
+            bytes32(0x00000000000000000000000000000001076088ce46fd506d808282df3073669b),
+            0x000000000000000000000000000000000000000000000000d86ebc0945281fe8,
+            0x00000000000000000000000000000002b5c7823c7f8516eb2876d9c291301d27,
+            0x0000000000000000000000000000000000000000000000002346fd4e75d03933
+        ];
+        uint256 base = uint256(keccak256(abi.encode(FALLBACK_KEYS_SLOT)));
+        for (uint256 i; i < words.length; ++i) {
+            assertEq(vm.load(inboxProxy, bytes32(base + i)), words[i], "stored word");
+        }
+    }
+
+    function test_setFallbackKeys_Accepts1And128Keys() external {
+        _assertAccepted(_sortedKeys(128));
+        _assertAccepted(_sortedKeys(1));
+    }
+
+    function test_setFallbackKeys_RevertWhen_0Or129Keys() external {
+        _assertRefused(_sortedKeys(0));
+        _assertRefused(_sortedKeys(129));
+    }
+
+    function test_setFallbackKeys_RevertWhen_KeyIsZero() external {
+        _assertRefused(new IEtnaInbox.FallbackKey[](1));
+        _assertRefused(_pair(0, 0, 1, 1));
+    }
+
+    function test_setFallbackKeys_AcceptsZeroHeadWithNonzeroTail() external {
+        _assertAccepted(_pair(0, 1, 0, 2));
+    }
+
+    function test_setFallbackKeys_RevertWhen_KeyIsDuplicate() external {
+        _assertRefused(_pair(1, 1, 1, 1));
+    }
+
+    function test_setFallbackKeys_RevertWhen_HeadsDescend() external {
+        _assertRefused(_pair(2, 1, 1, 1));
+        _assertRefused(_pair(2, 1, 1, 2));
+    }
+
+    function test_setFallbackKeys_AcceptsEqualHeadsWithAscendingTails() external {
+        _assertAccepted(_pair(1, 1, 1, 2));
+    }
+
+    function test_setFallbackKeys_RevertWhen_HeadsAreEqualAndTailsDescend() external {
+        _assertRefused(_pair(1, 2, 1, 1));
+    }
+
+    function test_setFallbackKeys_AcceptsAscendingHeadsWithDescendingTails() external {
+        _assertAccepted(_pair(1, 2, 2, 1));
+    }
+
+    function test_setFallbackKeys_RevertWhen_NonzeroBytesFollowTheTail() external {
+        bytes memory data = abi.encodeCall(IEtnaInbox.setFallbackKeys, (_list(2)));
+        for (uint256 i = data.length - 24; i < data.length; ++i) {
+            data[i] = 0x01;
+            (bool ok, bytes memory ret) = inboxProxy.call(data);
+            assertFalse(ok, "a nonzero byte after the tail");
+            assertEq(ret.length, 0, "the ABI decoder's check");
+            data[i] = 0x00;
+        }
+        _assertDefaultsKept();
+
+        (bool accepted,) = inboxProxy.call(data);
+        assertTrue(accepted, "the same calldata with zero bytes");
+    }
+
+    // ---------------------------------------------------------------
     // The generation record's fourth word
     // ---------------------------------------------------------------
 
@@ -120,7 +228,28 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         _inbox().recover(0, 0, type(uint256).max, 0);
     }
 
-    /// @dev Checks the getter and the raw words: two per key from keccak256(261).
+    function _assertAccepted(IEtnaInbox.FallbackKey[] memory _keys) private {
+        _inbox().setFallbackKeys(_keys);
+        _assertStoredList(_keys);
+        assertEq(_inbox().fallbackKeysHash(), _fallbackKeysHash(_keys), "hash of the list");
+    }
+
+    /// @dev Checks on a new Inbox that `activate` and then `setFallbackKeys` refuse `_keys`.
+    function _assertRefused(IEtnaInbox.FallbackKey[] memory _keys) private {
+        _deployFreshInbox(false);
+        IEtnaInbox.InitParams memory params = _defaultInitParams();
+        params.fallbackKeys = _keys;
+        vm.expectRevert(EtnaInbox.InvalidFallbackKeys.selector);
+        _inbox().activate(params);
+
+        _inbox().activate(_defaultInitParams());
+        vm.expectRevert(EtnaInbox.InvalidFallbackKeys.selector);
+        _inbox().setFallbackKeys(_keys);
+        _assertDefaultsKept();
+    }
+
+    /// @dev Checks the getter and the raw words: two per key from keccak256(261), the head and then
+    /// the tail in the low 8 bytes.
     function _assertStoredList(IEtnaInbox.FallbackKey[] memory _keys) private view {
         IEtnaInbox.FallbackKey[] memory stored = _inbox().getFallbackKeys();
         assertEq(stored.length, _keys.length, "getFallbackKeys() length");
@@ -129,14 +258,14 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         );
         uint256 base = uint256(keccak256(abi.encode(FALLBACK_KEYS_SLOT)));
         for (uint256 i; i < _keys.length; ++i) {
-            assertEq(stored[i].ckPrefix, _keys[i].ckPrefix, "getFallbackKeys() prefix");
-            assertEq(stored[i].ckX, _keys[i].ckX, "getFallbackKeys() X");
+            assertEq(stored[i].ckHead, _keys[i].ckHead, "getFallbackKeys() head");
+            assertEq(stored[i].ckTail, _keys[i].ckTail, "getFallbackKeys() tail");
+            assertEq(vm.load(inboxProxy, bytes32(base + 2 * i)), _keys[i].ckHead, "stored head");
             assertEq(
-                uint256(vm.load(inboxProxy, bytes32(base + 2 * i))),
-                _keys[i].ckPrefix,
-                "stored prefix word"
+                uint256(vm.load(inboxProxy, bytes32(base + 2 * i + 1))),
+                uint64(_keys[i].ckTail),
+                "stored tail word"
             );
-            assertEq(vm.load(inboxProxy, bytes32(base + 2 * i + 1)), _keys[i].ckX, "stored X");
         }
     }
 
@@ -160,10 +289,25 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         );
     }
 
-    function _list(uint256 _a) private returns (IEtnaInbox.FallbackKey[] memory) {
+    function _list(uint256 _a) private pure returns (IEtnaInbox.FallbackKey[] memory) {
         uint256[] memory pks = new uint256[](1);
         pks[0] = _a;
         return _keys(pks);
+    }
+
+    function _pair(
+        uint256 _headA,
+        uint64 _tailA,
+        uint256 _headB,
+        uint64 _tailB
+    )
+        private
+        pure
+        returns (IEtnaInbox.FallbackKey[] memory keys_)
+    {
+        keys_ = new IEtnaInbox.FallbackKey[](2);
+        keys_[0] = IEtnaInbox.FallbackKey(bytes32(_headA), bytes8(_tailA));
+        keys_[1] = IEtnaInbox.FallbackKey(bytes32(_headB), bytes8(_tailB));
     }
 
     function _inbox() private view returns (EtnaInbox) {

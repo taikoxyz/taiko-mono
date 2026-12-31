@@ -35,9 +35,9 @@ abstract contract EtnaStakingOnBlockStartGasBase is EtnaStakingTestBase {
 
     /// @dev Measures the boundary block's call with every bit set; all 128 bonds must be penalized.
     function _measure(string memory _label, uint256 _stake) internal {
-        // Each seat can touch seatBond, three bond words, keySeat and two snapshot words.
+        // Each seat can touch seatBond, four bond words, keySeat and two snapshot words.
         uint256 slots = _measureCall(_label, 128, type(uint128).max);
-        assertLe(slots, FIXED_SLOTS + 7 * N_MAX, "staking slot budget");
+        assertLe(slots, FIXED_SLOTS + 8 * N_MAX, "staking slot budget");
         assertEq(token.balanceOf(SLASH_SINK), N_MAX * (_stake / 10), "every bond penalized");
     }
 
@@ -246,27 +246,40 @@ abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
         token.approve(address(staking), _amount);
     }
 
-    /// @dev Reads the staking contract, so only setUp builds it.
+    /// @dev Reads the staking contract and proves the registration, so only setUp builds it.
     function _registerCall(uint256 _pk, address _owner) internal returns (bytes memory) {
-        bytes memory pop = EtnaVoteKeys.popSig(_pk, staking, _owner);
-        return abi.encodeCall(IEtnaStaking.register, (EtnaTestKeys.publicKey(_pk), MIN_STAKE, pop));
+        EtnaVoteKeys.proveRegistration(_pk, staking, _owner);
+        return abi.encodeCall(IEtnaStaking.register, (EtnaTestKeys.publicKey(_pk), MIN_STAKE));
     }
 
-    function _conflictingVotes(uint256 _pk)
+    function _conflictingVotes()
         internal
         pure
         returns (IEtnaStaking.Vote memory a_, IEtnaStaking.Vote memory b_)
     {
+        a_ = _precommit(keccak256("block a"));
+        b_ = _precommit(keccak256("block b"));
+    }
+
+    /// @dev Proves the conflicting votes of two keys. A measured test must find `HAS_CLAIM` cold too,
+    /// so its setUp calls this.
+    function _proveConflictingVotes(uint256 _pk1, uint256 _pk2) internal {
         bytes memory chainId =
             LibCometVote.chainId(LibCometVote.chainDomain(L1_CHAIN_ID, L2_CHAIN_ID, INBOX, 0));
-        a_ = EtnaVoteKeys.signVote(_pk, _precommit(keccak256("block a")), chainId);
-        b_ = EtnaVoteKeys.signVote(_pk, _precommit(keccak256("block b")), chainId);
+        (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflictingVotes();
+        bytes[] memory claims = new bytes[](4);
+        claims[0] = EtnaVoteKeys.voteClaim(_pk1, a, chainId);
+        claims[1] = EtnaVoteKeys.voteClaim(_pk1, b, chainId);
+        claims[2] = EtnaVoteKeys.voteClaim(_pk2, a, chainId);
+        claims[3] = EtnaVoteKeys.voteClaim(_pk2, b, chainId);
+        EtnaVoteKeys.prove(claims);
     }
 
     function _slash(uint256 _bondId) internal {
-        (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflictingVotes(_bondId + 1);
+        _proveConflictingVotes(_bondId + 1, _bondId + 1);
+        (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflictingVotes();
         vm.prank(Bob);
-        staking.slashDoubleSign(0, a, b);
+        staking.slashDoubleSign(_bondId, 0, a, b);
     }
 
     function _forfeit(uint256 _bondId) internal {
@@ -325,7 +338,6 @@ abstract contract EtnaStakingOperationGasBase is EtnaStakingTestBase {
         v_.partsHash = abi.encodePacked(keccak256(abi.encode(_blockHash)));
         v_.timestampSeconds = 1_700_000_000;
         v_.timestampNanos = 123;
-        v_.signature = new bytes(65);
     }
 }
 
@@ -503,6 +515,7 @@ contract EtnaStakingSlashGasTest is EtnaStakingOperationGasBase {
     function setUp() public override {
         super.setUp();
         _seatEveryBond(MISS_LIMIT);
+        _proveConflictingVotes(1, 128);
     }
 
     function test_gas_slashDoubleSign_ReleasesSeat0() external {
@@ -516,8 +529,13 @@ contract EtnaStakingSlashGasTest is EtnaStakingOperationGasBase {
     }
 
     function _measureSlash(uint256 _bondId, string memory _name) private {
-        (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflictingVotes(_bondId + 1);
-        _measure(SLASH_GAS, _name, David, abi.encodeCall(IEtnaStaking.slashDoubleSign, (0, a, b)));
+        (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflictingVotes();
+        _measure(
+            SLASH_GAS,
+            _name,
+            David,
+            abi.encodeCall(IEtnaStaking.slashDoubleSign, (_bondId, 0, a, b))
+        );
         assertEq(staking.bondAt(_bondId).effStake, 0, "all principal taken");
         assertEq(token.balanceOf(David), MIN_STAKE / 10, "the bounty");
     }
@@ -531,15 +549,16 @@ contract EtnaStakingSlashAfterSeatChangesGasTest is EtnaStakingOperationGasBase 
         _seatEveryBond(MISS_LIMIT);
         _requestExit(127);
         _register(NEW_KEY, Carol, MIN_STAKE);
+        _proveConflictingVotes(NEW_KEY, NEW_KEY);
     }
 
     function test_gas_slashDoubleSign_AfterSeatChanges() external {
-        (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflictingVotes(NEW_KEY);
+        (IEtnaStaking.Vote memory a, IEtnaStaking.Vote memory b) = _conflictingVotes();
         _measure(
             SLASH_GAS,
             "slash_double_sign_after_seats_changed",
             David,
-            abi.encodeCall(IEtnaStaking.slashDoubleSign, (0, a, b))
+            abi.encodeCall(IEtnaStaking.slashDoubleSign, (128, 0, a, b))
         );
         _assertBondInSeat(LAST_SEAT, false, 0, "seat 127 released");
     }

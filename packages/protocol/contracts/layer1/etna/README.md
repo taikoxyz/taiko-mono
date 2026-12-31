@@ -1,6 +1,9 @@
 # Etna contracts
 
-These contracts implement the [Etna specification][spec].
+These contracts implement the [Etna specification][spec], except for keys and signatures.
+Validator and fallback keys are 40-byte leanSPHINCS keys, and `EtnaStaking` checks signatures through
+L2 frame transactions ([EIP-8141](https://eips.ethereum.org/EIPS/eip-8141)). The specification still
+has secp256k1 keys. It changes when CometBFT, the L2 execution layer and the guests switch too.
 
 ## Choices the spec leaves open
 
@@ -24,6 +27,12 @@ These contracts implement the [Etna specification][spec].
 - U and the `EtnaStaking` address are Inbox immutables with views, so `activate` computes the config
   hash from them instead of taking it as an input, and a value outside their bounds cannot be
   stored.
+- `EtnaStaking` takes no signatures. A caller proves the registration or the two votes in `PROOF`
+  frames of the same transaction, so `register` and `slashDoubleSign` fail in every other
+  transaction type. `LibEtnaKeys.signedMessage` turns the signed data into the 40-byte message that
+  leanSPHINCS signs. CometBFT must use the same function.
+- solc has no HASCLAIM, so `EtnaStaking` calls it through `HasClaim`, a Yul contract at a fixed
+  address. It goes away once solc supports the instruction.
 - `onBlockStart` adds up the penalties of one call and sends them to `slashSink` in one transfer,
   made last. A failing transfer reverts the whole call. Each success updates the snapshot height.
   The first call of a generation and every 128th block also copy the live seats and stake. A failed
@@ -82,6 +91,10 @@ The L2 genesis of a new network needs the Etna L2 predeploys:
   `0x1670010000000000000000000000000000000007` and `0x0167001000000000000000000000000000000007`.
   The EL, the nodes and both guests build in the staking proxy address for the L2 chain id, and the
   Inbox's config hash commits it. A switching network deploys `EtnaStaking` instead.
+- `HasClaim` is a genesis predeploy at `0xd5b43CaA86dc62a3eA56960E19F8A74fc73d5d32`. On a switching
+  network, send its init code to the deterministic deployment proxy
+  `0x4e59b44847b379578588920cA78FbF26c0B4956C` with a zero salt, which gives the same address.
+  `EtnaStaking` rejects every registration and every slash while that address has no code.
 - The bridged TAIKO predeploy is `BridgedTaikoToken`, which the L2 ERC20Vault maps to the L1 TAIKO
   token given to the genesis builder. Its `canonical()` is a constant that reports mainnet TAIKO
   (`0x10dea67478c5F8C5E2D90e5E9B26dBe60c54d800` on chain 1) on every chain, devnets included; on a
