@@ -65,8 +65,8 @@ library LibEtnaKeys {
     /// The client has then verified the signature.
     /// @param _ckHead The key's first 32 bytes.
     /// @param _ckTail The key's last 8 bytes.
-    /// @param _message The message, from `signedMessage`. EIP-8141 reads a zero message as the
-    /// transaction's own signature hash.
+    /// @param _message The message, from `signedMessage`. As a hash it is never the zero message,
+    /// which EIP-8141 reads as the transaction's own signature hash.
     function requireSigned(
         bytes32 _ckHead,
         bytes8 _ckTail,

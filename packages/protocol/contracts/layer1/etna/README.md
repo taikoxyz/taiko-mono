@@ -61,9 +61,9 @@ assumes that forced inclusion is already disabled on the Unzen Inbox and that it
 The default mainnet and devnet deployments pass zero to keep proposals open.
 
 On L2, `EtnaStaking` needs `HasClaim` at a fixed address, and rejects every registration and every
-slash while that address has no code. Send the init code in `out/layer2/HasClaim.yul/HasClaim.json`
-to the deterministic deployment proxy `0x4e59b44847b379578588920cA78FbF26c0B4956C` with a zero salt,
-then check the result:
+slash while that address has no code. Compile it with the default settings, send the init code in
+`out/layer2/HasClaim.yul/HasClaim.json` to the deterministic deployment proxy
+`0x4e59b44847b379578588920cA78FbF26c0B4956C` with a zero salt, then check the result:
 
 ```bash
 # Must print 0x36601f19018060205f375f8035b45f5260205ff3.

@@ -11,10 +11,6 @@ import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 /// @notice The Inbox's DAO fallback key set and `minTotalStake`.
 /// @dev K_i is key number i; `setUp` stores [K1].
 contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
-    /// @dev The literal hash of [K1].
-    bytes32 private constant _HASH_K1 =
-        0xac9159a759827ffb7dcb59351554925bf124a69c1264d627efd90d041e6850ac;
-
     /// @dev The literal hash of [K1, K2].
     bytes32 private constant _HASH_K1_K2 =
         0x32cf3ced0c3304ecfffcf4197e0771a66598f29d4bae2d061347e7330060517a;
@@ -90,7 +86,7 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
 
     /// @dev Compares the calldata, the event, the getters and the storage with literals.
     function test_setFallbackKeys_EncodesTheListAsTheLiterals() external {
-        assertEq(_inbox().fallbackKeysHash(), _HASH_K1, "hash of [K1]");
+        assertEq(_inbox().fallbackKeysHash(), DEFAULT_FALLBACK_KEYS_HASH, "hash of [K1]");
 
         vm.recordLogs();
         (bool ok, bytes memory ret) = inboxProxy.call(bytes.concat(hex"6ed296e5", _ENCODED_K1_K2));
@@ -193,7 +189,11 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
         assertEq(record.l1Timestamp, block.timestamp, "generations(1).l1Timestamp");
         assertEq(record.fallbackKeysHash, hash, "generations(1).fallbackKeysHash");
         assertEq(_generationWord(1, 3), hash, "generations(1) fourth word");
-        assertEq(_generationRecord(0).fallbackKeysHash, _HASH_K1, "generations(0) keeps [K1]");
+        assertEq(
+            _generationRecord(0).fallbackKeysHash,
+            DEFAULT_FALLBACK_KEYS_HASH,
+            "generations(0) keeps [K1]"
+        );
     }
 
     function test_generation_UnchangedByLaterSetFallbackKeys() external {
@@ -270,7 +270,7 @@ contract EtnaInboxFallbackKeysTest is EtnaInboxTestBase {
     }
 
     function _assertDefaultsKept() private view {
-        assertEq(_inbox().fallbackKeysHash(), _HASH_K1, "fallback keys kept");
+        assertEq(_inbox().fallbackKeysHash(), DEFAULT_FALLBACK_KEYS_HASH, "fallback keys kept");
         _assertStoredList(_defaultFallbackKeys());
         assertEq(_inbox().minTotalStake(), MIN_TOTAL_STAKE, "minTotalStake kept");
     }

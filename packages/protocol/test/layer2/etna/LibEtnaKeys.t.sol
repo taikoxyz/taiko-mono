@@ -110,7 +110,7 @@ contract LibEtnaKeysTest is CommonTest {
 
     /// @dev The mock proves a claim only for the exact bytes of the call.
     function test_requireSigned_AsksForTheClaimOfTheKeyAndTheMessage() external {
-        assertEq(_CLAIM.length, 114, "claim length");
+        assertEq(_CLAIM.length, 114, "verifier word and claim");
         vm.etch(LibEtnaKeys.HAS_CLAIM, type(MockHasClaim).runtimeCode);
         bytes[] memory claims = new bytes[](1);
         claims[0] = _CLAIM;
