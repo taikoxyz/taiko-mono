@@ -15,15 +15,17 @@ committee and certified landings lead back from it to the start. For a message t
 start, the L1 Bridge then pays only for proofs against such checkpoints or those the SignalService
 held at the start. For an overlapping landing, the guest's cut at the current L1 checkpoint binds
 both the EL and Comet hashes. The Bridge can read the new checkpoint after settlement. The L2
-staking ledger's invariants hold along every run of modeled calls and block starts, but they are not
-tied to the committee's supply check. When a candidate signs the fork height of two conflicting
-landings and their commits that cover it share a height and round, the members that signed both hold
-more than a third of the set's voting power. A report within the evidence window, in a call that is
-not reentrant and whose token payments succeed, takes the principal that is still in each one's
-bond. That can be zero, so the proofs give no lower bound on the stake that is slashed. Refinement
-to the contracts, the client and the guests remains open. CI replays random runs of the staking
-ledger on `EtnaStaking.sol` and compares the bonds, the seats, the snapshot, the key records and the
-token balances after every call. That is a test, not a proof, and `EtnaInbox.sol` has no such test.
+staking ledger's invariants hold along every run of modeled calls and block starts. While its total
+stake is within the TAIKO supply and registration accepts only valid canonical keys, a snapshot of
+that ledger that lists a member is a valid committee. When a candidate signs the fork height of two
+conflicting landings and their commits that cover it share a height and round, the members that
+signed both hold more than a third of the set's voting power. A report within the evidence window,
+in a call that is not reentrant and whose token payments succeed, takes the principal that is still
+in each one's bond. That can be zero, so the proofs give no lower bound on the stake that is
+slashed. Refinement to the contracts, the client and the guests remains open. CI replays random runs
+of the staking ledger on `EtnaStaking.sol` and compares the bonds, the seats, the snapshot, the key
+records and the token balances after every call. That is a test, not a proof, and `EtnaInbox.sol`
+has no such test.
 
 The launch checklist uses an operating `minTotalStake` so the first usable snapshot at H
 selects the candidate at H+2. The decoded committee regressions check the threshold boundary
@@ -34,7 +36,7 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
 ## Libraries
 
 - `EtnaModel`: definitions, structures and transitions; no theorems.
-- `EtnaStatements`: the 23 headline statements, each a definition of type `Prop`. Review these to
+- `EtnaStatements`: the 24 headline statements, each a definition of type `Prop`. Review these to
   see what the package claims.
 - `EtnaProofs`: the theorems about the model. The text of a headline theorem is on its
   statement. Any other theorem without a docstring is a step of a proof.
@@ -110,10 +112,9 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
     multiple of `missLimit`, the owner's withdrawal after the delay, a double sign by the bond's
     key or the DAO's one forfeiture. `PrincipalLoss` gives the balance each leaves.
 
-  Snapshot powers are not linked to the supply check of `validMembers`, and the uint256 bound of
-  `snapshotTotalStake` is not shown. Regressions run one trace through misses, release and
-  reseat, count its transfers, forfeit and top up at both heights, and fail a block start on a
-  power one unit too wide.
+  That `snapshotTotalStake` fits a uint256 is not shown. Regressions run one trace through misses,
+  release and reseat, count its transfers, forfeit and top up at both heights, and fail a block
+  start on a power one unit too wide.
 
 - [`Encoding`](EtnaModel/Encoding.lean) defines appendix A's big-endian integers and ABI words,
   the chainDomain preimage (ENC-A-6) and the CometBFT chain_id (ENC-A-7, ENC-A-8).
@@ -195,18 +196,23 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   lookups use the recorded age. `fresh_anchors_agree_on_schedule` proves that two anchors that are
   both fresh for a block give it the same ruleset and planned stop, whatever `scheduleRules` and
   `scheduleStop` calls come between them (section 10.1), if the parent's timestamp is not after the
-  block's. A regression shows that a stale anchor can disagree. `anchor_origin_fits` proves that the
-  L1 start block must fit the 48-bit anchor number for any decoded header to reach the generation
-  floor. The model covers the U range of 1 to 262,144 blocks and the withdrawal delay. The
-  [block-start tests](EtnaWitnesses/L2StakingProtocol.lean) compare a seat release between stores
-  with the same release at a boundary. Only the latter changes the stored total immediately. With
-  unchanged candidate voting power, the regressions check consecutive heights signed by the
-  candidate and a switch back from fallback. Recovery regressions cover the first staking call
-  applying, reverting or finding no code. A new occupant starts with zero misses even when it takes
-  the seat before the first call that applies. The fallback regression tracks misses across both
-  switches. The first fallback block uses its candidate-signed parent, and the first block back on
-  the candidate still uses its fallback-signed parent. Processing the zero bit resets the count only
-  when the call applies.
+  block's. A regression shows that a stale anchor can disagree. `snapshot_forms_committee` proves
+  that a reachable ledger's snapshot decodes to its occupied records in seat order and passes every
+  check of 4.3 for each threshold that its total meets, if it lists a member, its total stake is at
+  most 10^27 base units and registration accepts only valid canonical keys. A regression reaches
+  that total. In another, a larger supply lets two bonds with powers `maxPower` and 1 through, and
+  the candidate is refused. `anchor_origin_fits` proves that the L1 start block must fit the 48-bit
+  anchor number for any decoded header to reach the generation floor. The model covers the U range
+  of 1 to 262,144 blocks and the withdrawal delay. The [block-start
+  tests](EtnaWitnesses/L2StakingProtocol.lean) compare a seat release between stores with the same
+  release at a boundary. Only the latter changes the stored total immediately. With unchanged
+  candidate voting power, the regressions check consecutive heights signed by the candidate and a
+  switch back from fallback. Recovery regressions cover the first staking call applying, reverting
+  or finding no code. A new occupant starts with zero misses even when it takes the seat before the
+  first call that applies. The fallback regression tracks misses across both switches. The first
+  fallback block uses its candidate-signed parent, and the first block back on the candidate still
+  uses its fallback-signed parent. Processing the zero bit resets the count only when the call
+  applies.
 
 - [`NodeRun`](EtnaModel/NodeRun.lean) models a node's run of one generation: the CometBFT genesis at
   the origin o, whose sets for o + 1 and o + 2 are the origin's fallback keys at power 1, then for

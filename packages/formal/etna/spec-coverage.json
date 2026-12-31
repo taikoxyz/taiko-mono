@@ -7,7 +7,8 @@
     "verifier_rollback": "The rollback is the specification’s, not a contract’s: no contract holds rollback code, and the DAO’s upgrade must meet the model’s premises. It is one atomic step that names the state before the first bad landing as trusted and returns at least each message left RETRIABLE since then to NEW. RECOV-8-27a asks for more, from the start of that landing’s L1 block, which the model allows. Finding that landing, pausing, payments and other contracts’ state derived from bad checkpoints, the staking ledger and node rules are outside. Checkpoints saved up to the start write are inputs, and a message must be NEW at that write, so one that the Unzen Bridge left RETRIABLE is outside. The recovery nonce plus one fits in a uint256.",
     "accountable_finality": "The landings of both runs that start at o or o + 1 open the same key list for the origin’s fallback key hash. Two valid sets that the runs read have one validator-set hash exactly when they list the same members, which stock_hash_binds_sets derives for CometBFT’s hash and one pair of sets, if their leaves do not collide and the keys of one set have distinct addresses. A terminal block’s post-state opening returns its executed post-state. These are the premises of landed_run_covered; vote verification is an adapter. Runs conflict when their Comet hashes differ; that equal Comet hashes give one EL hash is the execution check of PROOF-6.2-20, which is not modeled. That two runs never conflict while Byzantine power stays below a third is CometBFT’s own safety and is not shown. Commits of different heights or rounds attribute the common signers, but STAKE-4.1-32 slashes only a same-round pair.",
     "candidate_slashing": "The ledger at the decision ends one history of calls in height order from the empty ledger, and later calls lie between the decision and the report. A governance recovery below the decision voids the calls above its checkpoint, so a bond registered there is gone and an exit can come earlier on the new ledger (RECOV-8-59, LIMIT-12-25). That case is not covered. Registration accepts only canonical keys whose ckAddr is their address (STAKE-4.1-6, STAKE-4.1-8, STAKE-4.1-10), the report is not reentrant, the token makes the payments that the slash orders, and the deployment passes Config.valid with U and the evidence window. Evidence encoding and signature recovery are adapters. The verifier-failure rollback (section 8) is not modeled. The fallback key set is not covered: its double sign reverts without a bond registered to the same key (COMM-4.3-8c, LIMIT-12-23).",
-    "staking_ledger": "The ledger is reachable from its empty state with a validated configuration through modeled staking calls and block starts, whose heights and timestamps are inputs that need not increase. DAO message delivery, registration checks, vote recovery and token transfers are adapters, and a rejected token transfer reverts its call. Forfeiture is shown to keep a bond from ever holding a seat again only for calls below height 2^48 − 1. Snapshot powers are not linked to the supply check of validMembers (total power, distinct keys, key validity), the uint256 bound of snapshotTotalStake is not shown, and tokens sent to the contract outside the modeled calls are not counted, and neither the recipient of a payment nor its use is shown. The verifier-failure rollback and governance recovery are not modeled.",
+    "staking_ledger": "The ledger is reachable from its empty state with a validated configuration through modeled staking calls and block starts, whose heights and timestamps are inputs that need not increase. DAO message delivery, registration checks, vote recovery and token transfers are adapters, and a rejected token transfer reverts its call. Forfeiture is shown to keep a bond from ever holding a seat again only for calls below height 2^48 − 1. That snapshotTotalStake fits a uint256 is not shown, tokens sent to the contract outside the modeled calls are not counted, and neither the recipient of a payment nor its use is shown. The verifier-failure rollback and governance recovery are not modeled.",
+    "snapshot_committee": "Registration accepts only valid canonical keys, and only under the ckAddr that is the address of the compressed key (STAKE-4.1-6, STAKE-4.1-8, STAKE-4.1-10). The snapshot’s total stake is at most 10^27 base units, because L2 holds no more TAIKO than the supply (PARAM-11-11a). A higher supply needs a higher vp_unit (COMM-4.3-8a). The snapshot lists at least one member; an empty one selects the fallback keys. The committee reads the words that the ledger recorded; reading them from L2 storage is external.",
     "rules_schedule": "The modeled writes of slot 260 are scheduleRules, scheduleStop and recover, and recover starts another generation. Both anchors are fresh for the block, as rule 7 requires, and the parent’s timestamp is not after the block’s. Reading slot 260 at the anchor, deriving the ruleset’s transition function and the enforcement by nodes, guests and L1 are external.",
     "node_run": "The run starts from the CometBFT genesis at the generation’s origin. Each block’s extraData, anchor, LastCommit flags, block-start outcome and staking calls are inputs. The adapter’s validator addresses fit 160 bits and are injective on the keys of the run’s 4.3 sets, and of the target where the claim takes one. EL execution other than the staking calls, the ABCI transport, consensus, proposer priorities and the hand-over at a recovery are not modeled, and the node casts no votes.",
     "landed_run": "Each landed block carries the decision words of the node’s post-state at its height, and the node’s genesis and the landings open the same key list for the origin’s fallback key hash. Two valid sets that the landings read have one validator-set hash exactly when they list the same members, which stock_hash_binds_sets derives for CometBFT’s hash and one pair of sets, if their leaves do not collide and the keys of one set have distinct addresses. A terminal block’s post-state opening returns its executed post-state. Header opening and vote verification are adapters.",
@@ -68,6 +69,11 @@
       "statement": "Etna.Design.Statements.FreshAnchorsAgreeOnSchedule",
       "theorem": "Etna.Design.L2StakingProtocol.fresh_anchors_agree_on_schedule",
       "assumptions": ["rules_schedule"]
+    },
+    "SnapshotFormsCommittee": {
+      "statement": "Etna.Design.Statements.SnapshotFormsCommittee",
+      "theorem": "Etna.Design.L2StakingProtocol.snapshot_forms_committee",
+      "assumptions": ["staking_ledger", "snapshot_committee"]
     },
     "NodeUpdateAccepted": {
       "statement": "Etna.Design.Statements.NodeUpdateAccepted",
@@ -199,19 +205,32 @@
       "theorems": ["Etna.Design.Land.recovered_run_signed_by_fallback"]
     },
     "COMM-4.3-3": {
-      "status": "supporting",
+      "status": "partial",
       "textHash": "d45821da046b867cd820604b5d119c57ab49e609a4c7793ad4017d6b27fa8edc",
-      "reason": "Successful decoded staking transactions leave the stored candidate snapshot unchanged. When a stake change reaches the candidate and the signers is not shown.",
-      "theorems": ["Etna.Design.L2Staking.transaction_preserves_snapshot"]
+      "reason": "In a reachable ledger whose total stake is within the supply, the decoded members are exactly the snapshot’s occupied records, in seat order, with the keys and powers they hold. Successful decoded staking transactions leave the stored candidate snapshot unchanged. When a stake change reaches the candidate and the signers is not shown.",
+      "theorems": [
+        "Etna.Design.L2Staking.transaction_preserves_snapshot",
+        "Etna.Design.L2StakingProtocol.snapshot_forms_committee"
+      ]
     },
     "COMM-4.3-3a": {
       "status": "partial",
       "textHash": "0773aa22d669993b46a8606f8f403f8b937589b4f5c4a8dac8644eb3604de42b",
-      "reason": "An accepted candidate matches the full height word, meets the stake threshold and has valid members. The sentinel selects fallback independently of snapshot fields, and after recoverWithFallback, while every landed anchor proves it with the fallback key hash and key list of the recovery, the guest and the node use that fallback key set at every landed height whatever L2 staking state the run starts from, under the premises of COMM-4.3-19.",
+      "reason": "An accepted candidate matches the full height word, meets the stake threshold and has valid members. The sentinel selects fallback independently of snapshot fields, and after recoverWithFallback, while every landed anchor proves it with the fallback key hash and key list of the recovery, the guest and the node use that fallback key set at every landed height whatever L2 staking state the run starts from, under the premises of COMM-4.3-19. A snapshot of a reachable ledger with a member and a total stake within the supply is usable at its own height for every threshold that the total meets.",
       "theorems": [
         "Etna.Design.Land.recovered_run_signed_by_fallback",
+        "Etna.Design.L2StakingProtocol.snapshot_forms_committee",
         "Etna.Design.PerBlockCommittee.decision_forceFallback",
         "Etna.Design.PerBlockCommittee.usableCandidate_requirements"
+      ]
+    },
+    "COMM-4.3-4": {
+      "status": "partial",
+      "textHash": "a7f1250003ab0bb0c8b47dfd7d3ec6be11f5f305a0aea9f24fb995e087672920",
+      "reason": "Accepted decoded members have valid, distinct keys. When registration accepts only valid canonical keys, the members of a reachable ledger’s snapshot have them too, because a key is registered once and a bond holds one seat. The checks behind a valid key are an adapter.",
+      "theorems": [
+        "Etna.Design.L2StakingProtocol.snapshot_forms_committee",
+        "Etna.Design.PerBlockCommittee.candidateMembers_valid"
       ]
     },
     "COMM-4.3-7": {
@@ -223,8 +242,9 @@
     "COMM-4.3-8": {
       "status": "partial",
       "textHash": "eb85fae7d478420dea32a24d386e2275513d95c242a8b9041338898465ddb8ab",
-      "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records, and a record with a bit of word 2 outside ckPrefix and power makes the candidate unusable. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the update does not halt the node, under the stated premise that the adapter’s addresses are injective on the keys of the run’s sets and on the target’s keys, and fit 160 bits. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, and the decision falling back for a repeated key, a zero power and a sum above MAX. From the genesis set they show CometBFT halting on a target that lists a new key at two powers, gives a new key power 0 or sums above MAX.",
+      "reason": "Accepted decoded members satisfy the valid-set predicate and come from exactly 128 snapshot records, and a record with a bit of word 2 outside ckPrefix and power makes the candidate unusable. At every state of a node’s run, stock CometBFT accepts the update to any target that passes the predicate, so the update does not halt the node, under the stated premise that the adapter’s addresses are injective on the keys of the run’s sets and on the target’s keys, and fit 160 bits. The snapshot of a reachable ledger passes the predicate when it has a member, its total stake is within the supply and registration accepts only valid canonical keys. Regressions show the predicate rejecting a repeated key, a zero power, a 129th member and a sum above MAX, and the decision falling back for a repeated key, a zero power and a sum above MAX. From the genesis set they show CometBFT halting on a target that lists a new key at two powers, gives a new key power 0 or sums above MAX.",
       "theorems": [
+        "Etna.Design.L2StakingProtocol.snapshot_forms_committee",
         "Etna.Design.NodeRun.node_update_accepted",
         "Etna.Design.PerBlockCommittee.candidateMembers_valid",
         "Etna.Design.PerBlockCommittee.candidateMembers_wide_record"
@@ -882,8 +902,9 @@
     "STAKE-4.1-14e": {
       "status": "partial",
       "textHash": "cbf6027c95b12a9fe562dd5a48b2146db5300a08a9c716c352eaa848f6702ed0",
-      "reason": "Under Config.valid every member of a reachable ledger’s snapshot has power at least 1, since it held at least minStake ≥ vp_unit when the snapshot was taken. CometBFT’s total power limit is not shown.",
+      "reason": "Under Config.valid every member of a reachable ledger’s snapshot has power at least 1, since it held at least minStake ≥ vp_unit when the snapshot was taken. The powers sum to at most CometBFT’s limit when the snapshot’s total stake is at most 10^27 base units.",
       "theorems": [
+        "Etna.Design.L2StakingProtocol.snapshot_forms_committee",
         "Etna.Design.L2Staking.reachable_snapshot_power",
         "Etna.Design.L2Staking.initialize_min_stake",
         "Etna.Design.L2Staking.reachable_min_stake"

@@ -245,14 +245,6 @@ theorem conflicting_landings_implicate_third : Statements.ConflictingLandingsImp
 
 open L2Staking (Bond Key noExit bondForKey runCalls paidOut)
 
-/-- One more call keeps a ledger reachable. -/
-private theorem reachable_step {adapters : L2Staking.Adapters} {s : L2Staking.State}
-    (reachable : L2Staking.Reachable adapters s) (call : Nat × L2Staking.Call) :
-    L2Staking.Reachable adapters (L2Staking.applyCall adapters s call) := by
-  obtain ⟨config, calls, rfl⟩ := reachable
-  exact ⟨config, calls ++ [call],
-    by simp only [runCalls, List.foldl_append, List.foldl_cons, List.foldl_nil]⟩
-
 private theorem releaseSeat_bonds (s : L2Staking.State) (id : Nat) (bond : Bond) :
     (L2Staking.releaseSeat s id bond).bonds =
       s.bonds.setIfInBounds id { bond with seat := none } := by
@@ -378,7 +370,7 @@ private theorem run_tracks {adapters : L2Staking.Adapters} {config : L2Staking.C
     have lowered := Nat.min_le_left held.exitHeight call.1
     refine run_tracks rest (L2Staking.applyCall adapters s call)
       (fun other listed ↦ inRange other (List.mem_cons_of_mem _ listed))
-      (reachable_step reachable call) (nextConfig.trans configIs)
+      (L2Staking.reachable_step reachable call) (nextConfig.trans configIs)
       ⟨new, newAt, newKey.trans heldKey, ?_, fun withdrawn ↦ ?_⟩
     · have := Nat.le_min.mpr ⟨after, lower⟩
       rcases exit with same | moved <;> omega
@@ -387,32 +379,6 @@ private theorem run_tracks {adapters : L2Staking.Adapters} {config : L2Staking.C
         rcases exit with same | moved <;> omega
       · rw [configIs] at late
         omega
-
-/-- The snapshot either records this call's live seats or retains the last store's data. -/
-private theorem snapshot_step (adapters : L2Staking.Adapters) (s : L2Staking.State)
-    (call : Nat × L2Staking.Call) :
-    let next := L2Staking.applyCall adapters s call
-    next.snapshot = L2Staking.buildSnapshot next call.1 ∨
-      next.snapshot = { s.snapshot with height := next.snapshot.height } := by
-  obtain ⟨height, call⟩ := call
-  cases call with
-  | blockStart generation bitmap success =>
-    simp only [L2Staking.applyCall, L2Staking.callResult]
-    cases started : L2Staking.blockStartTransition s height L2Staking.systemCaller
-        generation bitmap success with
-    | none => exact Or.inr rfl
-    | some result =>
-      obtain ⟨-, -, -, -, snapshot⟩ := L2Staking.successful_block_start_snapshot started
-      split at snapshot
-      · exact Or.inl snapshot.1
-      · exact Or.inr (by simp only [Option.getD_some, snapshot])
-  | transaction timestamp caller action =>
-    simp only [L2Staking.applyCall, L2Staking.callResult]
-    cases done : L2Staking.execute s adapters ⟨height, timestamp, caller, false⟩ action with
-    | none => exact Or.inr rfl
-    | some result =>
-      have snapshot := (L2Staking.transaction_preserves_snapshot done).1
-      exact Or.inr (by rw [Option.getD_some, snapshot])
 
 /-- A nonzero full-store height identifies a reachable state whose live seats supplied the
 records. The calls since that store cannot backdate an exit to a height before the store. -/
@@ -435,12 +401,12 @@ private theorem trace_snapshot {adapters : L2Staking.Adapters} {bound : Nat}
   | nil => exact source
   | cons call rest ih =>
     let next := L2Staking.applyCall adapters s call
-    have nextReachable := reachable_step reachable call
+    have nextReachable := L2Staking.reachable_step reachable call
     have range := within call List.mem_cons_self
     obtain ⟨later, sorted⟩ := List.pairwise_cons.mp ordered
     have step : next.snapshot.lastFullStoreHeight ≤ call.1 ∧
         SnapshotSource adapters next bound := by
-      rcases snapshot_step adapters s call with fresh | retained
+      rcases L2Staking.snapshot_step adapters s call with fresh | retained
       · have same : next.snapshot.lastFullStoreHeight = call.1 := by
           rw [show next.snapshot = _ from fresh]; rfl
         exact ⟨Nat.le_of_eq same, fun _ ↦ ⟨next, [], nextReachable, rfl, by rw [same]; exact fresh,
@@ -474,7 +440,7 @@ theorem candidate_double_sign_slashable : Statements.CandidateDoubleSignSlashabl
     simp only [L2Staking.applyCall, L2Staking.callResult, blockStart, Option.getD_some]
   have startedReachable : L2Staking.Reachable adapters result.state := by
     rw [← startedIs]
-    exact reachable_step reachable _
+    exact L2Staking.reachable_step reachable _
   have startedConfig : result.state.config = parent.config := by
     rw [← startedIs]
     exact (L2Staking.reachable_call_bond_step reachable _).1

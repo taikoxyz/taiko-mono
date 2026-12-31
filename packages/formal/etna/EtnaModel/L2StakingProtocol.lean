@@ -223,6 +223,26 @@ def snapshotWords (snapshot : L2Staking.Snapshot) : PerBlockCommittee.Snapshot w
     | none => default
     | some member => PerBlockCommittee.packSnapshotSeat member.ckPrefix member.ckX member.power
 
+/-- The members that 4.3 reads from a stored snapshot: the key and power of each occupied record, in
+seat order. -/
+def snapshotMembers (snapshot : L2Staking.Snapshot) : List PerBlockCommittee.Member :=
+  snapshot.members.map fun (_, member) ↦
+    ⟨PerBlockCommittee.compressedKey member.ckPrefix member.ckX, member.power⟩
+
+/-- TAIKO's total supply in base units, which L2 must not exceed (section 4.3, PARAM-11-11a). -/
+def taikoSupply : Nat := 10^27
+
+/-- Registration premise (STAKE-4.1-6, STAKE-4.1-8, STAKE-4.1-10): the adapter accepts only a key
+that 4.3 takes as a valid compressed key, with a ckX of 32 bytes, and whose ckAddr is the address of
+that key. -/
+def ValidRegistration (rules : Rules) (adapters : L2Staking.Adapters) (address : Hash → Nat) :
+    Prop :=
+  ∀ caller key pop, adapters.registerOK caller key pop = true →
+    key.ckX < limit256 ∧
+    PerBlockCommittee.validKey rules
+      (PerBlockCommittee.compressedKey key.ckPrefix key.ckX) = true ∧
+    key.ckAddr = address (PerBlockCommittee.compressedKey key.ckPrefix key.ckX)
+
 def liveSeatWord (staking : L2Staking.State) (address : Nat) : Nat :=
   (L2Staking.seatForKey staking address).elim 0 (fun seat ↦ 1 + 256 * seat)
 

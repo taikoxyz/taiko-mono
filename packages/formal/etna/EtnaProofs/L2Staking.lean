@@ -1482,6 +1482,66 @@ theorem run_conserves_principal : Statements.RunConservesPrincipal := by
   refine ⟨by omega, fun id bond found withdrawn ↦ ?_⟩
   exact (reachable_inv ⟨config, calls, rfl⟩).1.drained id bond found withdrawn
 
+/-! ### Where a snapshot comes from -/
+
+/-- One more call keeps a ledger reachable. -/
+theorem reachable_step {adapters : Adapters} {s : State}
+    (reachable : Reachable adapters s) (call : Nat × Call) :
+    Reachable adapters (applyCall adapters s call) := by
+  obtain ⟨config, calls, rfl⟩ := reachable
+  exact ⟨config, calls ++ [call],
+    by simp only [runCalls, List.foldl_append, List.foldl_cons, List.foldl_nil]⟩
+
+/-- The snapshot either records this call's live seats or retains the last store's data. -/
+theorem snapshot_step (adapters : Adapters) (s : State)
+    (call : Nat × Call) :
+    let next := applyCall adapters s call
+    next.snapshot = buildSnapshot next call.1 ∨
+      next.snapshot = { s.snapshot with height := next.snapshot.height } := by
+  obtain ⟨height, call⟩ := call
+  cases call with
+  | blockStart generation bitmap success =>
+    simp only [applyCall, callResult]
+    cases started : blockStartTransition s height systemCaller
+        generation bitmap success with
+    | none => exact Or.inr rfl
+    | some result =>
+      obtain ⟨-, -, -, -, snapshot⟩ := successful_block_start_snapshot started
+      split at snapshot
+      · exact Or.inl snapshot.1
+      · exact Or.inr (by simp only [Option.getD_some, snapshot])
+  | transaction timestamp caller action =>
+    simp only [applyCall, callResult]
+    cases done : execute s adapters ⟨height, timestamp, caller, false⟩ action with
+    | none => exact Or.inr rfl
+    | some result =>
+      have snapshot := (transaction_preserves_snapshot done).1
+      exact Or.inr (by rw [Option.getD_some, snapshot])
+
+/-- The snapshot of a reachable ledger lists no member or is a full store of the live seats of a
+reachable ledger of the same deployment, apart from the height that later calls stamp. -/
+theorem reachable_snapshot_source {adapters : Adapters} {s : State}
+    (reachable : Reachable adapters s) :
+    s.snapshot.members = [] ∨ ∃ stored height, Reachable adapters stored ∧
+      stored.config = s.config ∧
+      s.snapshot = { buildSnapshot stored height with height := s.snapshot.height } := by
+  obtain ⟨config, calls, rfl⟩ := reachable
+  refine (foldl_invariant (applyCall adapters)
+    (fun t ↦ Reachable adapters t ∧ (t.snapshot.members = [] ∨ ∃ stored height,
+      Reachable adapters stored ∧ stored.config = t.config ∧
+        t.snapshot = { buildSnapshot stored height with height := t.snapshot.height }))
+    (fun t call held ↦ ?_) calls (State.empty config)
+    ⟨⟨config, [], rfl⟩, .inl rfl⟩).2
+  have next := reachable_step held.1 call
+  refine ⟨next, ?_⟩
+  rcases snapshot_step adapters t call with fresh | retained
+  · exact .inr ⟨_, _, next, rfl, by rw [fresh]⟩
+  · rcases held.2 with none | ⟨stored, height, reached, same, stores⟩
+    · exact .inl (by rw [retained]; exact none)
+    · refine .inr ⟨stored, height, reached,
+        same.trans (reachable_call_bond_step held.1 call).1.symm, retained.trans ?_⟩
+      rw [stores]
+
 /-! ### What takes a bond's principal -/
 
 /-- A write of one bond lowers only that bond's stake. -/

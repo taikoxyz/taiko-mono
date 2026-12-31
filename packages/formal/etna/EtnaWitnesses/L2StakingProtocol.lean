@@ -377,4 +377,59 @@ example :
       stakeConfig.valid 151200 151200) =
     (false, true, false, true, false, false, true) := by decide
 
+/-! ### The committee that a full store records -/
+
+/-- Accepts exactly the keys of `ValidRegistration`. -/
+private def strictAdapters : L2Staking.Adapters :=
+  { adapters with registerOK := fun _ key _ ↦ decide (key.ckX < limit256 ∧
+      PerBlockCommittee.validKey rules (compressedKey key.ckPrefix key.ckX) = true ∧
+      key.ckAddr = address (compressedKey key.ckPrefix key.ckX)) }
+
+private theorem strict_registration : ValidRegistration rules strictAdapters address :=
+  fun _ _ _ accepted ↦ of_decide_eq_true accepted
+
+private def unit : Nat := 867361738
+private def unitConfig : L2Staking.Config := { stakeConfig with minStake := unit, vpUnit := unit }
+
+/-- Two bonds register at 100, and the block start of 101 makes a full store. -/
+private def storedLedger (adapters : L2Staking.Adapters) (first second : L2Staking.Key × Nat) :
+    L2Staking.State :=
+  L2Staking.runCalls adapters (L2Staking.State.empty unitConfig)
+    [(100, .transaction 200 1 (.register first.1 first.2 0)),
+      (100, .transaction 200 2 (.register second.1 second.2 0)), (101, .blockStart 0 0 true)]
+
+/-- The whole supply is staked at the lowest vp_unit. -/
+private def fullSupply : L2Staking.State :=
+  storedLedger strictAdapters (⟨3, 2, 3⟩, taikoSupply - unit) (⟨2, 2, 2⟩, unit)
+
+-- Every premise of snapshot_forms_committee holds, and the total power is within the limit.
+example :
+    PerBlockCommittee.usableCandidate rules fullSupply.snapshot.height taikoSupply
+      (snapshotWords fullSupply.snapshot) = some (snapshotMembers fullSupply.snapshot) :=
+  (snapshot_forms_committee (s := fullSupply) (unsettled := 151200) (evidenceWindow := 151200)
+    strict_registration ⟨unitConfig, _, rfl⟩ (by decide +kernel) (by decide +kernel)
+    (by decide +kernel)).2 taikoSupply (by decide +kernel)
+example : fullSupply.snapshot.height = 101 ∧ fullSupply.snapshot.totalStake = taikoSupply ∧
+    snapshotMembers fullSupply.snapshot =
+      [⟨candidateKey, taikoSupply / unit - 1⟩, ⟨laterKey, 1⟩] ∧
+    taikoSupply / unit ≤ PerBlockCommittee.maxPower := by decide +kernel
+
+/-- One vp_unit more than the limit's power is staked, which takes a larger supply. -/
+private def largerSupply : L2Staking.State :=
+  storedLedger strictAdapters (⟨3, 2, 3⟩, PerBlockCommittee.maxPower * unit) (⟨2, 2, 2⟩, unit)
+
+-- With a supply above 10^27 the same ledger records powers [maxPower, 1], which is no valid set.
+example : (snapshotMembers largerSupply.snapshot).map (·.power) =
+      [PerBlockCommittee.maxPower, 1] ∧
+    taikoSupply < largerSupply.snapshot.totalStake ∧
+    PerBlockCommittee.candidateMembers rules (snapshotWords largerSupply.snapshot).seats = none := by
+  decide +kernel
+
+-- An adapter that takes one compressed key under two ckAddrs seats it twice, also no valid set.
+example :
+    let twice := storedLedger adapters (⟨3, 2, 3⟩, unit) (⟨4, 2, 3⟩, unit)
+    snapshotMembers twice.snapshot = [⟨candidateKey, 1⟩, ⟨candidateKey, 1⟩] ∧
+    PerBlockCommittee.candidateMembers rules (snapshotWords twice.snapshot).seats = none := by
+  decide +kernel
+
 end Etna.Design.L2StakingProtocol.Tests
