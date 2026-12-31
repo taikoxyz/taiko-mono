@@ -7,7 +7,7 @@ python3 scripts/check.py
 python3 -m unittest discover -s scripts/tests -v
 lake build EtnaModel EtnaStatements EtnaProofs EtnaWitnesses EtnaVectors
 python3 ../scripts/statement_gate.py lock .
-python3 ../scripts/statements_page.py --check .
+python3 ../scripts/statements_page.py .
 python3 -m unittest discover -s ../scripts/tests -p test_statements_page.py -v
 rm -rf .lake/vectors
 lake exe etna-vectors --write .lake/vectors

@@ -9,7 +9,7 @@ python3 ../../../testdata/derivation_vectors/generate_boundaries.py --check
 python3 -m unittest discover -s ../../../testdata/derivation_vectors -p 'test_boundary_vectors.py' -v
 lake build
 python3 ../scripts/statement_gate.py lock .
-python3 ../scripts/statements_page.py --check .
+python3 ../scripts/statements_page.py .
 python3 -m unittest discover -s ../scripts/tests -v
 mkdir -p .lake/audit
 lake env lean -o .lake/audit/Audit.olean scripts/Audit.lean

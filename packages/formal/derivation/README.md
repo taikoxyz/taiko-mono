@@ -32,11 +32,10 @@ and Go also for proposal 1 on any non-genesis parent.
 
 ## Claims to review
 
-For a browser-friendly reading, open [`../STATEMENTS.html`](../STATEMENTS.html) locally. It puts
-each claim in words beside its Lean statement, links every name to its definition, and lists the
-supporting theorems, the exclusions and the differences from the prose. It works offline.
-[`../scripts/statements_page.py`](../scripts/statements_page.py) writes it from the docstrings and
-`spec-coverage.json`. Run `python3 ../scripts/statements_page.py .` after changing them.
+For a browser-friendly reading, run `python3 ../scripts/statements_page.py .` after `lake build` and
+open `.lake/STATEMENTS.html`. It puts each claim in words beside its Lean statement, links every name
+to its definition, and lists the supporting theorems, the exclusions and the differences from the
+prose. The page comes from the docstrings and `spec-coverage.json`, and it works offline.
 
 Start with [`DerivationStatements/Claims.lean`](DerivationStatements/Claims.lean), then
 [`DerivationProofs/Claims.lean`](DerivationProofs/Claims.lean). The four headline theorems have
@@ -264,7 +263,7 @@ python3 ../../../testdata/derivation_vectors/generate_boundaries.py --check
 python3 -m unittest discover -s ../../../testdata/derivation_vectors -p 'test_boundary_vectors.py' -v
 lake build
 python3 ../scripts/statement_gate.py lock .
-python3 ../scripts/statements_page.py --check .
+python3 ../scripts/statements_page.py .
 python3 -m unittest discover -s ../scripts/tests -v
 mkdir -p .lake/audit
 lake env lean -o .lake/audit/Audit.olean scripts/Audit.lean
@@ -284,7 +283,7 @@ and watches the pinned specification, the package, the shared statement gate, bo
 dependency inputs, the Anchor and Inbox contracts (`Inbox.sol`, `IInbox.sol`, `LibBlobs.sol`),
 shared corpora and workflow.
 
-`statements_page.py --check` fails when the committed page differs from a fresh rendering. It does
-not judge the docstrings, so their English still requires review. Rust conformance CI uses
+`statements_page.py` fails when a link on the page leads nowhere. It does not judge the docstrings,
+so their English still requires review. Rust conformance CI uses
 `bash script/test_derivation_vectors.sh` from `packages/taiko-client-rs`; its required-test list
 must match before Cargo runs, so a renamed or missing filtered test cannot silently pass.

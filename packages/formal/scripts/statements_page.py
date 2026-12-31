@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Write one package's part of STATEMENTS.html, the browsable form of the formal statements.
+"""Write .lake/STATEMENTS.html, the browsable form of one package's formal statements.
 
-Run it from a package after `lake build`: `python3 ../scripts/statements_page.py .`. The page holds
-one part per package. A run rewrites only the part of its package, so no run needs another package's
-build. Names in the Lean code link to their declarations by the positions in the `.ilean` files. The
-words come from docstrings, READMEs, manifests and the pinned specifications. `--check` compares the
-committed page with a fresh rendering and writes nothing.
+Run it from a package after `lake build`: `python3 ../scripts/statements_page.py .`. Names in the
+Lean code link to their declarations by the positions in the `.ilean` files. The words come from
+docstrings, READMEs, manifests and the specification. The run fails when a link has no target.
 """
 import argparse
 from bisect import bisect_right
@@ -16,13 +14,11 @@ from pathlib import Path
 import re
 import sys
 
-FORMAL = Path(__file__).resolve().parents[1]
-PAGE = FORMAL/'STATEMENTS.html'
 TEMPLATE = Path(__file__).with_name('statements_page.html')
-# In page order: the title of each package and the prefix of its libraries.
+SOURCE = 'https://github.com/taikoxyz/taiko-mono/blob'
+# The title of each package and the prefix of its libraries.
 PACKAGES = {'etna': ('Etna design', 'Etna'), 'derivation': ('Unzen derivation', 'Derivation'),
             'zk-gas': ('Unzen zk gas', 'ZkGas')}
-PART = re.compile(r'<!-- package (\S+) -->\n(.*?)\n<!-- /package -->', re.S)
 KINDS = r'theorem|def|abbrev|structure|inductive|class|instance'
 KEYWORDS = (rf'\b(?:{KINDS}|where|deriving|fun|let|have|if|then|else|match|with|do|return|for|in|'
             r'Prop|Type|extends)\b|[∀∃λ]')
@@ -136,7 +132,7 @@ def closure(decls, name):
 
 
 class Package:
-    """One package's part of the page."""
+    """The page of one package."""
     assumptions, rules, rule_pattern = {}, {}, '(?!)'
     limits_note = 'Where the claims stop, and where the model departs from the specification text on purpose.'
 
@@ -253,7 +249,7 @@ class Package:
         if not claim:
             return []
         path, revision = (self.config['sources'][0][key] for key in ('path', 'revision'))
-        url = f'https://github.com/taikoxyz/taiko-mono/blob/{revision}/{path}'
+        url = f'{SOURCE}/{revision}/{path}'
         anchors = ((s['heading'], re.sub(r'[^\w -]', '', s['heading'].lower()).replace(' ', '-'))
                    for s in claim['sections'])
         links = ' · '.join(f'<a href="{url}#{anchor}">{self.inline(heading)}</a>' for heading, anchor in anchors)
@@ -295,7 +291,7 @@ class Package:
             intro, variables = self.modules[module]
             title, path = module.split('.')[-1], module.replace('.', '/') + '.lean'
             out.append(f'<section class="group" id="{self.root.name}-{kind}-{module}"><header><h4>{title}</h4>'
-                       f'<a class="path" href="{self.root.name}/{path}">{path}</a></header>'
+                       f'<a class="path" href="{SOURCE}/main/packages/formal/{self.root.name}/{path}">{path}</a></header>'
                        + (f'<div class="intro">{self.prose(intro)}</div>' if kind == 'model' and intro else '')
                        + (f'<p class="intro">Shared by the declarations below: <code>{escape(variables)}</code></p>'
                           if variables else '') + ''.join(found) + '</section>')
@@ -344,9 +340,8 @@ class Etna(Package):
         unknown = {name for row in self.rules.values() for name in row['theorems']} - set(self.theorems)
         if unknown:
             raise ValueError(f'spec-coverage.json cites no theorem with a description: {sorted(unknown)}')
-        spec = check.pinned(self.config, check.SPEC)
-        self.spec_url = f'https://github.com/taikoxyz/taiko-mono/blob/{self.config["commit"]}/{check.SPEC}'
-        self.texts = self.rule_texts(spec)
+        spec = (check.REPO/check.SPEC).read_text()
+        self.texts = check.rule_texts(spec)
         self.sections = dict(re.findall(r'^#+ (?:Appendix )?([0-9A-C.]+?)[.:]? (.+)$', spec, re.M))
 
     def introduction(self):
@@ -354,28 +349,6 @@ class Etna(Package):
         if not limits:
             raise ValueError('README.md no longer has the paragraph on what the proofs do not show')
         return limits[0]
-
-    def rule_texts(self, spec):
-        """The text each rule ID covers, by the convention in rules/README.md: (is code, text)."""
-        texts, lines = {}, spec.splitlines()
-        for number, line in enumerate(lines):
-            code = self.check.CODE_MARKER.match(line)
-            if code:
-                block = []
-                for after in lines[number + 1:]:
-                    if not after.strip() or after.startswith('```') or self.check.CODE_MARKER.match(after):
-                        break
-                    block.append(after)
-                indent = min((len(b) - len(b.lstrip()) for b in block), default=0)
-                texts[code[1]] = True, '\n'.join(b[indent:] for b in block)
-            markers = list(self.check.INLINE_MARKER.finditer(line))
-            for marker, after in zip(markers, markers[1:] + [None]):
-                text = line[marker.end():after.start() if after else None].strip()
-                if line.startswith('|'):  # a table row: `|` ends a cell and `\|` is a pipe in one
-                    cells = (cell.strip().replace(r'\|', '|') for cell in re.split(r'(?<!\\)\|', text))
-                    text = ' · '.join(filter(None, cells))
-                texts[marker[1]] = False, text
-        return texts
 
     def evidence(self, theorem, claim=None):
         assumed = ''.join(f'<details><summary><a href="#etna-assumption-{key}">{key}</a></summary>'
@@ -424,7 +397,7 @@ class Etna(Package):
         return [
             self.part('assumptions', 'Assumptions', 'What the headline claims take as given. A claim says nothing about '
                       'a system that breaks one of its assumptions.', assumptions),
-            self.part('rules', 'Spec rules', f'Every rule of <a href="{self.spec_url}">SPEC.md at {self.config["commit"][:9]}</a> with the '
+            self.part('rules', 'Spec rules', f'Every rule of <a href="{SOURCE}/main/{self.check.SPEC}">SPEC.md</a> with the '
                       'theorems that reach it. A partly proved rule is proved only as far as its card says. A supporting '
                       'check is an exact guard or projection that does not count as a derived property. A rule marked as '
                       'not covered has no reviewed link to a theorem.',
@@ -432,27 +405,26 @@ class Etna(Package):
                       + ''.join(groups))]
 
 
+def broken_links(page):
+    """The ids that two parts of the page share, and the links that lead to none."""
+    ids = Counter(re.findall(r'<(?:section|article)[^>]* id="([^"]+)"', page))
+    links = set(re.findall(r'<a href="#([^"]+)"', page))
+    return sorted({name for name, count in ids.items() if count > 1} | links - set(ids))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('package', type=Path, help='the package directory, built')
-    parser.add_argument('--check', action='store_true', help='fail if the committed part is stale')
-    args = parser.parse_args()
+    root = parser.parse_args().package.resolve()
     try:
-        root = args.package.resolve()
-        part = (Etna if root.name == 'etna' else Package)(root).render()
-        old = PAGE.read_text() if PAGE.exists() else ''
-        parts = {**dict(PART.findall(old)), root.name: part}
-        page = TEMPLATE.read_text().replace('{{packages}}', '\n'.join(
-            f'<!-- package {name} -->\n{parts[name]}\n<!-- /package -->' for name in PACKAGES if name in parts))
-        if not args.check:
-            PAGE.write_text(page)
-        elif page != old:
-            raise ValueError(f'{PAGE.name} is stale; run `python3 ../scripts/statements_page.py .` in '
-                             f'packages/formal/{root.name} and commit it')
+        page = TEMPLATE.read_text().replace('{{package}}', (Etna if root.name == 'etna' else Package)(root).render())
+        if broken := broken_links(page):
+            raise ValueError(f'links without a target, or targets that are not unique: {broken}')
+        (root/'.lake/STATEMENTS.html').write_text(page)
     except (ValueError, KeyError, OSError) as error:
         print(f'statements page: {error}', file=sys.stderr)
         return 1
-    print(f'{"Checked" if args.check else "Wrote"} the {root.name} part of {PAGE.name}, {len(part.encode()) // 1024} KiB')
+    print(f'Wrote .lake/STATEMENTS.html, {len(page.encode()) // 1024} KiB')
     return 0
 
 

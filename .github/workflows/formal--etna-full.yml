@@ -94,9 +94,9 @@ jobs:
           logger=$!
           trap 'kill "$logger" 2>/dev/null || true' EXIT
           lake check --paranoid
-      # Spec pull requests do not run the formal jobs, so this is where a spec change that
-      # the formal package has not yet been re-pinned to shows up.
-      - name: Check the pinned spec authorities are still current
+      # Spec pull requests do not run the formal jobs, so this is where a change to a rule that has
+      # evidence shows up.
+      - name: Check that the rules with evidence have not changed
         run: python3 scripts/check.py
       - name: Require an unmodified tree
         run: |

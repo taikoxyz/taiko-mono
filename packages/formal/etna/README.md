@@ -2,9 +2,10 @@
 
 Lean 4 models and proofs of the Etna design in [`SPEC.md`](../../protocol/docs/etna/SPEC.md) and
 [`ANCHORLESS.md`](../../protocol/docs/etna/ANCHORLESS.md).
-[`../STATEMENTS.html`](../STATEMENTS.html) is the place to read what is proved: each headline claim
-in words beside its Lean statement, its assumptions, and every rule of the specification with the
-theorems that reach it.
+To read what is proved, run `python3 ../scripts/statements_page.py .` after `lake build` and open
+`.lake/STATEMENTS.html`, or download `etna-statements` from an `etna-formal` run. The page shows each
+headline claim in words beside its Lean statement, its assumptions, and every rule of the
+specification with the theorems that reach it.
 
 **No end-to-end theorem for the current design exists yet.** The proofs cover decoded transitions,
 their local properties, and the landing proof's committee chain over consecutive landings. Under
@@ -513,15 +514,16 @@ list and the order and width of two packed leaves.
 
 ## Specification coverage
 
-[`spec-coverage.json`](spec-coverage.json) names the reviewed commit and pins the bytes of the
-specification files. `evidence` links a rule to the theorems that reach it and says how far they go.
-A `partial` rule has a theorem that derives a general property of it. The theorems of a `supporting`
-rule only restate a guard or a projection of the model. A `reason` is a summary, and the theorem
-itself lists every premise. 106 of the 538 binding rules are partial, 28 are supporting and 404 have
-no evidence. `claims` links each headline statement to its theorem and to the `boundaries` that it
-assumes.
+In [`spec-coverage.json`](spec-coverage.json), `evidence` links a rule to the theorems that reach it
+and says how far they go. A `partial` rule has a theorem that derives a general property of it. The
+theorems of a `supporting` rule only restate a guard or a projection of the model. A `reason` is a
+summary, and the theorem itself lists every premise. Most binding rules have no evidence, and the
+page counts them. `claims` links each headline statement to its theorem and to the `boundaries` that
+it assumes.
 
-When the specification changes, review the affected rules. Then update `commit` and `sources`.
+`textHash` is a short SHA-256 of the rule's text in `SPEC.md`. When the text changes, `check.py`
+names the rule and prints the new hash. Check that the reason and the theorems still fit the new
+text, then update the entry. A change to a rule without evidence needs no edit here.
 
 ## Headline statements
 
@@ -538,16 +540,16 @@ When the specification changes, review the affected rules. Then update `commit` 
 The package uses Lean 4.35.0 with Init and Std only. `scripts/gate.sh` runs every check:
 
 - `check.py` runs before the build. It rejects words that run code while Lean elaborates, change
-  what a statement reads as or skip a proof. It also checks the import graph, the build settings,
-  the pinned specification and the evidence.
+  what a statement reads as or skip a proof. It also checks the import graph, the build settings
+  and the evidence for the specification.
 - `lake build` compiles the libraries. The witnesses are no default target, because `lake check`
   replays those in five more kernels.
-- The statement lock, `../STATEMENTS.html` and the vectors equal a fresh run. After a change,
-  rewrite them:
+- The page of statements is written, which fails when a name in `spec-coverage.json` or a link on
+  the page leads nowhere.
+- The statement lock and the vectors equal a fresh run. After a change, rewrite them:
 
   ```sh
   python3 ../scripts/statement_gate.py lock . --write
-  python3 ../scripts/statements_page.py .
   lake exe etna-vectors --write ../../../testdata/etna_current_conformance
   ```
 
@@ -556,8 +558,8 @@ The package uses Lean 4.35.0 with Init and Std only. `scripts/gate.sh` runs ever
 - `leanchecker` replays each library in Lean's kernel.
 
 `etna-formal` (`.github/workflows/formal--etna.yml`) runs the gate and `compare` on each pull
-request that touches the package, the shared scripts, the page or the vectors. `etna-formal-full`
+request that touches the package, the shared scripts or the vectors. `etna-formal-full`
 (`formal--etna-full.yml`) replays the project with independent kernels (`lake check --paranoid`) and
-checks the pins against the current specification. It runs nightly, on manual dispatch, and on
+checks the evidence against the current specification. It runs nightly, on manual dispatch, and on
 pushes to main and pull requests labelled `formal-full` that touch the package, the shared scripts
 or the vectors.

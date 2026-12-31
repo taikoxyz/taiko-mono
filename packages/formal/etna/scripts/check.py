@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks that need no Lean: sources, imports, build settings and the pinned specification.
+"""Checks that need no Lean: sources, imports, build settings and the evidence for the specification.
 
 CI runs this before `lake build`, so no package code runs first. `rules` also gives
 ../scripts/statements_page.py the reviewed evidence for each rule of the specification.
@@ -40,11 +40,12 @@ WITNESS_OPTIONS = {'maxRecDepth', 'exponentiation.threshold'}
 
 SPEC = 'packages/protocol/docs/etna/SPEC.md'
 INDEX = 'packages/protocol/docs/etna/rules/INDEX.md'
-SOURCES = {SPEC, INDEX, 'packages/protocol/docs/etna/ANCHORLESS.md'}
 RULE_ID = r'[A-Z]+-[0-9A-C.]+-[0-9]+[a-z]?'
 CODE_MARKER = re.compile(rf'^[ \t]*//[ \t]*\[({RULE_ID})\][ \t]*$', re.M)
 INLINE_MARKER = re.compile(rf'\*\*\[({RULE_ID})\]\*\*')
 INDEX_ROW = re.compile(rf'^\| ({RULE_ID}) +\| (rule|limitation|assumption|retired) +\| (.+?) +\| ([0-9A-C.]+) +\|', re.M)
+# LAND-6.1-10 makes the checks in this block normative, so they are part of its text.
+LAND_CHECKS = re.compile(r"<summary>Reference Solidity: land's checks.*?</details>", re.S)
 STATEMENTS = 'Etna.Design.Statements.'
 
 
@@ -116,13 +117,34 @@ def package_errors(root):
     return errors
 
 
-def pinned(config, path, repo=REPO):
-    """The text of a specification file, if it is the one that was reviewed."""
-    data = (repo/path).read_bytes()
-    if hashlib.sha256(data).hexdigest() != config['sources'][path]:
-        raise ValueError(f'{path} differs from the revision reviewed at {config["commit"][:9]}: review the '
-                         'evidence, then update commit and sources in spec-coverage.json')
-    return data.decode()
+def rule_texts(spec):
+    """The text that each rule ID covers, by the convention in rules/README.md: (is code, text)."""
+    texts, lines = {}, spec.splitlines()
+    for number, line in enumerate(lines):
+        if code := CODE_MARKER.match(line):
+            block = []
+            for after in lines[number + 1:]:
+                if not after.strip() or after.startswith('```') or CODE_MARKER.match(after):
+                    break
+                block.append(after)
+            indent = min((len(b) - len(b.lstrip()) for b in block), default=0)
+            texts[code[1]] = True, '\n'.join(b[indent:] for b in block)
+        markers = list(INLINE_MARKER.finditer(line))
+        for marker, after in zip(markers, markers[1:] + [None]):
+            text = line[marker.end():after.start() if after else None].strip()
+            if line.startswith('|'):  # a table row: `|` ends a cell and `\|` is a pipe in one
+                cells = (cell.strip().replace(r'\|', '|') for cell in re.split(r'(?<!\\)\|', text))
+                text = ' · '.join(filter(None, cells))
+            texts[marker[1]] = False, text
+    return texts
+
+
+def digests(spec):
+    """A short SHA-256 of the text of each rule, which its evidence repeats."""
+    texts = {rule: text for rule, (_, text) in rule_texts(spec).items()}
+    if checks := LAND_CHECKS.search(spec):
+        texts['LAND-6.1-10'] += checks[0]
+    return {rule: hashlib.sha256(text.encode()).hexdigest()[:16] for rule, text in texts.items()}
 
 
 def rules(root=ROOT, repo=REPO):
@@ -131,23 +153,26 @@ def rules(root=ROOT, repo=REPO):
     A rule is `partial` when a theorem derives a general property of it, `supporting` when the
     theorems only restate a guard or a projection of the model, and `deferred` without evidence.
     """
-    config = json.loads((root/'spec-coverage.json').read_text())
-    if set(config['sources']) != SOURCES:
-        raise ValueError(f'spec-coverage.json: sources must pin exactly {sorted(SOURCES)}')
-    texts = {path: pinned(config, path, repo) for path in SOURCES}
+    spec = (repo/SPEC).read_text()
     rows = {rule: dict(type=kind, title=title, section=section, status='deferred', theorems=[], reason='')
-            for rule, kind, title, section in INDEX_ROW.findall(texts[INDEX]) if kind != 'retired'}
-    marks = sorted((m.start(), m[1]) for pattern in (CODE_MARKER, INLINE_MARKER) for m in pattern.finditer(texts[SPEC]))
+            for rule, kind, title, section in INDEX_ROW.findall((repo/INDEX).read_text()) if kind != 'retired'}
+    marks = sorted((m.start(), m[1]) for pattern in (CODE_MARKER, INLINE_MARKER) for m in pattern.finditer(spec))
     order = [rule for _, rule in marks]
     if sorted(order) != sorted(rows):
         raise ValueError(f'SPEC.md and INDEX.md list different rules: {sorted(set(order) ^ set(rows))[:5]}')
-    for rule, edge in config['evidence'].items():
+    current, changed = digests(spec), []
+    for rule, edge in json.loads((root/'spec-coverage.json').read_text())['evidence'].items():
         if rows.get(rule, {}).get('type') != 'rule':
             raise ValueError(f'evidence for {rule}, which is no live rule')
-        if (set(edge) != {'status', 'reason', 'theorems'} or edge['status'] not in ('partial', 'supporting')
+        if (set(edge) != {'status', 'textHash', 'reason', 'theorems'} or edge['status'] not in ('partial', 'supporting')
                 or not edge['reason'].strip() or not edge['theorems']):
-            raise ValueError(f'evidence for {rule} needs a status, a reason and theorems')
+            raise ValueError(f'evidence for {rule} needs a status, a textHash, a reason and theorems')
+        if edge['textHash'] != current[rule]:
+            changed.append(f'{rule}: "textHash": "{current[rule]}"')
         rows[rule].update(edge)
+    if changed:
+        raise ValueError('SPEC.md changed rules that have evidence. Check that the reason still holds for each, then '
+                         'update its entry in spec-coverage.json:\n' + '\n'.join(changed))
     return {rule: rows[rule] for rule in order}
 
 

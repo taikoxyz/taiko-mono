@@ -1,7 +1,7 @@
 name: Etna formal verification
 
-# Spec documents are deliberately not trigger paths: a docs-only pull request must not fail on
-# the formal package's authority pins. Spec drift surfaces in the next formal pull request (its
+# Spec documents are deliberately not trigger paths: a docs-only pull request must not fail because
+# it changes a rule that has evidence here. The change surfaces in the next formal pull request (its
 # merge commit contains the new spec) and in the nightly run of formal--etna-full.yml.
 on:
   pull_request:
@@ -9,7 +9,6 @@ on:
     paths:
       - "packages/formal/etna/**"
       - "packages/formal/scripts/**"
-      - "packages/formal/STATEMENTS.html"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna.yml"
   push:
@@ -17,7 +16,6 @@ on:
     paths:
       - "packages/formal/etna/**"
       - "packages/formal/scripts/**"
-      - "packages/formal/STATEMENTS.html"
       - "testdata/etna_current_conformance/**"
       - ".github/workflows/formal--etna.yml"
   workflow_dispatch:
@@ -70,6 +68,13 @@ jobs:
             etna-lake-${{ runner.os }}-${{ env.LEAN_VERSION }}-${{ hashFiles('packages/formal/etna/lakefile.toml', 'packages/formal/etna/lake-manifest.json') }}-
       - name: Build, audit, replay and compare the generated files
         run: bash scripts/gate.sh
+      - name: Upload the page of statements
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: etna-statements
+          path: packages/formal/etna/.lake/STATEMENTS.html
+          include-hidden-files: true
+          if-no-files-found: error
       # The checkout is the test merge commit, whose first parent is the base branch. The base
       # supplies the trusted statements and theorem names; lake comparator judges this branch.
       - name: Compare the headline statements with the base branch
