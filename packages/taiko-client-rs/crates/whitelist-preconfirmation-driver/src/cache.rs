@@ -116,12 +116,14 @@ impl SharedPreconfState {
         WhitelistPreconfirmationDriverMetrics::set_cache_recent_count(recent.len());
     }
 
-    /// Get a recently validated envelope by block hash.
-    pub(crate) async fn get_recent(
+    /// Get a recent envelope that can be served as a response. Peers accept only a response that
+    /// matches its block hash, and a broadcast with a transaction that the block dropped does not.
+    pub(crate) async fn get_servable(
         &self,
         hash: &B256,
     ) -> Option<Arc<WhitelistExecutionPayloadEnvelope>> {
-        self.recent_envelopes.lock().await.get(hash).cloned()
+        let recent = self.recent_envelopes.lock().await.get(hash).cloned();
+        recent.filter(|envelope| matches_block_hash(envelope))
     }
 
     /// Remove a recent envelope that is no longer safe to serve. A different envelope with the same
@@ -227,20 +229,11 @@ impl SharedPreconfState {
     }
 }
 
-/// Cached envelope and its replacement policy.
-#[derive(Debug)]
-struct CachedEnvelope {
-    /// Block data for import or serving.
-    envelope: Arc<WhitelistExecutionPayloadEnvelope>,
-    /// Only a pending response can be replaced by another response.
-    is_response: bool,
-}
-
 /// Bounded in-memory envelope cache keyed by block hash with LRU-style eviction.
 #[derive(Debug)]
 pub(crate) struct EnvelopeCache {
     /// Fast lookup table keyed by payload block hash.
-    entries: LinkedHashMap<B256, CachedEnvelope>,
+    entries: LinkedHashMap<B256, Arc<WhitelistExecutionPayloadEnvelope>>,
     /// Maximum number of envelopes to retain.
     capacity: usize,
 }
@@ -256,24 +249,8 @@ impl EnvelopeCache {
     pub fn insert(&mut self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) {
         let hash = envelope.execution_payload.block_hash;
         self.entries.remove(&hash);
-        self.entries.insert(hash, CachedEnvelope { envelope, is_response: false });
+        self.entries.insert(hash, envelope);
         self.evict_oldest();
-    }
-
-    /// Cache a response, or correct an earlier one that does not match its block hash without
-    /// refreshing its recency.
-    pub fn insert_response(&mut self, envelope: Arc<WhitelistExecutionPayloadEnvelope>) {
-        let hash = envelope.execution_payload.block_hash;
-        match self.entries.get_mut(&hash) {
-            Some(entry) if entry.is_response && !matches_block_hash(&entry.envelope) => {
-                entry.envelope = envelope;
-            }
-            Some(_) => {}
-            None => {
-                self.entries.insert(hash, CachedEnvelope { envelope, is_response: true });
-                self.evict_oldest();
-            }
-        }
     }
 
     /// Evict oldest entries until capacity is satisfied.
@@ -285,12 +262,12 @@ impl EnvelopeCache {
 
     /// Remove a cached envelope by block hash.
     pub fn remove(&mut self, hash: &B256) -> Option<Arc<WhitelistExecutionPayloadEnvelope>> {
-        self.entries.remove(hash).map(|entry| entry.envelope)
+        self.entries.remove(hash)
     }
 
     /// Remove the envelopes with this parent.
     pub fn remove_children(&mut self, parent: &B256) {
-        self.entries.retain(|_, entry| entry.envelope.execution_payload.parent_hash != *parent);
+        self.entries.retain(|_, envelope| envelope.execution_payload.parent_hash != *parent);
     }
 
     /// Remove the envelopes that are older than the cached one with this hash and share its parent,
@@ -301,9 +278,9 @@ impl EnvelopeCache {
             return;
         };
         let mut older = true;
-        self.entries.retain_with_order(|entry_hash, entry| {
+        self.entries.retain_with_order(|entry_hash, envelope| {
             older &= entry_hash != hash;
-            !older || entry.envelope.execution_payload.parent_hash != parent
+            !older || envelope.execution_payload.parent_hash != parent
         });
     }
 
@@ -313,7 +290,7 @@ impl EnvelopeCache {
         let mut hashes = self
             .entries
             .iter()
-            .map(|(hash, entry)| (*hash, entry.envelope.execution_payload.block_number))
+            .map(|(hash, envelope)| (*hash, envelope.execution_payload.block_number))
             .collect::<Vec<_>>();
         hashes.sort_by_key(|(_, block_number)| *block_number);
         hashes.into_iter().map(|(hash, _)| hash).collect()
@@ -321,7 +298,7 @@ impl EnvelopeCache {
 
     /// Get a cached envelope by block hash.
     pub fn get(&self, hash: &B256) -> Option<&Arc<WhitelistExecutionPayloadEnvelope>> {
-        self.entries.get(hash).map(|entry| &entry.envelope)
+        self.entries.get(hash)
     }
 
     /// Returns true when the cache is empty.
@@ -643,11 +620,27 @@ mod tests {
         let mut other_copy = sample_envelope(hash, 8);
         other_copy.execution_payload.gas_limit += 1;
         state.remove_recent(&other_copy).await;
-        assert!(state.get_recent(&hash).await.is_some());
+        assert!(state.recent_envelopes.lock().await.get(&hash).is_some());
 
         state.remove_recent(&sample_envelope(hash, 8)).await;
-        assert!(state.get_recent(&hash).await.is_none());
-        assert!(state.get_recent(&older).await.is_some());
-        assert!(state.get_recent(&newer).await.is_some());
+        assert_eq!(
+            state.recent_envelopes.lock().await.sorted_hashes_by_block_number(),
+            vec![older, newer]
+        );
+    }
+
+    #[tokio::test]
+    async fn only_an_envelope_that_matches_its_hash_is_servable() {
+        let state = SharedPreconfState::new(0);
+        let block = Arc::new(crate::payload::tests::mainnet_response());
+        let hash = block.execution_payload.block_hash;
+        let mut with_dropped_transaction = (*block).clone();
+        with_dropped_transaction.execution_payload.transactions =
+            crate::codec::tests::sample_envelope().execution_payload.transactions;
+
+        state.insert_recent(Arc::new(with_dropped_transaction)).await;
+        assert_eq!(state.get_servable(&hash).await, None);
+        state.insert_recent(block.clone()).await;
+        assert_eq!(state.get_servable(&hash).await, Some(block));
     }
 }
