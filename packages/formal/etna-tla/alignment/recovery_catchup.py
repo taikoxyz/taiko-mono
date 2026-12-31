@@ -2,7 +2,7 @@
 
 from collections import namedtuple
 
-from check import HERE, run, tlc
+from check import HERE, tlc
 from devnet import run_case
 from publication import parse
 import recovery_joint as joint
@@ -79,12 +79,10 @@ def observe(client, executable, pins, release, *, driven=False):
     logs = parse(output, (client / "crates/lander").resolve(), Row)
     if len(logs) != 1 or not logs[0] or logs[0][0].release != release:
         raise SystemExit(f"Expected exactly one catch-up at checkpoint {release}")
-    roles = [line for line in output.splitlines() if line.startswith("ETNA-ROLES ")]
     first = 2 if release in (5, 8) else 1
     if driven:
         first = 3 - first
-    if roles != [f"ETNA-ROLES {first} {3-first}"]:
-        raise SystemExit(f"Wrong physical validators in {name} at {release}: {roles}")
+    joint.check_roles(output, first)
     controls = [line for line in output.splitlines() if line.startswith("ETNA-FCU ")]
     expected = ["ETNA-FCU 9 13 14", "ETNA-FCU 13 3 14"] if release == 9 else []
     if controls != expected:
@@ -103,9 +101,6 @@ def main():
     start = sources()
     model = grid(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
     with joint.network(revision) as args:
-        client, executable, _ = args
-        if "1 passed" not in run([executable, "--exact", "catchup::launch_order"], client):
-            raise SystemExit("Did not run the launcher log checks")
         native = index(observe(*args, r) for r in NATIVE)
         driven = index(observe(*args, r, driven=True) for r in sorted({r for r, _ in model}))
     if sources() != start:

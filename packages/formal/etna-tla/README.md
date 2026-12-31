@@ -228,6 +228,14 @@ history matches both hashes and the launcher starts with the key.
 At 9 it starts a follower. After the app catches up and matches 9,
 the launcher restarts with the key. Block 15 confirms A's vote for 14.
 
+**Can an L1 reorg change who gets to sign block 13?**
+[Keep or replace a landing before finality](TLA.md#who-signs-block-13-after-an-l1-reorg).
+In both runs the latest Inbox shows checkpoint 9 when A restarts.
+If the first landing survives, 9 is already final and B, C and D have
+signed block 13. If it lands one block later, A can rejoin at checkpoint
+8 before B stops. Block 14 then confirms votes from A, C and D for 13.
+In each run the finalized L1 prefix stays intact.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

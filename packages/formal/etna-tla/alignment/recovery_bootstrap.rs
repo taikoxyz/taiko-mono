@@ -36,7 +36,7 @@ pub(super) async fn depth(f: &ContractFixture, nodes: &ContractConsensus, head: 
     depth_except(f, nodes, head, None).await
 }
 
-async fn depth_except(
+pub(super) async fn depth_except(
     f: &ContractFixture,
     nodes: &ContractConsensus,
     head: u64,
@@ -76,12 +76,12 @@ pub(super) async fn advance(
     advance_except(f, nodes, end, None).await
 }
 
-pub(super) async fn advance_except(
+pub(super) async fn prepare(
     f: &ContractFixture,
     nodes: &ContractConsensus,
     end: u64,
     away: Option<usize>,
-) -> Result<()> {
+) -> Result<lander::PreparedBatch> {
     depth_except(f, nodes, end + 3, away).await?;
     let p = &f.anvil.provider;
     let comet = Arc::new(HttpCometSource::new(nodes.cmt.url(), Duration::from_secs(10))?);
@@ -100,15 +100,30 @@ pub(super) async fn advance_except(
         "batch endpoint at {end}"
     );
     f.expect_statement(batch.statement_hash).await?;
+    Ok(batch)
+}
+
+pub(super) async fn advance_except(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    end: u64,
+    away: Option<usize>,
+) -> Result<()> {
+    let batch = prepare(f, nodes, end, away).await?;
+    let p = &f.anvil.provider;
+    let l1 = RpcLandingSource::new(p.clone(), f.params.clone());
     let receipt = land(p, &batch).await?;
-    ensure!(receipt.status() && f.checkpoint().await? == (end, hash), "landing {end}");
+    ensure!(
+        receipt.status() && f.checkpoint().await? == (end, batch.input.lastBlockHash),
+        "landing {end}"
+    );
     depth_except(f, nodes, end + 4, away).await?;
     let landed = l1.snapshot().await?;
     ensure!(
         landed.generation == batch.snapshot.generation &&
             landed.checkpoint_height == end &&
-            landed.checkpoint_hash == hash &&
-            landed.checkpoint_comet_hash == block.comet_hash,
+            landed.checkpoint_hash == batch.input.lastBlockHash &&
+            landed.checkpoint_comet_hash == batch.input.lastCometHash,
         "landing record at {end}"
     );
     Ok(())

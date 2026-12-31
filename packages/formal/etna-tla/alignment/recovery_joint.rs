@@ -7,6 +7,8 @@ mod catchup;
 mod commit;
 #[path = "support/formal_el.rs"]
 mod el;
+#[path = "support/formal_return.rs"]
+mod returned;
 mod support;
 
 use abci::{

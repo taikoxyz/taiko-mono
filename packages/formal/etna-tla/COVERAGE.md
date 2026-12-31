@@ -795,6 +795,27 @@ the network observations. The test uses a local L1 branch and a test
 verifier. It retains A's own signing state and does not simulate a
 handoff to a different machine.
 
+### Returning across an unfinalized L1 replacement
+
+In the [two return histories](TLA.md#who-signs-block-13-after-an-l1-reorg),
+A reopens its saved app at 8 while B, C and D are at 12. The first
+landing of checkpoint 9 either survives or loses its place to an empty
+sibling. In the second case the same batch lands in the next block.
+Launch A's CometBFT when the original L1 height becomes final.
+
+| First landing | Latest checkpoint | Finalized checkpoint | First process | Votes for 13 in block 14 |
+| ------------- | ----------------: | -------------------: | ------------- | ------------------------ |
+| Retained      |                 9 |                    9 | Follower      | B, C, D                  |
+| Replaced      |                 9 |                    8 | Validator     | A, C, D                  |
+
+Each revision uses two networks in each direction with A and B
+exchanged between directions. The [driver](alignment/recovery_return.py)
+compares 15 observations per direction and tests 255 single changes or
+omissions. The fixture resubmits the batch itself and waits for each
+L1 view to settle. It covers one replacement at depth one, a stable
+finalized prefix and a test verifier. It leaves automatic retries,
+different RPC views and changes to finalized history open.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -909,8 +930,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 57 exports exercise 2,675 history deletions, 25,890 row deletions and
-17,849 renumbered deletions. These checks reuse the same TLC output.
+The 58 exports exercise 2,677 history deletions, 25,905 row deletions and
+17,862 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -954,6 +975,7 @@ or a different violation fails the check.
 | RecoveryEngineTrace   |      23 | Clear the safe tag on an unknown hash        | `EngineOrder`      |
 | RecoveryJointTrace    |      20 | Promote safe during peer sync                | `JointOrder`       |
 | RecoveryCatchupTrace  |      32 | Count current peers for the preceding commit | `CatchupOrder`     |
+| RecoveryReturnTrace   |      22 | Retain the receipt from the replaced block   | `ReturnOrder`      |
 | RecoveryStoreTrace    |      44 | Reuse a saved response before the app save   | `StoreOrder`       |
 | PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
@@ -977,14 +999,14 @@ or a different violation fails the check.
 | LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 707 changes exercise 55 projections. The 57 baseline runs include
+These 729 changes exercise 56 projections. The 58 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 189 additional progress checks. Thirty-four remove weak fairness
-across 32 trace modules, including both replay policies. The other 155 keep
+There are 200 additional progress checks. Thirty-five remove weak fairness
+across 33 trace modules, including both replay policies. The other 165 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -1043,6 +1065,9 @@ initial trust refresh, Comet restart, second stop, another landing,
 three-vote decision, replay as a follower, matching a replayed checkpoint,
 restart with the key at the tip, application of the tip, refresh after
 application or progress with B offline.
+Ten return probes block mining, replacement, launch, B's departure,
+finality of the next landing, a trust refresh, a three-vote decision,
+keyless catch-up, promotion or progress after a receipt disappears.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

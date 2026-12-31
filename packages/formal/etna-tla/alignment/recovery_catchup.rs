@@ -49,6 +49,36 @@ fn observed_route(path: &std::path::Path, offset: usize) -> Result<Option<u64>> 
     launch_route(fs::read(path)?.get(offset..).context("launcher log shrank")?)
 }
 
+pub(super) struct Launch {
+    path: PathBuf,
+    offset: usize,
+    pub route: u64,
+}
+
+impl Launch {
+    pub async fn start(nodes: &ContractConsensus, i: usize) -> Result<Self> {
+        let path = nodes.comet_home(i).with_extension("log");
+        let offset = fs::metadata(&path)?.len().try_into()?;
+        nodes.formal_start_comet(i)?;
+        let route = wait_until(
+            "validator launch",
+            Duration::from_secs(60),
+            Duration::from_millis(150),
+            || async { observed_route(&path, offset) },
+        )
+        .await?;
+        Ok(Self { path, offset, route })
+    }
+
+    pub fn verify(&self) -> Result<()> {
+        ensure!(
+            observed_route(&self.path, self.offset)? == Some(self.route),
+            "launcher route changed"
+        );
+        Ok(())
+    }
+}
+
 #[test]
 fn launch_order() -> Result<()> {
     let follow = "I[0] the node runs without the validator key   module=main reason=\"the app does not trust the chain yet\"\n";
@@ -73,7 +103,7 @@ fn launch_order() -> Result<()> {
 // The Comet RPC is down at this point. Read the app's own /status query
 // over the same ABCI port as Info. Validate the entire response, including
 // the protobuf envelope, success code and height, before using its JSON.
-fn read_status(port: u16) -> Result<Status> {
+pub(super) fn read_status(port: u16) -> Result<Status> {
     let request = b"\x0b\x32\x09\x12\x07/status";
     ensure!(
         matches!(Request::decode(&request[1..])?, Request::Query(q) if q.path==b"/status"),
@@ -160,19 +190,16 @@ struct Catchup {
     rows: Vec<CatchupRow>,
 }
 
+// Normalize verified physical signer bits into A (returning), B
+// (second to stop), and the two continuously running peers.
+pub(super) fn roles(returning: usize, mask: u8) -> u64 {
+    let order = [returning, 3 - returning, 0, 3];
+    order.into_iter().enumerate().fold(0, |out, (bit, i)| out | (u64::from((mask >> i) & 1) << bit))
+}
+
 impl Catchup {
     fn other(&self) -> usize {
         3 - self.returning
-    }
-
-    // Normalize verified physical signer bits into A (returning), B
-    // (second to stop), and the two continuously running peers.
-    fn roles(&self, mask: u8) -> u64 {
-        let order = [self.returning, self.other(), 0, 3];
-        order
-            .into_iter()
-            .enumerate()
-            .fold(0, |out, (bit, i)| out | (u64::from((mask >> i) & 1) << bit))
     }
 
     async fn record(
@@ -260,7 +287,7 @@ impl Catchup {
                     "different commits"
                 );
             }
-            (tip - 1, self.roles(mask))
+            (tip - 1, roles(i, mask))
         } else {
             (0, 0)
         };
@@ -331,19 +358,10 @@ impl Catchup {
             fs::read(nodes.signing_state_path(i))? == frozen,
             "signing state changed before rejoin"
         );
-        let path = nodes.comet_home(i).with_extension("log");
-        let offset = fs::metadata(&path)?.len().try_into()?;
-        nodes.formal_start_comet(i)?;
-        let route = wait_until(
-            "validator launch",
-            Duration::from_secs(60),
-            Duration::from_millis(150),
-            || async { observed_route(&path, offset) },
-        )
-        .await?;
+        let launch = Launch::start(nodes, i).await?;
         ready(f, nodes, release + 4).await?;
         let restored = Window::capture(g, release + 4)?;
-        self.record(f, &g.current, &restored, Stage::Rejoined(route)).await?;
+        self.record(f, &g.current, &restored, Stage::Rejoined(launch.route)).await?;
 
         g.current.stop_node(other).await;
         let stopped = fs::read(g.current.signing_state_path(other))?;
@@ -354,7 +372,7 @@ impl Catchup {
             self.record(f, &g.current, &window, Stage::Live).await?;
         }
         ensure!(fs::read(g.current.signing_state_path(other))? == stopped, "stopped peer signed");
-        ensure!(observed_route(&path, offset)? == Some(route), "launcher route changed");
+        launch.verify()?;
         if release == 9 {
             for h in [9, 13] {
                 forkchoice_control(f, &g.current, &prefix, h).await?;

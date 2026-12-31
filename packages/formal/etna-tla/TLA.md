@@ -2918,6 +2918,76 @@ or after block 13. It checks every tag by hash through 14. These calls
 test both EL outcomes without controlling the live trust worker.
 The network samples do not establish the precise refresh height.
 
+#### Who signs block 13 after an L1 reorg?
+
+Keep the same four validators and the bound `U = 4`. Stop A at block 8
+with its own EL at 8. Let B, C and D reach 12, then reopen A's app
+while its CometBFT process is still stopped. Run the
+[comparison](alignment/recovery_return.py) with the prerequisites above.
+
+```sh
+python3 alignment/recovery_return.py "$TLA2TOOLS_JAR" --traces
+```
+
+Number L1 blocks from the finalized block at the first observation.
+This Anvil fixture puts `finalized` two blocks behind `latest`.
+Both histories land checkpoint 9 in L1 block X at offset 3. With
+`replace = 1`, replace X with an empty sibling Y before finality.
+Check that the original receipt disappears and the latest Inbox
+returns to 8. Resubmit the same batch at offset 4. With `replace = 0`,
+keep X and mine an empty block at 4.
+
+Now pause at latest offset 5. Both latest Inbox reads give 9. Which
+checkpoint does A need to match against its local history? Read
+[SYNC-9-4 and SYNC-9-5](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522)
+and follow `Refresh` and `Launch` in the
+[model](alignment/RecoveryReturnTrace.tla).
+
+| Finalized block at offset 3 | Checkpoint there | Tip before launch | A's first process | When block 13 is decided                 |
+| --------------------------- | ---------------: | ----------------: | ----------------- | ---------------------------------------- |
+| X                           |                9 |                13 | Follower          | Before A starts CometBFT                 |
+| Y                           |                8 |                12 | Validator         | After B stops and offset 4 becomes final |
+
+Wait for A to catch up and run with its key before stopping B. In the
+run with X the launcher restarts the follower with the key once the app
+matches 9. With Y, A already matches 8 at launch. Finalizing
+offset 4 brings both runs to checkpoint 9. Land checkpoint 10 and
+wait for block 14. Its commit for 13 identifies the earlier voters
+even though A, C and D are now online in both runs.
+
+Read the 17 [columns](alignment/recovery_return.py) in four groups.
+
+- `replace step latest finalized first receipt` describe the input,
+  observation number and L1 offsets. `first` is 0 before X, 1 for X or
+  2 for Y. `receipt` is 0 when the landing of 9 has no canonical receipt.
+- `pending checkpoint tip` are the latest and finalized Inbox heights
+  and the L2 tip. Here `pending` names a mined value at `latest`.
+- `app anchor target trusted comet route` track A. Its file can still
+  name checkpoint 4 while its trust worker sees 8 or 9. Zero marks an
+  unmatched target in `trusted` or a stopped process in `comet`.
+  At the first joined sample, `route` counts launches, one with the key
+  or two starting with a follower. It is zero at all other samples.
+- `confirmed voters` identify the previous height and its signer mask.
+  A, B, C and D contribute bits 1, 2, 4 and 8. Look for `13 14` with X
+  and `13 13` with Y.
+
+The [fixture](alignment/recovery_return.rs) follows the parent hashes
+from the initial finalized block, checks the receipt against that
+chain and reads the finalized Inbox by canonical block hash. It matches
+both L2 hashes at the app's exact L1 target. The launcher log records
+how A started. Only the successor commit demonstrates who voted.
+The fixture chooses when to resubmit and when to launch. No finalized
+L1 block or committed L2 block is replaced in either history.
+
+One timing detail is invisible in the rows. Replacing X leaves the
+finalized block at offset 1 unchanged, so A can reuse its last read.
+Later the fixture waits at finalized offsets 4 and 8. The worker can
+skip any of 5, 6 and 7, which all show checkpoint 9. The
+[rule checks](alignment/sensitivity.py) make the worker miss checkpoint
+10 only if it jumps from 4 to 8, then in a separate check only if it
+jumps from 6 to 8. Each must violate `ReturnOrder`. A model that forces
+a poll at every block would miss both changes.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

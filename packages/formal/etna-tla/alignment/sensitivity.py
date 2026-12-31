@@ -40,6 +40,7 @@ import recovery_rounds
 import recovery_rollover
 import recovery_store
 import recovery_engine
+import recovery_return
 import recovery_catchup
 import recovery_joint
 import recovery_vote
@@ -141,6 +142,7 @@ def reference_baseline(histories):
 
 
 BASELINES = {
+    "RecoveryReturnTrace": (recovery_return.Row, recovery_return.index),
     "RecoveryCatchupTrace": (recovery_catchup.Row, recovery_catchup.grid),
     "RecoveryJointTrace": (recovery_joint.Row, recovery_joint.index),
     "RecoveryEngineTrace": (recovery_engine.Row, recovery_engine.index),
@@ -203,6 +205,34 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryReturnTrace": ("RecoveryReturn", "ReturnOrder", (
+        ("rewrite a finalized ancestor", "SubSeq(chain,1,Latest-1)", '<<"edited",chain[2]>>'),
+        ("replace the shared parent", "SubSeq(chain,1,Latest-1)", '<<chain[1],"edited">>'),
+        ("finalize one slot early", "Latest - 2", "Latest - 1"),
+        ("replace X with another landing", 'Latest-1),"Y"', 'Latest-1),"retry9"'),
+        ("retain the removed receipt", "Receipt,Pending", "IF First = 2 THEN 3 ELSE Receipt,Pending"),
+        ("omit the replacement landing", '-> "retry9"', '-> "empty"'),
+        ("land twice on the retained branch", "Latest = 3 /\\ Pending = 8", "Latest = 3"),
+        ("keep the orphaned checkpoint at finality", "Inbox(Final)",
+         "IF First = 2 /\\ Final = 3 THEN 9 ELSE Inbox(Final)"),
+        ("trust latest instead of finalized", "target' = Checkpoint", "target' = Pending"),
+        # Final samples alone cannot distinguish polls at the intermediate pins.
+        ("miss the new target after skipping all intermediate pins", "target' = Checkpoint",
+         r"target' = (IF Final = 8 /\ readAt = 4 THEN target ELSE Checkpoint)"),
+        ("miss the new target after polling at offset 6", "target' = Checkpoint",
+         r"target' = (IF Final = 8 /\ readAt = 6 THEN target ELSE Checkpoint)"),
+        ("decide ahead of finalized depth", "Tip < Checkpoint + 4", "Tip < Pending + 4"),
+        ("assume an unmatched target is ready", "IF app >= target'", "IF TRUE"),
+        ("advance the app before launch", r"A \in online /\ app < Tip", "app < Tip"),
+        ("launch with the key despite a missing checkpoint", "starts' = <<trusted = target>>", "starts' = <<TRUE>>"),
+        ("promote before matching", r"~Keyed /\ trusted = target", "~Keyed"),
+        ("collapse the follower restart", "THEN Len(starts) ELSE 0", "THEN 1 ELSE 0"),
+        ("stop A instead of B", r"online' = online \ {B}", r"online' = online \ {A}"),
+        ("count a stopped peer", "Append(votes,Voters)", "Append(votes,Peers)"),
+        ("confirm the latest block", "Tip-1,Mask", "Tip,Mask"),
+        ("use the current roster as previous signers", "Mask(votes[Len(votes)-1])", "Mask(online)"),
+        ("attribute a commit to its successor's signers", "votes[Len(votes)-1]", "votes[Len(votes)]"),
+    )),
     "RecoveryCatchupTrace": ("RecoveryCatchup", "CatchupOrder", (
         ("stop B instead of A before the first landing", r"online' = online \ {A}", r"online' = online \ {B}"),
         ("stop A again instead of B", r"online \ {B}", r"online \ {A}"),
@@ -1152,6 +1182,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryReturnTrace": "WF_vars(Next)",
     "RecoveryCatchupTrace": "WF_vars(Next)",
     "RecoveryJointTrace": "WF_vars(Next)",
     "RecoveryQuorumTrace": "WF_vars(Next)",
@@ -1189,6 +1220,16 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryReturnTrace":
+        for phase, action in (("mine", "Mine"), ("replace", "Replace"),
+                              ("launch", "Launch"), ("depart", "Depart")):
+            yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
+        yield "never finalize the successor landing", "Latest < 10", "Latest < 9"
+        yield "skip refreshing the frozen L1", "~seen", "FALSE"
+        yield "require the fourth voter", "3 * Cardinality(Voters) > 2 * Cardinality(Peers)", "Voters = Peers"
+        yield "require the validator key for catch-up", r"A \in online /\ app < Tip", r"Keyed /\ app < Tip"
+        yield "skip the second launch", r"\/ Promote \/", r"\/ FALSE \/"
+        yield "wait for a new receipt after replacement", "Latest < 10", r"Latest < 10 /\ First # 2"
     if module == "RecoveryCatchupTrace":
         for phase, action in (("second", 'Retry("land")'), ("sync", "Sync"), ("open", "Open"),
                               ("refresh", 'Refresh("info")'), ("join", "Join"), ("swap", "Swap")):

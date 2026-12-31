@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from check import HERE, tlc
+from check import HERE, run, tlc
 from client import stage
 from devnet import build_comet, build_test, images, run_case
 from publication import parse
@@ -50,6 +50,7 @@ def controls(logs, outputs=Row._fields[4:]):
 FIXTURES = {
     "recovery_joint.rs": "lander/tests/formal_joint.rs",
     "recovery_catchup.rs": "lander/tests/support/formal_catchup.rs",
+    "recovery_return.rs": "lander/tests/support/formal_return.rs",
     "recovery_bootstrap.rs": "lander/tests/support/formal_bootstrap.rs",
     "recovery_el.rs": "lander/tests/support/formal_el.rs",
     "commit.rs": "lander/tests/support/formal_commit.rs",
@@ -114,6 +115,12 @@ def observe(client, executable, pins, lag, model=None):
     return logs
 
 
+def check_roles(output, first):
+    roles = [line for line in output.splitlines() if line.startswith("ETNA-ROLES ")]
+    if roles != [f"ETNA-ROLES {first} {3-first}"]:
+        raise SystemExit(f"Expected peer {first} to return and {3-first} to stop, saw {roles}")
+
+
 @contextmanager
 def network(revision):
     with TemporaryDirectory() as temp:
@@ -123,6 +130,8 @@ def network(revision):
         install(client)
         build_comet(client)
         executable = build_test(client, "lander", "formal_joint")
+        if "1 passed" not in run([executable, "--exact", "catchup::launch_order"], client):
+            raise SystemExit("Did not run the launcher log checks")
         yield client, executable, pins
 
 
