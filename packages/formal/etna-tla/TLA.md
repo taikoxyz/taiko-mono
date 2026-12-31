@@ -2433,6 +2433,66 @@ stores and reading the app files. The comparison assumes successful
 writes and pruning. The launcher, full network reactor,
 crash replay, remote signers and time to recovery are outside this comparison.
 
+#### Who has to wait for L1 at 131?
+
+Keep the [G1 history through 130](#who-signs-after-recovery-and-the-first-landing)
+with B and C at 129 on G0 and no restart. Run the same toolchains with
+
+```sh
+python3 alignment/recovery_finality.py "$TLA2TOOLS_JAR" --traces
+```
+
+Start with input **`4 4 0`**. The first 4 selects the change from AC to
+BC. The second 4 is a bit mask. Only C's own L1 reports the landing of
+127 as final. The zero defers polling the new record. All three apps
+already trust 126 and have seen the new landing included.
+
+| Round | Proposer | Accepts | Prevotes for the block | Nil prevotes | Precommits for the block | Result                                           |
+| ----: | :------- | :------ | :--------------------- | :----------- | :----------------------- | :----------------------------------------------- |
+|     0 | C        | C       | C                      | B            | None                     | After the prevote timeout B and C precommit nil. |
+|     1 | C        | B and C | B and C                | None         | B and C                  | B and C commit before A finishes.                |
+
+C has two of three units of power. An exact two thirds does not lock
+the block. After the nil precommits the fixture lets the missing
+validators see finality and expires the precommit timer. CometBFT's
+priority update selects C again in this example. A is outside the
+committee and its L1 still lags.
+
+**What can A have saved while it waits?** A rejects the proposal in
+[`ProcessProposal`](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L48-L80).
+It receives the votes, locks the complete block and learns the decision.
+The [Go test](comet/testdata/recovery_finality_test.go) reads all three
+stores as each peer starts `FinalizeBlock`. [CometBFT saves the block](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1767-L1818)
+before calling the app. The [Rust test](alignment/recovery_finality.rs)
+then pauses A's actual [anchor confirmation](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L433-L461)
+on a pending poll. The observation at A is split across these stores.
+
+| During A's wait      | A                                                       | B and C         |
+| :------------------- | :------------------------------------------------------ | :-------------- |
+| Block store          | Block 131, seen commit for 131 and block commit for 130 | Same            |
+| Comet state          | 130                                                     | 131             |
+| Committed ABCI files | 126 through 130                                         | 127 through 131 |
+
+The fixture checks that A made no EL call during the wait, then advances
+only A's L1. The same future checks the header and executes the block.
+The round ends with all three apps at 131. In the exported row,
+`hot=6` marks the two cached verdicts. `cold=waited=1` identifies A.
+`ahead=6` records the apps already at 131 when A waited.
+`seen=confirmed=6` represents two different heights.
+
+Change the input to **`4 2 0`** to make C itself lag. The signed
+proposal is an empty placeholder. All three apps reject it and both
+validators prevote nil. Use **`4 4 1`** to poll the matching 127 record
+as each view advances before a proposal. `matched` and `trusted` are the
+masks for **127** before voting and at the end of the round. A zero bit
+can still mean the app trusts 126. The last sample follows a record
+check on any peer that still needs it.
+
+The [model](alignment/RecoveryFinalityTrace.tla) assumes all votes and
+block parts arrive, timers fire when scheduled, and local finality
+catches up as described. The driver schedules polls explicitly. It
+measures neither autonomous poll timing nor the time needed for a quorum.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

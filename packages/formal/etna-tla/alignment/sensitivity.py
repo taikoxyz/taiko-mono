@@ -34,6 +34,7 @@ import recovery_node
 import recovery_quorum
 import recovery_reorg
 import recovery_confirm
+import recovery_finality
 import recovery_fresh
 import recovery_rounds
 import recovery_rollover
@@ -140,6 +141,7 @@ BASELINES = {
     "RecoveryRoundsTrace": (recovery_rounds.Row, recovery_rounds.index),
     "RecoveryFreshTrace": (recovery_fresh.Row, recovery_fresh.index),
     "RecoveryConfirmTrace": (recovery_confirm.Row, recovery_confirm.index),
+    "RecoveryFinalityTrace": (recovery_finality.Row, recovery_finality.index),
     "RecoveryRolloverTrace": (recovery_rollover.Row, recovery_rollover.index),
     "RecoveryVoteTrace": (recovery_vote.Row, recovery_vote.index),
     "FinalReorgTrace": (final_reorg.Row, final_reorg.index),
@@ -193,6 +195,41 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryFinalityTrace": ("RecoveryFinality", "FinalityOrder", (
+        ("reuse the fallback committee at 131", "Advance(h130,Signing(mode,131))", "Advance(h130,Fallback)"),
+        ("treat inclusion as local finality", "Ballot(First,early)", "Ballot(First,Peers)"),
+        ("read every record before preparing", "IF poll = 1 THEN s.local ELSE {}", "s.local"),
+        ("require a fresh record to prepare", "actor \\in {Mask({i}) : i \\in s.local}",
+         "actor \\in {Mask({i}) : i \\in s.matched}"),
+        ("prepare on a different peer", "!.prepared = actor", "!.prepared = 1"),
+        ("accept every complete proposal", "!.accepted = IF s.full THEN s.local", "!.accepted = IF s.full THEN Peers"),
+        ("lose an immediate rejection", "!.lag = IF s.full THEN Peers \\ s.local", "!.lag = IF s.full THEN {}"),
+        ("accept a placeholder", "!.empty = IF s.full THEN {} ELSE Peers", "!.empty = {}"),
+        ("count an observer prevote", r"v == s.accepted \cap Voters", "v == s.accepted"),
+        ("drop a nil prevote", "!.nilPV = nil", "!.nilPV = {}"),
+        ("skip the timeout in mode four", "IF EnoughFor(s.cur.power,v)",
+         r"IF mode = 4 \/ EnoughFor(s.cur.power,v)"),
+        ("let two thirds lock", "lock == EnoughFor(s.cur.power,s.votes)",
+         r'lock == Cardinality(s.votes) >= 2 \/ (s.cur.power["C"] = 2 /\ "C" \in s.votes)'),
+        ("only voters lock a decision", "!.locked = IF lock THEN Peers", "!.locked = IF lock THEN Voters"),
+        ("drop a nil precommit", "!.nilPC = IF lock THEN {} ELSE Voters", "!.nilPC = {}"),
+        ("decide from nil precommits", "IF EnoughFor(s.cur.power,s.commits)", "IF TRUE"),
+        ("reuse round zero priorities", "Advance(s.cur,s.cur.power)", "s.cur"),
+        ("forget a record on retry", "!.trusted = s.trusted", "!.trusted = {}"),
+        ("advance all L1 views before round one", r"s.local \cup Voters", "Peers"),
+        ("skip the cold path", "hit == s.accepted", "hit == Peers"),
+        ("save before the L1 wait", "!.committed = hit", "!.committed = Peers"),
+        ("forget a pending retry", "!.waited = missing", "!.waited = {}"),
+        ("miss the other durable writes", "!.ahead = s.committed", "!.ahead = {}"),
+        ("claim a cold read before finality", r"!.local = s.local \cup s.waited", "!.local = @"),
+        ("drop an observer commit", r"!.committed = @ \cup s.cold", "!.committed = @"),
+        ("forget the seen commit", "!.seen = s.commits", "!.seen = {}"),
+        ("lose the confirmed parent votes", "!.confirmed = Eligible(Signing(mode,130))", "!.confirmed = {}"),
+        ("retain checkpoint 126 while the observer waits", "!.anchored = hit", "!.anchored = {}"),
+        ("skip pruning on a cold commit", r"!.pruned = @ \cup s.cold", "!.pruned = @"),
+        ("prune the lagging app before its commit", "!.pruned = hit", "!.pruned = Peers"),
+        ("leave trust stale", "!.trusted = s.local", "!.trusted = @"),
+    )),
     "RecoveryRolloverTrace": ("RecoveryRollover", "RolloverOrder", (
         ("reuse the old signing set", "first == StartSet(Fallback)", "first == StartSet(Power(1,1,2))"),
         ("carry a pending G0 update", "Advance(first,Fallback)", 'Advance(first,Outstanding["B"])'),
@@ -203,7 +240,8 @@ SUITES = {
         ("trust the restored file before the L1 read", '!.phase = "recheck", !.live = s.disk',
          '!.phase = "recheck", !.live = s.disk, !.rechecked = s.finalized'),
         ("lose the restart marker", "!.restarted = TRUE", "!.restarted = FALSE"),
-        ("drop C from the priority tie", "Tie == Power(2,3,1)", "Tie == Power(1,2,3)"),
+        ("drop C from the initial priority tie", "first == StartSet(Fallback)",
+         "first == Ranked([power |-> Fallback, priority |-> Zero],Fallback,Power(1,2,3))"),
         ("prepare with a different proposer", "!.prepared = cur.proposer", "!.prepared = 2"),
         ("only voters process the proposal", "!.processed = Peers", "!.processed = Eligible(cur.power)"),
         ("lock at exactly two thirds", "!.locked = EnoughFor(s.signers,v)]\nCompletePrevote",
@@ -968,6 +1006,7 @@ FAIRNESS = {
     "RecoveryRoundsTrace": "WF_vars(Next)",
     "RecoveryFreshTrace": "WF_vars(Next)",
     "RecoveryConfirmTrace": "WF_vars(Next)",
+    "RecoveryFinalityTrace": "WF_vars(Next)",
     "RecoveryRolloverTrace": "WF_vars(Next)",
     "RecoveryVoteTrace": "WF_voteVars(VoteNext)",
     "RecoveryLagTrace": "WF_lagVars(LagNext)",
@@ -996,6 +1035,13 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryFinalityTrace":
+        yield "do not start a new round", 's.phase = "retry" THEN Retry', 's.phase = "retry" THEN FALSE'
+        for phase, action in (("prepare", "Prepare"), ("process", "Process"), ("vote", "Prevote"),
+                              ("timeout", "Timeout"), ("precommit", "Precommit"), ("decide", "Decide"),
+                              ("hot", "Hot"), ("wait", "Wait"), ("release", "Release"),
+                              ("finish", "Finish"), ("trust", "Trust")):
+            yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
     if module == "RecoveryRolloverTrace":
         for phase, action in (("restore", "Reopen"), ("recheck", "Recheck"),
                               ("include", "Include"), ("probe", "Probe"),

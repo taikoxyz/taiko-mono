@@ -15,6 +15,7 @@ import (
 	cstypes "github.com/cometbft/cometbft/consensus/types"
 	"github.com/cometbft/cometbft/crypto/merkle"
 	"github.com/cometbft/cometbft/crypto/secp256k1eth"
+	"github.com/cometbft/cometbft/libs/protoio"
 	"github.com/cometbft/cometbft/privval"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"github.com/cometbft/cometbft/proxy"
@@ -27,6 +28,7 @@ type rolloverInput struct {
 	Sockets      []string
 	Genesis      []string
 	Mode, Cut    int64
+	Early, Poll  int64
 	OldChain     string
 	RecoveryTime int64
 	ParentHash   []byte
@@ -243,19 +245,27 @@ func (r *rolloverTrace) blockedPrepare(t *testing.T, st sm.State) int64 {
 	return bit
 }
 
-func (r *rolloverTrace) propose(t *testing.T, h int64) (int64, types.BlockID) {
+func (r *rolloverTrace) propose(t *testing.T, h int64, round int32) (int64, types.BlockID, int64) {
 	t.Helper()
 	var proposer *recoveryPeer
 	var bit int64
 	for i, n := range r.peers {
 		require.Equal(t, h, n.Height)
-		require.Equal(t, cstypes.RoundStepNewHeight, n.Step)
 		require.Nil(t, n.LockedBlock)
 		require.Equal(t, int32(-1), n.LockedRound)
 		n.prevote, n.precommit = nil, nil
 		n.app = lateApp{}
 		n.wire.prepare = nil
-		n.enterNewRound(h, 0)
+		if round == 0 {
+			require.Equal(t, cstypes.RoundStepNewHeight, n.Step)
+			n.enterNewRound(h, 0)
+		} else {
+			require.Equal(t, int32(1), round)
+			require.True(t, n.TriggeredTimeoutPrecommit)
+			n.expire(cstypes.RoundStepPrecommitWait)
+		}
+		require.Equal(t, round, n.Round)
+		n.timer(cstypes.RoundStepPropose)
 		if bytes.Equal(n.Validators.GetProposer().Address, n.key.Key.Address) {
 			require.Nil(t, proposer)
 			proposer, bit = n, 1<<i
@@ -266,6 +276,8 @@ func (r *rolloverTrace) propose(t *testing.T, h int64) (int64, types.BlockID) {
 	batch := proposer.queueProposal(-1)
 	id := proposer.Proposal.BlockID
 	checkRolloverPrepare(t, proposer, proposer.ProposalBlock)
+	full := int64(len(proposer.ProposalBlock.Txs))
+	require.LessOrEqual(t, full, int64(1))
 	prepare := proposer.wire.prepare
 	local := prepare.LocalLastCommit
 	for _, n := range r.peers {
@@ -289,56 +301,78 @@ func (r *rolloverTrace) propose(t *testing.T, h int64) (int64, types.BlockID) {
 			require.Equal(t, local.Votes[j].BlockIdFlag, vote.BlockIdFlag)
 		}
 		require.True(t, n.ProposalBlock.HashesTo(id.Hash))
-		require.Len(t, n.ProposalBlock.Txs, 1)
-		require.NotEmpty(t, n.ProposalBlock.Txs[0])
+		require.Len(t, n.ProposalBlock.Txs, int(full))
+		require.Len(t, n.app.process.Txs, int(full))
+		if full == 1 {
+			require.NotEmpty(t, n.ProposalBlock.Txs[0])
+			require.Equal(t, []byte(n.ProposalBlock.Txs[0]), n.app.process.Txs[0])
+		}
 	}
-	return bit, id
+	return bit, id, full
+}
+
+type rolloverVotes struct {
+	votes                 [3]*types.Vote
+	sets                  [3]*types.VoteSet
+	block, nilMask, exact int64
 }
 
 // Only the controlled delivery order is supplied. Each peer handles its own
 // signed vote first. Pause on a real recipient at exactly two of three power
 // before completing the phase on any peer, then check every local VoteSet.
-func (r *rolloverTrace) relay(t *testing.T, kind cmtproto.SignedMsgType, id types.BlockID) (int64, int64) {
+func (r *rolloverTrace) collect(t *testing.T, round int32, kind cmtproto.SignedMsgType, id types.BlockID) *rolloverVotes {
 	t.Helper()
-	var votes [3]*types.Vote
-	var sets [3]*types.VoteSet
-	var mask int64
+	var out rolloverVotes
+	votes, sets := &out.votes, &out.sets
 	for i, n := range r.peers {
-		sets[i] = n.Votes.Prevotes(0)
+		sets[i] = n.Votes.Prevotes(round)
 		if kind == cmtproto.PrecommitType {
-			sets[i] = n.Votes.Precommits(0)
+			sets[i] = n.Votes.Precommits(round)
 		}
 		if !n.Validators.HasAddress(n.key.Key.Address) {
 			n.checkLast(r.last[i])
 			continue
 		}
-		votes[i] = n.sign(kind, id)
+		// Observe the actual choice on disk. signAt then checks the queued
+		// vote, including its exact sign bytes, against that choice.
+		var signed cmtproto.CanonicalVote
+		require.NoError(t, protoio.UnmarshalDelimited(n.saved().SignBytes, &signed))
+		want := id
+		if signed.BlockID == nil {
+			want = types.BlockID{}
+		}
+		votes[i] = n.signAt(kind, round, want)
+		if votes[i].BlockID.IsZero() {
+			out.nilMask |= 1 << i
+		} else {
+			out.block |= 1 << i
+		}
 		if kind == cmtproto.PrevoteType {
 			n.prevote = votes[i]
 		} else {
 			n.precommit = votes[i]
 			r.last[i] = votes[i]
 		}
-		mask |= 1 << i
 	}
 	var sample int
-	if mask == 7 {
+	if out.block|out.nilMask == 7 {
 		r.peers[0].deliver(votes[1])
 	} else {
 		sample = 2
 	}
 	observer, set := r.peers[sample], sets[sample]
-	var exact, power int64
+	var power int64
 	for i, v := range votes {
 		if v != nil && set.GetByIndex(v.ValidatorIndex) != nil {
 			require.Equal(t, v, set.GetByIndex(v.ValidatorIndex))
 			_, val := observer.Validators.GetByAddress(v.ValidatorAddress)
 			power += val.VotingPower
-			exact |= 1 << i
+			out.exact |= 1 << i
 		}
 	}
 	require.Equal(t, int64(2), power)
 	require.False(t, set.HasTwoThirdsMajority())
+	require.False(t, set.HasTwoThirdsAny())
 	require.Empty(t, observer.internalMsgQueue)
 	if kind == cmtproto.PrevoteType {
 		require.Equal(t, cstypes.RoundStepPrevote, observer.Step)
@@ -348,17 +382,31 @@ func (r *rolloverTrace) relay(t *testing.T, kind cmtproto.SignedMsgType, id type
 		require.Nil(t, observer.app.finalize)
 		require.Nil(t, observer.blockStore.LoadSeenCommit(observer.Height))
 	}
-	for i, n := range r.peers {
-		for _, v := range votes {
-			if v == nil {
-				continue
-			}
-			if sets[i].GetByIndex(v.ValidatorIndex) == nil {
-				n.deliver(v)
-			}
-			require.Equal(t, v, sets[i].GetByIndex(v.ValidatorIndex))
+	return &out
+}
+
+func (v *rolloverVotes) deliver(t *testing.T, i int, n *recoveryPeer) (types.BlockID, bool) {
+	t.Helper()
+	set := v.sets[i]
+	for _, vote := range v.votes {
+		if vote == nil {
+			continue
 		}
-		majority, ok := sets[i].TwoThirdsMajority()
+		if set.GetByIndex(vote.ValidatorIndex) == nil {
+			n.deliver(vote)
+		}
+		require.Equal(t, vote, set.GetByIndex(vote.ValidatorIndex))
+	}
+	require.True(t, set.HasAll())
+	return set.TwoThirdsMajority()
+}
+
+func (r *rolloverTrace) relay(t *testing.T, kind cmtproto.SignedMsgType, id types.BlockID) (int64, int64) {
+	t.Helper()
+	votes := r.collect(t, 0, kind, id)
+	require.Zero(t, votes.nilMask)
+	for i, n := range r.peers {
+		majority, ok := votes.deliver(t, i, n)
 		require.True(t, ok && majority.Equals(id))
 		if kind == cmtproto.PrevoteType {
 			require.Equal(t, cstypes.RoundStepPrecommit, n.Step)
@@ -366,16 +414,16 @@ func (r *rolloverTrace) relay(t *testing.T, kind cmtproto.SignedMsgType, id type
 			require.True(t, n.LockedBlock.HashesTo(id.Hash))
 		}
 	}
-	return mask, exact
+	return votes.block, votes.exact
 }
 
 // A seen commit belongs to this height. Only the successor's LastCommit
 // supplies a block commit for it, and the last tip stays unconfirmed.
-func (r *rolloverTrace) commitMask(t *testing.T, vs *types.ValidatorSet, c *types.Commit) int64 {
+func (r *rolloverTrace) commitMask(t *testing.T, vs *types.ValidatorSet, c *types.Commit, round int32) int64 {
 	t.Helper()
 	require.NotNil(t, c)
 	require.NoError(t, c.ValidateBasic())
-	require.Zero(t, c.Round)
+	require.Equal(t, round, c.Round)
 	require.Len(t, c.Signatures, vs.Size())
 	var mask int64
 	for i, n := range r.peers {
@@ -389,7 +437,7 @@ func (r *rolloverTrace) commitMask(t *testing.T, vs *types.ValidatorSet, c *type
 	return mask
 }
 
-func (r *rolloverTrace) applied(t *testing.T, prior sm.State, id types.BlockID, h int64) (sm.State, int64, int64, int64) {
+func (r *rolloverTrace) applied(t *testing.T, prior sm.State, id types.BlockID, h int64, round int32) (sm.State, int64, int64, int64) {
 	t.Helper()
 	var applied, seenMask, confirmed int64
 	st := r.peers[0].stored()
@@ -403,6 +451,7 @@ func (r *rolloverTrace) applied(t *testing.T, prior sm.State, id types.BlockID, 
 		require.True(t, n.stored().Equals(st))
 		n.checkLast(r.last[i])
 		require.Equal(t, cstypes.RoundStepNewHeight, n.Step)
+		n.timer(cstypes.RoundStepNewHeight)
 		require.Equal(t, []string{"finalize", "commit"}, n.app.calls[len(n.app.calls)-2:])
 		require.Equal(t, []byte(id.Hash), n.app.finalize.Hash)
 		require.Equal(t, n.app.process.Txs, n.app.finalize.Txs)
@@ -420,10 +469,10 @@ func (r *rolloverTrace) applied(t *testing.T, prior sm.State, id types.BlockID, 
 			priorCommit := n.blockStore.LoadBlockCommit(h - 1)
 			require.Equal(t, r.seen.ToProto(), priorCommit.ToProto())
 			require.Equal(t, priorCommit.ToProto(), block.LastCommit.ToProto())
-			confirmed = r.commitMask(t, prior.LastValidators, priorCommit)
+			confirmed = r.commitMask(t, prior.LastValidators, priorCommit, 0)
 		}
 		c := n.blockStore.LoadSeenCommit(h)
-		seenMask = r.commitMask(t, st.LastValidators, c)
+		seenMask = r.commitMask(t, st.LastValidators, c, round)
 		require.NoError(t, st.LastValidators.VerifyCommit(st.ChainID, id, h, c))
 		for _, sender := range r.peers {
 			if idx, v := st.LastValidators.GetByAddress(sender.key.Key.Address); v != nil {
@@ -483,7 +532,8 @@ func (r *rolloverTrace) readback(t *testing.T, states []sm.State) {
 	}
 }
 
-func TestEtnaRecoveryRollover(t *testing.T) {
+func readRolloverInput(t *testing.T) rolloverInput {
+	t.Helper()
 	path := os.Getenv("ETNA_BALLOT_INPUT")
 	if path == "" {
 		t.Skip("no recovery genesis and three ABCI sockets")
@@ -494,37 +544,50 @@ func TestEtnaRecoveryRollover(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &in))
 	require.Contains(t, []int64{0, 1, 2, 3, 4}, in.Mode)
 	require.Contains(t, []int64{0, 126, 127, 128, 129, 130, 131}, in.Cut)
-	r := in.start(t)
+	return in
+}
+
+const rolloverSuccessor = rolloverCheckpoint + 5
+
+func (r *rolloverTrace) advance(t *testing.T, cut, through int64) ([]sm.State, [][]int64) {
+	t.Helper()
 	st := r.peers[0].state
 	states := []sm.State{st}
-	if in.Cut == rolloverCheckpoint {
+	if cut == rolloverCheckpoint {
 		r.resume(t, st, true)
 	}
 	var rows [][]int64
-	const successor = rolloverCheckpoint + 5
-	for h := st.InitialHeight; h <= successor; h++ {
+	for h := st.InitialHeight; h <= through; h++ {
 		var blocked int64
-		if h == successor {
+		if h == rolloverSuccessor {
 			blocked = r.blockedPrepare(t, st)
 		}
-		proposer, id := r.propose(t, h)
-		if h == successor {
+		proposer, id, full := r.propose(t, h, 0)
+		require.Equal(t, int64(1), full)
+		if h == rolloverSuccessor {
 			require.Equal(t, blocked, proposer)
 		}
 		signers := r.roster(t, st.Validators)
 		pv, exactPV := r.relay(t, cmtproto.PrevoteType, id)
 		pc, exactPC := r.relay(t, cmtproto.PrecommitType, id)
-		next, applied, seen, confirmed := r.applied(t, st, id, h)
+		next, applied, seen, confirmed := r.applied(t, st, id, h, 0)
 		st = next
 		states = append(states, st)
 		var restarted int64
-		if in.Cut == h {
+		if cut == h {
 			r.resume(t, st, true)
 			restarted = 1
 		}
 		rows = append(rows, []int64{h, proposer, signers, pv, pc, applied, r.roster(t, st.Validators),
 			r.roster(t, st.NextValidators), seen, confirmed, restarted, exactPV, exactPC, blocked})
 	}
+	return states, rows
+}
+
+func TestEtnaRecoveryRollover(t *testing.T) {
+	in := readRolloverInput(t)
+	r := in.start(t)
+	states, rows := r.advance(t, in.Cut, rolloverSuccessor)
 	r.readback(t, states)
 	result, err := json.Marshal(rows)
 	require.NoError(t, err)

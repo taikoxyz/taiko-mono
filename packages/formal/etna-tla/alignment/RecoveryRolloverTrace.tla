@@ -1,5 +1,5 @@
 --------------------- MODULE RecoveryRolloverTrace ---------------------
-EXTENDS Integers, FiniteSets, RosterPower, RecoveryRules, TLC, TraceData
+EXTENDS RecoveryCommittee, RecoveryRules, TLC, TraceData
 
 \* RecoveryRoundsTrace and RecoveryFreshTrace supply the halted prefix,
 \* the reopened heads and the record check. Their label 42 maps to the
@@ -7,44 +7,12 @@ EXTENDS Integers, FiniteSets, RosterPower, RecoveryRules, TLC, TraceData
 VARIABLES old, branch, mode, cut, s, rows
 vars == <<old,branch,mode,cut,s,rows>>
 Input == <<old,branch,mode,cut>>
-Peers == {"A","B","C"}
-Bit(b) == IF b THEN 1 ELSE 0
-Mask(v) == Bit("A" \in v) + 2*Bit("B" \in v) + 4*Bit("C" \in v)
-Power(a,b,c) == [i \in Peers |-> CASE i = "A" -> a [] i = "B" -> b [] OTHER -> c]
-Code(p) == p["A"] + 4*p["B"] + 16*p["C"]
-Total(p) == p["A"] + p["B"] + p["C"]
-Eligible(p) == {i \in Peers : p[i] > 0}
-EnoughFor(p, v) == BlockQuorum(p["A"],p["B"],p["C"],v)
-Zero == Power(0,0,0)
-Fallback == Power(1,1,1)
-BC == Power(0,1,2)
-AC == Power(1,0,2)
 \* At 126 the live seats have changed after the frozen snapshot was
 \* taken. In G1 each occupied seat has one extra base unit of stake.
 AtCut == CASE mode \in {0,3} -> Zero [] mode = 1 -> BC [] OTHER -> AC
 Remainder(p) == Cardinality(Eligible(p))
 MeetsMinimum(p) == Total(p) > 3 \/ (Total(p) = 3 /\ Remainder(p) >= 2)
 
-\* The validator addresses of the three fixture keys break ties C, A, B.
-\* Track round-zero priorities when updating NextValidators. The only
-\* addition is B, at total power four before removals (floor(4/8) = 0).
-\* The invariant below bounds the spread so rescaling is never required.
-Tie == Power(2,3,1)
-Advance(prev, p) ==
-    LET keys == Eligible(p)
-        added == keys \ Eligible(prev.power)
-        total == Total(prev.power) + Cardinality(added)
-        raw == [i \in Peers |-> IF i \notin keys THEN 0 ELSE
-                    IF i \in added THEN -(total + (total \div 8)) ELSE prev.priority[i]]
-        avg == Total(raw) \div Cardinality(keys)
-        score == [i \in keys |-> raw[i] - avg + p[i]]
-        lead == CHOOSE i \in keys : \A j \in keys :
-                   score[i] > score[j] \/ (score[i] = score[j] /\ Tie[i] <= Tie[j])
-    IN [power |-> p, proposer |-> Mask({lead}),
-        priority |-> [i \in Peers |-> IF i \notin keys THEN 0 ELSE
-                         score[i] - IF i = lead THEN Total(p) ELSE 0],
-        bounded |-> \A i,j \in keys : raw[i] - raw[j] <= 2*Total(p)]
-StartSet(p) == Advance([power |-> p, priority |-> Zero],p)
 G0 == [generation |-> 0, start |-> 123, nonce |-> 0, tip |-> 126]
 G1 == AdvanceGeneration(G0,G0.tip)
 OldHeads == CASE branch = 0 -> {} [] branch = 1 -> {"B","C"} [] OTHER -> Peers
@@ -202,10 +170,7 @@ Next ==
 
 \* Read the expected signer schedule directly from the height where it
 \* takes effect, independently of the two registers advanced at Commit.
-At(h) ==
-    CASE h < 129 \/ mode = 0 \/ (h = 129 /\ mode = 3) -> Fallback
-      [] mode = 2 \/ (h = 129 /\ mode = 4) -> AC
-      [] OTHER -> BC
+At(h) == Signing(mode,h)
 Leader(h) ==
     CASE h = 127 -> 4 [] h = 128 -> 1
       [] h = 129 -> IF mode \in {2,4} THEN 4 ELSE 2

@@ -17,7 +17,7 @@ from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 TRACE_SUPPORT = (
-    HERE / "AdmissionTrace.tla",
+    HERE / "AdmissionTrace.tla", HERE / "RecoveryCommittee.tla",
     HERE / "AnchorClock.tla", HERE / "UpgradeSchedule.tla", HERE / "ArchiveTrace.tla",
     HERE / "CutoverTrace.tla", HERE / "ShutdownSample.tla", HERE / "RejoinTrace.tla",
     HERE / "WaitInputs.tla", HERE / "LateInputs.tla", HERE / "SuccessorSteps.tla",
@@ -50,6 +50,7 @@ PROGRESS = {
     "RecoveryFreshTrace": "FreshProgress",
     "RecoveryConfirmTrace": "ConfirmProgress",
     "RecoveryRolloverTrace": "RolloverProgress",
+    "RecoveryFinalityTrace": "FinalityProgress",
     "RecoveryLagTrace": "LagProgress",
     "LanderReorgTrace": "LanderProgress",
     "ProofSuccessTrace": "SuccessProgress",

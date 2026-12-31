@@ -174,6 +174,12 @@ before it can build the block that confirms the votes at 130. In a
 second run, restart after 131 to see which record restores trust once
 the apps have pruned 126.
 
+**Can two validators commit while the third node waits for L1?**
+[Change who has seen finality at 131](TLA.md#who-has-to-wait-for-l1-at-131).
+With two units out of three, C alone cannot decide. Once B joins C,
+the observer A can have the block and both commit records on disk
+while its application still reports 130.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

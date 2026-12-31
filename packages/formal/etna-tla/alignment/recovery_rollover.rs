@@ -20,6 +20,9 @@ use std::{
 use tendermint::{abci::types::BlockSignatureInfo, block::BlockIdFlag};
 use tokio::{process::Command, task::JoinSet, time::timeout};
 
+#[path = "recovery_finality.rs"]
+mod finality;
+
 const CHECKPOINT: u64 = 126;
 const FIRST: u64 = 127;
 const EPOCH_BOUNDARY: u64 = 128;
@@ -93,25 +96,35 @@ pub(super) fn code(state: &AppState) -> u64 {
         .sum()
 }
 
-fn trusted(app: &Node) {
+fn check_target(app: &Node, pin: u64, height: u64) {
     assert!(app.trust.is_ready(), "{:?}", app.trust.reason);
     let target = app.trust.target.as_ref().unwrap();
     let state = app.state().unwrap();
-    let (height, el, comet) = if state.last_height == LAST {
-        // After pruning, trust comes from the first G1 landing. The
-        // original genesis is still published even without state 126.
-        assert!(app.store.load_at(CHECKPOINT).unwrap().is_none());
+    let (el, comet) = if height == FIRST {
         let first = app.store.load_at(FIRST).unwrap().unwrap();
         assert_eq!((first.generation, first.last_height), (1, FIRST));
-        (FIRST, first.parent.hash, first.last_comet_hash)
+        (first.parent.hash, first.last_comet_hash)
     } else {
+        assert_eq!(height, CHECKPOINT);
         let recovery = state.recovery.as_ref().unwrap();
-        (CHECKPOINT, recovery.el_hash, recovery.comet_hash)
+        (recovery.el_hash, recovery.comet_hash)
     };
-    let pin = app.l1().state().finalized;
     assert_eq!((target.generation, target.height, target.l1_number), (1, height, pin));
     assert_eq!(target.l1_hash, app.l1().state().headers[&pin].hash());
     assert_eq!((target.hash, target.comet_hash), (el, Some(comet)));
+}
+
+fn trusted(app: &Node) {
+    let height = if app.state().unwrap().last_height == LAST {
+        // After pruning, trust comes from the first G1 landing. The
+        // original genesis is still published even without state 126.
+        assert!(app.store.load_at(CHECKPOINT).unwrap().is_none());
+        FIRST
+    } else {
+        CHECKPOINT
+    };
+    let pin = app.l1().state().finalized;
+    check_target(app, pin, height);
 }
 
 // Recreate the app, own-L1 wrapper and mock EL from durable data. As in
@@ -191,14 +204,7 @@ async fn landing(app: &mut Node, pin: u64, finalized: bool) {
     if finalized {
         app.l1().set_finalized(pin + 1);
         read_record(app, false, FIRST, pin + 1).await.unwrap();
-        let target = app.trust.target.as_ref().unwrap();
-        assert!(app.trust.is_ready());
-        assert_eq!((target.generation, target.height, target.l1_number), (1, FIRST, pin + 1));
-        assert_eq!(target.l1_hash, app.l1().state().headers[&(pin + 1)].hash());
-        assert_eq!(
-            (target.hash, target.comet_hash),
-            (first.parent.hash, Some(first.last_comet_hash))
-        );
+        check_target(app, pin + 1, FIRST);
     } else {
         include(app, pin, &first);
         assert!(matches!(app.own_anchor(pin + 1).await, Err(AbciError::L1Pending(_))));
@@ -244,6 +250,7 @@ async fn apply(
     mode: u64,
     history: &snapshot::History,
     req: request::FinalizeBlock,
+    observer: Option<&finality::Observer>,
 ) -> Result<Response, AbciError> {
     let parent = app.state().unwrap().clone();
     let h = req.height.value();
@@ -271,16 +278,22 @@ async fn apply(
     assert_eq!((header.number, header.parent_hash), (h, parent.parent.hash));
     let extra = rules::decode_extra_data(&header.extra_data).unwrap();
     assert_eq!((extra.generation, extra.miss_bitmap), (1, 0));
-    let accepted = app.verdicts.get(&req.hash).unwrap();
-    assert_eq!(accepted.block.header, *header);
-    let anchor = accepted.anchor.clone();
+    let anchor = app.verdicts.get(&req.hash).map(|accepted| {
+        assert_eq!(accepted.block.header, *header);
+        accepted.anchor.clone()
+    });
     let members = seats(mode, h);
     let sample = &history[&h];
     check_sample(h, sample, &members);
     let words = &sample.words;
     app.engine().set_staking_words(el, app.params.staking, words);
     let start = app.engine().state().calls.len();
-    let out = app.handle(Request::FinalizeBlock(req)).await?;
+    let out = if anchor.is_some() {
+        app.handle(Request::FinalizeBlock(req)).await?
+    } else {
+        assert_eq!(h, LAST);
+        observer.expect("missing live verdict").retry(app, req, &parent).await?
+    };
     let Response::FinalizeBlock(ref result) = out else { unreachable!() };
     let pending = app.pending.as_ref().unwrap();
     assert_eq!(result.app_hash.as_bytes(), el.as_slice());
@@ -289,7 +302,9 @@ async fn apply(
     assert_eq!((pending.generation, pending.last_height), (1, h));
     assert_eq!((pending.last_comet_hash, pending.parent.hash), (id, el));
     assert_eq!(pending.recovery, parent.recovery);
-    assert_eq!(pending.anchor, anchor);
+    if let Some(ref anchor) = anchor {
+        assert_eq!(&pending.anchor, anchor);
+    }
     assert_eq!(pending.signers.next, Some(parent.signers.after));
     let status = pending.signers.after;
     assert_eq!(status.total_stake, Some(words.total_stake));
@@ -310,17 +325,21 @@ async fn apply(
     snapshot::check_updates(&parent.next_validators, &expected, &finalize::updates_of(result));
     let checkpoint = if h == LAST {
         let child = env.anchor.as_ref().expect("H131 must carry the new anchor");
-        assert_eq!(child.l1_header, app.l1().state().headers[&anchor.number]);
+        assert_eq!(child.l1_header, app.l1().state().headers[&pending.anchor.number]);
+        assert_eq!(pending.anchor.hash, child.l1_header.hash());
+        assert_eq!(pending.anchor.inbox.last_checkpoint_height, FIRST);
         assert_eq!(app.store.state_heights().unwrap(), (CHECKPOINT..=LIMIT).collect::<Vec<_>>());
         app.store.load_at(FIRST).unwrap().unwrap().parent.hash
     } else {
         pending.recovery.as_ref().unwrap().el_hash
     };
     assert_eq!(pending.anchor.inbox.last_checkpoint_hash, checkpoint);
-    assert_eq!(
-        successor::NextBlock::writes_since(app, start),
-        [EngineCall::Forkchoice { head: el, safe: el, finalized: checkpoint }]
-    );
+    let mut writes = Vec::new();
+    if anchor.is_none() {
+        writes.push(EngineCall::NewPayload(el));
+    }
+    writes.push(EngineCall::Forkchoice { head: el, safe: el, finalized: checkpoint });
+    assert_eq!(successor::NextBlock::writes_since(app, start), writes);
     check_reads(app, start, el, !words.total_stake.is_zero());
     let chain = &app.engine().state().chain;
     assert_eq!(chain.last_key_value(), Some((&h, header)));
@@ -357,6 +376,7 @@ struct Peer {
     history: Arc<snapshot::History>,
     baseline: Arc<AppState>,
     events: Arc<Mutex<[Events; 6]>>,
+    observer: Option<finality::Observer>,
 }
 
 impl AbciHandler for Peer {
@@ -373,6 +393,7 @@ impl AbciHandler for Peer {
             app.l1().insert_block(l1_header(self.pin, Fixture::l1_timestamp(self.pin)), state);
             app.l1().set_finalized(self.pin);
         }
+        let mut observer = self.observer.as_mut().filter(|_| h >= LAST);
         let (height, event, out) = match req {
             Request::Flush => return app.handle(req).await,
             Request::Echo(e) => {
@@ -380,6 +401,10 @@ impl AbciHandler for Peer {
                     "reopen" => {
                         reopen(app, self.cut).await;
                         (h - 1, Event::Reopen)
+                    }
+                    "finality/view" | "finality/read" => {
+                        observer.unwrap().echo(app, self.pin, &e.message).await;
+                        return Ok(Response::Echo(response::Echo { message: "ready".into() }));
                     }
                     "rollover/include" | "rollover/final" => {
                         let finalized = e.message == "rollover/final";
@@ -414,8 +439,20 @@ impl AbciHandler for Peer {
             Request::ProcessProposal(ref p) => {
                 assert_eq!(p.height.value(), h);
                 let hash = p.hash;
+                let empty = p.txs.is_empty();
+                if let Some(peer) = observer.as_deref() {
+                    peer.view(app, self.pin);
+                }
                 let start = app.engine().state().calls.len();
                 let out = app.handle(req).await?;
+                if let Some(peer) = observer.as_deref_mut() {
+                    peer.process(app, self.pin, &out, empty);
+                    if matches!(out, Response::ProcessProposal(response::ProcessProposal::Reject)) {
+                        assert!(app.verdicts.get(&hash).is_none());
+                        assert!(successor::NextBlock::writes_since(app, start).is_empty());
+                        return Ok(out);
+                    }
+                }
                 assert!(
                     matches!(out, Response::ProcessProposal(response::ProcessProposal::Accept)),
                     "{:?}",
@@ -448,7 +485,12 @@ impl AbciHandler for Peer {
                 assert_eq!(app.store.load().unwrap().as_ref(), app.state());
                 (h, Event::Process, out)
             }
-            Request::FinalizeBlock(p) => return apply(app, self.mode, &self.history, p).await,
+            Request::FinalizeBlock(p) => {
+                if let Some(peer) = observer.as_deref() {
+                    peer.decide(app.verdicts.get(&p.hash).is_some());
+                }
+                return apply(app, self.mode, &self.history, p, observer.as_deref()).await;
+            }
             Request::Commit => {
                 let pending = app.pending.clone().unwrap();
                 assert_eq!(
@@ -463,6 +505,10 @@ impl AbciHandler for Peer {
             }
             _ => panic!("unexpected G1 request {req:?}"),
         };
+        if let Some(peer) = observer {
+            peer.event(app, self.pin, event);
+            return Ok(out);
+        }
         let row = &mut self.events.lock().unwrap()[(height - CHECKPOINT) as usize];
         if matches!(event, Event::Reopen) {
             let record = app.trust.target.as_ref().unwrap().height;
@@ -503,10 +549,10 @@ pub(super) async fn run(
     root: &Path,
     nodes: Vec<Node>,
     stores: &[Store],
-    mode: u64,
-    cut: u64,
+    [_, _, mode, cut]: [u64; 4],
     history: Arc<snapshot::History>,
-) -> Vec<Vec<u64>> {
+    plan: Option<[u64; 2]>,
+) -> (Vec<Vec<u64>>, Option<Vec<Vec<u64>>>) {
     assert_eq!((nodes.len(), stores.len()), (3, 3));
     assert!(matches!(cut, 0 | CHECKPOINT..=LAST));
     assert_eq!(fx.params.unsettled_limit, LIMIT - CHECKPOINT);
@@ -531,16 +577,20 @@ pub(super) async fn run(
     let ports = [AbciPort::reserve(), AbciPort::reserve(), AbciPort::reserve()];
     let sockets = ports.each_ref().map(AbciPort::address);
     let input = root.join("rollover.json");
-    fs::write(
-        &input,
-        json!({
-            "sockets": sockets, "genesis": publications, "mode": mode, "cut": cut,
-            "recoveryTime": recovery_time,
-            "parentHash": baseline.parent.hash.as_slice(), "oldChain": old[0].chain_id,
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let mut config = json!({
+        "sockets": sockets, "genesis": publications, "mode": mode, "cut": cut,
+        "recoveryTime": recovery_time,
+        "parentHash": baseline.parent.hash.as_slice(), "oldChain": old[0].chain_id,
+    });
+    let (test, tag) = if let Some([early, poll]) = plan {
+        config["early"] = json!(early);
+        config["poll"] = json!(poll);
+        ("TestEtnaRecoveryFinality", "ETNA-FINALITY ")
+    } else {
+        ("TestEtnaRecoveryRollover", "ETNA-ROLLOVER ")
+    };
+    fs::write(&input, config.to_string()).unwrap();
+    let trial = plan.map(|policy| finality::Trial::new(&nodes, mode, policy));
     let pin = successor::fresh_pin(1);
     assert!(pin > 69);
     let events = Arc::new(Mutex::new([Events::default(); 6]));
@@ -561,6 +611,7 @@ pub(super) async fn run(
             history: history.clone(),
             baseline: baseline.clone(),
             events: events.clone(),
+            observer: trial.as_ref().map(|run| run.observer(1 << i)),
         };
         let addr = port.address();
         drop(port);
@@ -571,7 +622,7 @@ pub(super) async fn run(
             wait_abci(addr).await;
         }
         Command::new("./etna-wire.test")
-            .args(["-test.run=^TestEtnaRecoveryRollover$", "-test.v", "-test.timeout=25s"])
+            .args([&format!("-test.run=^{test}$"), "-test.v", "-test.timeout=25s"])
             .env("ETNA_BALLOT_INPUT", input)
             .kill_on_drop(true)
             .output()
@@ -587,14 +638,22 @@ pub(super) async fn run(
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
         output.status.success() &&
-            stdout.lines().any(|s| s.starts_with("--- PASS: TestEtnaRecoveryRollover (")),
+            stdout.lines().any(|s| s.starts_with(&format!("--- PASS: {test} ("))),
         "mode {mode} cut {cut}: {stdout} {}",
         String::from_utf8_lossy(&output.stderr),
     );
-    let mut lines = stdout.lines().filter_map(|line| line.strip_prefix("ETNA-ROLLOVER "));
-    let mut rows: Vec<Vec<u64>> = serde_json::from_str(lines.next().unwrap()).unwrap();
+    let mut lines = stdout.lines().filter_map(|line| line.strip_prefix(tag));
+    let body = lines.next().unwrap();
     assert!(lines.next().is_none());
-    assert_eq!(rows.len(), 5);
+    let (mut rows, rounds) = if let Some(run) = trial {
+        let [prefix, votes]: [Vec<Vec<u64>>; 2] = serde_json::from_str(body).unwrap();
+        assert_eq!(prefix.len(), 4);
+        (prefix, Some(run.rows(votes)))
+    } else {
+        let rows: Vec<Vec<u64>> = serde_json::from_str(body).unwrap();
+        assert_eq!(rows.len(), 5);
+        (rows, None)
+    };
     let events = *events.lock().unwrap();
     let mut reopened = events[0].masks[0];
     let mut rechecked = events[0].rechecked.unwrap_or_default();
@@ -657,5 +716,5 @@ pub(super) async fn run(
         ]);
         parent = state;
     }
-    rows
+    (rows, rounds)
 }

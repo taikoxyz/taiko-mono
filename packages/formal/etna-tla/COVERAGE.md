@@ -641,6 +641,31 @@ other 30 run without an app restart. The comparison assumes successful
 storage and scheduled finality. It does not cover a signed
 empty proposal, a crash during cleanup or confirmation of 131 by 132.
 
+### Local finality at the first G1 settlement boundary
+
+The [round comparison](TLA.md#who-has-to-wait-for-l1-at-131) keeps the
+G0 branch where B and C committed 129. For every input, the
+[driver](alignment/recovery_finality.py) checks the old prefix through
+startup and the four full G1 observations through 130. It then compares
+five staking histories, eight local finality masks and two trust poll
+policies at 131. The same scope and client revisions apply as above.
+
+| First round                                    | Histories | Next action                                     |
+| :--------------------------------------------- | --------: | :---------------------------------------------- |
+| Proposer still waiting for finality            |        40 | Reject a signed placeholder and change round.   |
+| Full proposal with one of three units of power |         6 | Wait for the prevote timeout and precommit nil. |
+| Full proposal with two of three units of power |        16 | Wait for the prevote timeout and precommit nil. |
+| All voting power accepts the proposal          |        18 | Commit in round zero.                           |
+
+The 62 retries give 142 round observations per direction and revision.
+In eight direct decisions and 24 retries a nonvoting observer waits in
+`FinalizeBlock` after the validators have committed. The comparison
+separates the block store from the Comet state and the ABCI files.
+TLC must reject 4,180 controls, one per non-input field per round and
+one omitted retry per two-round history. The fixture assumes reliable
+delivery, scheduled finality and an unchanged canonical L1 child after
+the recovery. It does not displace a finalized L1 block.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -752,7 +777,7 @@ CI checks the clean export first. It then removes each history and
 each observation in turn and requires the validator to reject the
 result. For a consecutive, one-based `step` column, CI also repeats
 each nonterminal deletion with the remaining steps renumbered.
-The 52 exports exercise 2,430 history deletions, 24,981 row deletions and
+The 53 exports exercise 2,510 history deletions, 25,123 row deletions and
 17,185 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
@@ -793,6 +818,7 @@ or a different violation fails the check.
 | RecoveryFreshTrace    |      34 | Discard an earlier decision on a new round   | `FreshOrder`       |
 | RecoveryConfirmTrace  |      18 | Substitute a later prevote for the precommit | `ConfirmOrder`     |
 | RecoveryRolloverTrace |      40 | Acknowledge Commit before pruning            | `RolloverOrder`    |
+| RecoveryFinalityTrace |      30 | Skip a mixed prevote timeout                 | `FinalityOrder`    |
 | PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace         |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -815,14 +841,14 @@ or a different violation fails the check.
 | LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 558 changes exercise 50 projections. The 52 baseline runs include
+These 588 changes exercise 51 projections. The 53 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 128 additional progress checks. Twenty-nine remove weak fairness
-across 27 trace modules, including both replay policies. The other 99 keep
+There are 141 additional progress checks. Thirty remove weak fairness
+across 28 trace modules, including both replay policies. The other 111 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -864,6 +890,9 @@ the child or reopening the stores.
 Fourteen probes stop the new generation during restore, trust recheck, proposal, prevote
 completion, partial or full precommit delivery, finalization, app save,
 pruning, commit, inclusion, the unsigned probe, L1 finality or the record read.
+Twelve local finality probes stop proposal handling, voting, a timeout,
+round change, decision, cached execution, cold waiting, release,
+completion or the final record check.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from collections import namedtuple
+from contextlib import contextmanager
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -152,8 +153,8 @@ def controls(logs):
                           proposer=1, prepared=1)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def options(description):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("jar", type=Path)
     parser.add_argument("--revision", default=REVISION)
     parser.add_argument("--traces", action="store_true")
@@ -161,20 +162,31 @@ def main():
     jar = args.jar.resolve(strict=True)
     revision = run(["git", "rev-parse", "--verify", "--end-of-options",
                     args.revision + "^{commit}"], ROOT).strip()
-    model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
-    parents = prefixes(jar)
-    check_join(model, parents)
+    return jar, revision, args.traces
+
+
+@contextmanager
+def runner(revision):
     with TemporaryDirectory() as temp, protocol(revision, "RolloverTrace.t.sol") as work:
         client = stage(Path(temp), revision)
         stake_inputs(work, client)
         stock = stock_consensus(client / "tools/etna-comet", "--build-wire",
                                 str(client / "crates/abci/etna-wire.test"))
         print(f"Etna ABCI at {revision} with {stock['module']}", flush=True)
+        yield client
+
+
+def main():
+    jar, revision, traces = options(__doc__)
+    model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
+    parents = prefixes(jar)
+    check_join(model, parents)
+    with runner(revision) as client:
         native = observe(client, parents)
         check_join(native, parents)
         driven = observe(client, parents, model)
         check_join(driven, parents)
-    compare(jar, SCENARIO, MODULE, Row, model, driven, native, controls, args.traces,
+    compare(jar, SCENARIO, MODULE, Row, model, driven, native, controls, traces,
             peer="Forge + three ABCI apps + CometBFT", control_batch=210,
             control_key=lambda rows: rows[0][:4])
 
