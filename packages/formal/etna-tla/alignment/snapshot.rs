@@ -27,7 +27,22 @@ pub(super) fn read_samples(
     modes: RangeInclusive<u64>,
     heights: RangeInclusive<u64>,
 ) -> BTreeMap<u64, History> {
-    let input = std::fs::read("snapshots.json").unwrap();
+    let histories = read_words("snapshots.json", modes, heights);
+    for samples in histories.values() {
+        for sample in samples.values() {
+            assert_eq!(u64::try_from(sample.words.total_stake).unwrap() % UNIT, 0);
+        }
+    }
+    histories
+}
+
+// Rollover also exercises top-ups smaller than one voting power unit.
+pub(super) fn read_words(
+    file: &str,
+    modes: RangeInclusive<u64>,
+    heights: RangeInclusive<u64>,
+) -> BTreeMap<u64, History> {
+    let input = std::fs::read(file).unwrap();
     let cases: Vec<Vec<Observation>> = serde_json::from_slice(&input).unwrap();
     let slots = snapshot_slots();
     for (i, slot) in slots.iter().enumerate() {
@@ -52,8 +67,6 @@ pub(super) fn read_samples(
             let values: Vec<_> = bytes.chunks_exact(32).map(U256::from_be_slice).collect();
             let words = StakingWords::from_snapshot_values(&values).unwrap();
             let snap = u64::try_from(words.snapshot_height).unwrap();
-            let stake = u64::try_from(words.total_stake).unwrap();
-            assert_eq!(stake % UNIT, 0);
             if success == 0 {
                 assert_eq!(previous, Some(&words));
                 assert_eq!(history[&(h - 1)].full, full);

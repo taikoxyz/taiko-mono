@@ -33,7 +33,7 @@ LATE = {(mode, 44, *PREFIX, 59, *SUFFIX) for mode in range(19, 27)}
 CUTS = EARLY | LATE
 
 
-def observations(results, modes=MODES, heights=RAW_HEIGHTS, prefix="snapshot"):
+def observations(results, modes=MODES, heights=RAW_HEIGHTS, prefix="snapshot", *, label="SNAP"):
     cases = []
     for mode in modes:
         test = results[f"test_{prefix}{mode}()"]
@@ -41,7 +41,7 @@ def observations(results, modes=MODES, heights=RAW_HEIGHTS, prefix="snapshot"):
             raise SystemExit(f"Snapshot mode {mode} did not pass")
         rows = []
         for line in test["decoded_logs"]:
-            if not line.startswith("SNAP "):
+            if not line.startswith(label + " "):
                 continue
             _, case, step, success, full, base, data = line.split()
             if (int(case) != mode or int(step) != heights.start + len(rows) or success not in ("0", "1")

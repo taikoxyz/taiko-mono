@@ -39,12 +39,12 @@ func (r *freshTrace) checkProposalTwo(t *testing.T) {
 }
 
 // A re-proposes its valid round-zero X while the last round-one precommit
-// for Y is still in flight. Only route 6 holds all local messages until H7.
+// for Y is still in flight. Only route 6 holds local messages until the next height.
 func (r *freshTrace) enterTwo(t *testing.T, route int64) []msgInfo {
 	t.Helper()
 	a := r.peers[0]
 	a.expire(cstypes.RoundStepPrecommitWait)
-	require.Equal(t, int64(6), a.Height)
+	require.Equal(t, a.contested, a.Height)
 	require.Equal(t, int32(2), a.Round)
 	require.Equal(t, cstypes.RoundStepPropose, a.Step)
 	require.Equal(t, a.key.Key.Address, a.Validators.GetProposer().Address)
@@ -236,7 +236,7 @@ func (r *freshTrace) sample(t *testing.T, plan []int64, step int64) []int64 {
 		if ok {
 			applied |= bit
 			calls = append(calls, "finalize", "commit")
-			seen := n.blockStore.LoadSeenCommit(6)
+			seen := n.blockStore.LoadSeenCommit(n.contested)
 			require.Equal(t, r.pcs[i].MakeExtendedCommit(n.state.ConsensusParams.ABCI).ToCommit().ToProto(), seen.ToProto())
 			idx, _ := n.stored().LastValidators.GetByAddress(a.key.Key.Address)
 			if n == a {
@@ -441,7 +441,7 @@ func runRecoveryFresh(t *testing.T, next func(*testing.T, *freshTrace, int64)) {
 		require.True(t, id.Equals(target))
 		if empty {
 			require.True(t, n.TriggeredTimeoutPrecommit)
-			require.Equal(t, int64(5), n.stored().LastBlockHeight)
+			require.Equal(t, n.contested-1, n.stored().LastBlockHeight)
 		}
 	}
 	sample(10)
@@ -470,9 +470,9 @@ func runRecoveryFresh(t *testing.T, next func(*testing.T, *freshTrace, int64)) {
 		deliver(a, batch[1:])
 		if len(held) > 0 {
 			// Once Y has applied, A's old proposal for X is obsolete.
-			require.Equal(t, int64(7), a.Height)
+			require.Equal(t, a.contested+1, a.Height)
 			deliver(a, held)
-			require.Equal(t, int64(7), a.Height)
+			require.Equal(t, a.contested+1, a.Height)
 			require.Nil(t, a.Proposal)
 			require.Nil(t, a.ProposalBlock)
 		}

@@ -49,6 +49,7 @@ PROGRESS = {
     "RecoveryRoundsTrace": "RoundsProgress",
     "RecoveryFreshTrace": "FreshProgress",
     "RecoveryConfirmTrace": "ConfirmProgress",
+    "RecoveryRolloverTrace": "RolloverProgress",
     "RecoveryLagTrace": "LagProgress",
     "LanderReorgTrace": "LanderProgress",
     "ProofSuccessTrace": "SuccessProgress",

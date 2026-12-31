@@ -197,7 +197,12 @@ func (s *etnaWaitStores) consensus(st sm.State) *State {
 
 func etnaWaitNode(t *testing.T, local *privval.FilePV, app abcicli.Client, st sm.State, seen *types.Commit) (*State, *etnaWaitStores) {
 	t.Helper()
-	s := &etnaWaitStores{dir: t.TempDir(), conn: proxy.NewAppConnConsensus(app, proxy.NopMetrics())}
+	return etnaWaitNodeAt(t, t.TempDir(), local, app, st, seen)
+}
+
+func etnaWaitNodeAt(t *testing.T, dir string, local *privval.FilePV, app abcicli.Client, st sm.State, seen *types.Commit) (*State, *etnaWaitStores) {
+	t.Helper()
+	s := &etnaWaitStores{dir: dir, conn: proxy.NewAppConnConsensus(app, proxy.NopMetrics())}
 	t.Cleanup(func() { require.NoError(t, s.close()) })
 	s.open(t)
 	require.NoError(t, s.states.Bootstrap(st))

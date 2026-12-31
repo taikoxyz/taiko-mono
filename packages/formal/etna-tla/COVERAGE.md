@@ -599,6 +599,37 @@ No Ethereum consensus client or production prover runs here. The geth
 fixtures never displace a finalized block. Anvil restores a snapshot
 and advances its synthetic tag before the next reader starts.
 
+### From an old lock to the first two committee changes
+
+The [four-block comparison](TLA.md#who-signs-the-first-four-blocks-after-recovery)
+continues six of the earlier G0 histories through the first G1 votes.
+It uses `7de6b358ee` and `c1f07d3a0c`. The
+staking contract, SPEC sections 3, 4.2, 4.3 and 8.4 and the ABCI app
+logic match across them. The socket server and launcher differ. The
+comparison runs the server and uses local signing without the launcher.
+
+For each revision the [driver](alignment/recovery_rollover.py) compares
+180 histories in each direction. The 720 observations per direction
+count only the new blocks, after matching the earlier history through
+startup. TLC must reject 6,516 altered histories. These include 36
+swaps of the signers and votes at 129 and 130 that preserve total power.
+
+| Input              | Choices | What distinguishes the outcomes                                            |
+| ------------------ | ------: | -------------------------------------------------------------------------- |
+| Discarded L1 child |       2 | The old child names G0 or G1. Its replacement names G1.                    |
+| Old G0 heads       |       3 | No node, B and C, or all three have committed 129.                         |
+| Staking history    |       5 | Stay on fallback, switch to either pair, wait one block or change pairs.   |
+| Reopen after       |       6 | Run continuously, reopen after InitChain or after any of the four commits. |
+
+The [staking fixture](alignment/RolloverTrace.t.sol) exports 50 snapshots
+per revision from the two branches at checkpoint 126. The mock EL
+serves these words. [ABCI](alignment/recovery_rollover.rs) selects the
+sets. [CometBFT](comet/testdata/recovery_rollover_test.go) supplies the
+votes and saves the commits. In the change from AC to BC, the first
+pair's signatures are confirmed by 130. The second pair's signatures
+are still a seen commit. The controlled schedule includes every
+eligible signature and only clean, coordinated restarts.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -710,7 +741,7 @@ CI checks the clean export first. It then removes each history and
 each observation in turn and requires the validator to reject the
 result. For a consecutive, one-based `step` column, CI also repeats
 each nonterminal deletion with the remaining steps renumbered.
-The 51 exports exercise 2,220 history deletions, 23,931 row deletions and
+The 52 exports exercise 2,400 history deletions, 24,651 row deletions and
 17,185 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
@@ -720,66 +751,67 @@ without constraining the search to observed client histories. It requires
 TLC to report the named invariant violation. A syntax error, a timeout
 or a different violation fails the check.
 
-| Module               | Changes | Example                                      | Expected invariant |
-| -------------------- | ------: | -------------------------------------------- | ------------------ |
-| AnchorRpcTrace       |       4 | Save the new height in FinalizeBlock         | `Durable`          |
-| ResumeChainTrace     |       4 | Release finality before the replay completes | `ResumeOrder`      |
-| SnapshotArchiveTrace |       6 | Execute the repeated prefix again            | `ProbeOrder`       |
-| RejoinTrace          |       6 | Start the signer before a successful open    | `HistorySafe`      |
-| PersistenceTrace     |       7 | Commit twice on saved response replay        | `PersistenceOrder` |
-| PromotionTrace       |       7 | Treat the key signal as an immediate restart | `PromotionOrder`   |
-| WalTrace             |       7 | Drop the saved precommit before enqueueing   | `RequestOrder`     |
-| KeyRetryTrace        |       8 | Reuse an extension after restart             | `RetryOrder`       |
-| CutoverTrace         |       6 | Confirm the vote without a successor         | `HistorySafe`      |
-| RolloutTrace         |       5 | Apply the stop to the candidate's timestamp  | `Preserved`        |
-| HandoverDelayTrace   |       4 | Charge a key outside the signing set         | `DelaySafety`      |
-| PrunedPeerTrace      |       6 | Apply a block before its successor           | `Safety`           |
-| PrunedJoinTrace      |       5 | Report the peer's retention floor locally    | `JoinOrder`        |
-| InterruptedTrace     |       4 | Count votes before replay                    | `ResumeOrder`      |
-| ProofServiceTrace    |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
-| ProofPairTrace       |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
-| ReorgTrace           |      11 | Restore a different fee bid                  | `ReorgOrder`       |
-| LanderReorgTrace     |      15 | Charge B for a transaction lost with A       | `LanderOrder`      |
-| SnapshotReorgTrace   |      10 | Keep a checkpoint from an interrupted read   | `ScanOrder`        |
-| FinalReorgTrace      |      10 | Confirm a delayed landing at B1              | `ViewOrder`        |
-| RecoveryReorgTrace   |      18 | Reverse recovery and a same-block key update | `ForkOrder`        |
-| RecoveryNodeTrace    |      14 | Delay a retry while catching up              | `NodeOrder`        |
-| RecoveryLagTrace     |      10 | Refuse a home before reaching its recovery   | `LagOrder`         |
-| RecoveryVoteTrace    |      14 | Confuse a nil prevote with a block prevote   | `VoteOrder`        |
-| RecoveryQuorumTrace  |      24 | Save every signature after reaching quorum   | `QuorumOrder`      |
-| RecoveryRoundsTrace  |      29 | Lose the lock at the change of round         | `RoundOrder`       |
-| RecoveryFreshTrace   |      34 | Discard an earlier decision on a new round   | `FreshOrder`       |
-| RecoveryConfirmTrace |      18 | Substitute a later prevote for the precommit | `ConfirmOrder`     |
-| PeerHeadTrace        |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
-| PeerPoolTrace        |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
-| ResubmitTrace        |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
-| ThreeLanderTrace     |      19 | Emit the original parent after an overlap    | `ThreeOrder`       |
-| ReferenceTrace       |      17 | Rebuild a usable job after a gas failure     | `ReferenceOrder`   |
-| CollectionTrace      |      14 | Carry the wait into a new generation         | `CollectionOrder`  |
-| RunnerLoopTrace      |      12 | Start the retry delay before the timeout     | `LoopOrder`        |
-| RemoteArchiveTrace   |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
-| ChargeTrace          |       6 | Count a held vote in the successor           | `ChargeOrder`      |
-| DeliveryTrace        |       6 | Keep the departing key's consecutive miss    | `DeliveryOrder`    |
-| ProposerTrace        |       6 | Count a rejection as a signed prevote        | `OfferOrder`       |
-| PeerGapTrace         |       5 | Keep the departed peer's block               | `GapSafety`        |
-| RetiredTrace         |       5 | Initialize the skipped signing domain        | `RetiredOrder`     |
-| WithdrawalTrace      |       7 | Advance the execution ID on a failed retry   | `WithdrawalOrder`  |
-| OverlapTrustTrace    |      15 | Lose the first failed receipt on retry       | `OverlapOrder`     |
-| ProofSuccessTrace    |      13 | Reuse the expired host task                  | `SuccessOrder`     |
-| HostRestartTrace     |      10 | Keep a task across an in-memory restart      | `HostOrder`        |
-| SameBlockTrace       |      17 | Advance the L1 pin inside one block          | `BlockOrder`       |
-| PendingTrace         |      11 | Keep an obsolete job through the next poll   | `PendingOrder`     |
-| LiveSwitchTrace      |       8 | Trust the landing before finality            | `HandoffOrder`     |
-| UnzenStartTrace      |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
+| Module                | Changes | Example                                      | Expected invariant |
+| --------------------- | ------: | -------------------------------------------- | ------------------ |
+| AnchorRpcTrace        |       4 | Save the new height in FinalizeBlock         | `Durable`          |
+| ResumeChainTrace      |       4 | Release finality before the replay completes | `ResumeOrder`      |
+| SnapshotArchiveTrace  |       6 | Execute the repeated prefix again            | `ProbeOrder`       |
+| RejoinTrace           |       6 | Start the signer before a successful open    | `HistorySafe`      |
+| PersistenceTrace      |       7 | Commit twice on saved response replay        | `PersistenceOrder` |
+| PromotionTrace        |       7 | Treat the key signal as an immediate restart | `PromotionOrder`   |
+| WalTrace              |       7 | Drop the saved precommit before enqueueing   | `RequestOrder`     |
+| KeyRetryTrace         |       8 | Reuse an extension after restart             | `RetryOrder`       |
+| CutoverTrace          |       6 | Confirm the vote without a successor         | `HistorySafe`      |
+| RolloutTrace          |       5 | Apply the stop to the candidate's timestamp  | `Preserved`        |
+| HandoverDelayTrace    |       4 | Charge a key outside the signing set         | `DelaySafety`      |
+| PrunedPeerTrace       |       6 | Apply a block before its successor           | `Safety`           |
+| PrunedJoinTrace       |       5 | Report the peer's retention floor locally    | `JoinOrder`        |
+| InterruptedTrace      |       4 | Count votes before replay                    | `ResumeOrder`      |
+| ProofServiceTrace     |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
+| ProofPairTrace        |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
+| ReorgTrace            |      11 | Restore a different fee bid                  | `ReorgOrder`       |
+| LanderReorgTrace      |      15 | Charge B for a transaction lost with A       | `LanderOrder`      |
+| SnapshotReorgTrace    |      10 | Keep a checkpoint from an interrupted read   | `ScanOrder`        |
+| FinalReorgTrace       |      10 | Confirm a delayed landing at B1              | `ViewOrder`        |
+| RecoveryReorgTrace    |      18 | Reverse recovery and a same-block key update | `ForkOrder`        |
+| RecoveryNodeTrace     |      14 | Delay a retry while catching up              | `NodeOrder`        |
+| RecoveryLagTrace      |      10 | Refuse a home before reaching its recovery   | `LagOrder`         |
+| RecoveryVoteTrace     |      14 | Confuse a nil prevote with a block prevote   | `VoteOrder`        |
+| RecoveryQuorumTrace   |      24 | Save every signature after reaching quorum   | `QuorumOrder`      |
+| RecoveryRoundsTrace   |      29 | Lose the lock at the change of round         | `RoundOrder`       |
+| RecoveryFreshTrace    |      34 | Discard an earlier decision on a new round   | `FreshOrder`       |
+| RecoveryConfirmTrace  |      18 | Substitute a later prevote for the precommit | `ConfirmOrder`     |
+| RecoveryRolloverTrace |      27 | Reject a candidate exactly at the minimum    | `RolloverOrder`    |
+| PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
+| PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
+| ResubmitTrace         |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
+| ThreeLanderTrace      |      19 | Emit the original parent after an overlap    | `ThreeOrder`       |
+| ReferenceTrace        |      17 | Rebuild a usable job after a gas failure     | `ReferenceOrder`   |
+| CollectionTrace       |      14 | Carry the wait into a new generation         | `CollectionOrder`  |
+| RunnerLoopTrace       |      12 | Start the retry delay before the timeout     | `LoopOrder`        |
+| RemoteArchiveTrace    |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
+| ChargeTrace           |       6 | Count a held vote in the successor           | `ChargeOrder`      |
+| DeliveryTrace         |       6 | Keep the departing key's consecutive miss    | `DeliveryOrder`    |
+| ProposerTrace         |       6 | Count a rejection as a signed prevote        | `OfferOrder`       |
+| PeerGapTrace          |       5 | Keep the departed peer's block               | `GapSafety`        |
+| RetiredTrace          |       5 | Initialize the skipped signing domain        | `RetiredOrder`     |
+| WithdrawalTrace       |       7 | Advance the execution ID on a failed retry   | `WithdrawalOrder`  |
+| OverlapTrustTrace     |      15 | Lose the first failed receipt on retry       | `OverlapOrder`     |
+| ProofSuccessTrace     |      13 | Reuse the expired host task                  | `SuccessOrder`     |
+| HostRestartTrace      |      10 | Keep a task across an in-memory restart      | `HostOrder`        |
+| SameBlockTrace        |      17 | Advance the L1 pin inside one block          | `BlockOrder`       |
+| PendingTrace          |      11 | Keep an obsolete job through the next poll   | `PendingOrder`     |
+| LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
+| UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 518 changes exercise 49 projections. The 51 baseline runs include
+These 545 changes exercise 50 projections. The 52 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 113 additional progress checks. Twenty-eight remove weak fairness
-across 26 trace modules, including both replay policies. The other 85 keep
+There are 121 additional progress checks. Twenty-nine remove weak fairness
+across 27 trace modules, including both replay policies. The other 92 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -818,6 +850,8 @@ omit the rebuild, prevotes, decision, second round change, last parts,
 last poll or G1 commit.
 Five successor probes stop proposal creation, assembly, relay, saving
 the child or reopening the stores.
+Seven probes stop the new generation during restore, proposal, prevote
+completion, partial or full precommit delivery, finalization or commit.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

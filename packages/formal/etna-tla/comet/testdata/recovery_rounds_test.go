@@ -22,7 +22,7 @@ func (n *recoveryPeer) queueProposal(pol int32) []msgInfo {
 	p := n.Proposal
 	require.NotNil(t, p)
 	require.NoError(t, p.ValidateBasic())
-	require.Equal(t, int64(6), p.Height)
+	require.Equal(t, n.Height, p.Height)
 	require.Equal(t, n.Round, p.Round)
 	require.Equal(t, pol, p.POLRound)
 	require.True(t, n.key.Key.PubKey.VerifySignature(types.ProposalSignBytes(n.state.ChainID, p.ToProto()), p.Signature))
@@ -166,7 +166,7 @@ func (r *recoveryRoundTrace) relay(t *testing.T, kind cmtproto.SignedMsgType) {
 			}
 			n.deliver(v)
 			require.Equal(t, v, set.GetByAddress(v.ValidatorAddress))
-			if n.Height != 6 {
+			if n.Height != n.contested {
 				break
 			}
 		}
@@ -186,9 +186,9 @@ func (r *recoveryRoundTrace) relay(t *testing.T, kind cmtproto.SignedMsgType) {
 			}
 			require.Equal(t, majority, n.precommit != nil)
 		} else {
-			require.Equal(t, majority, n.stored().LastBlockHeight == 6)
+			require.Equal(t, majority, n.stored().LastBlockHeight == n.contested)
 			if majority {
-				seen := n.blockStore.LoadSeenCommit(6)
+				seen := n.blockStore.LoadSeenCommit(n.contested)
 				require.Equal(t, set.MakeExtendedCommit(n.state.ConsensusParams.ABCI).ToCommit().ToProto(), seen.ToProto())
 			}
 		}
@@ -218,6 +218,7 @@ func (r *recoveryRoundTrace) prevoteZero(t *testing.T) {
 	t.Helper()
 	a, b, c := r.peers[0], r.peers[1], r.peers[2]
 	// A and C see X. B reaches the scheduled proposal timeout first.
+	require.Equal(t, a.contested, a.Height)
 	a.app.step(t, a.State, "", nil)
 	for _, msg := range a.queueProposal(-1) {
 		c.handleMsg(msg)

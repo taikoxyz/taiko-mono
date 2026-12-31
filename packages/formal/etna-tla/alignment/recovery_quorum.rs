@@ -2,22 +2,39 @@
 use super::*;
 use crate::{
     AppState,
+    config::SwitchConfig,
+    fallback::getFallbackKeysCall,
     server::{AbciHandler, ServerError, serve_with},
-    test_utils::{commit_info, init_chain_request, test_key},
+    test_utils::{commit_info, fallback_list, init_chain_request, serve_fallback_keys, test_key},
 };
+use alloy_sol_types::SolCall;
 use etna_core::comet::validators::Validators;
-use std::{fs, time::Duration};
+use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc, time::Duration};
 use tendermint::block::BlockIdFlag;
 use tokio::{process::Command, task::JoinSet, time::timeout};
 
-async fn prefix(fx: &Fixture, root: &Path, profile: u64) -> Node {
+// The original G0 replay starts at zero. For the rollover comparison place
+// the same ballot at 129 so the replacement generation starts at 127.
+const SWITCH: u64 = 123;
+const G0_MINIMUM: u64 = 4_000_000_004;
+
+async fn prefix(
+    fx: &Fixture,
+    root: &Path,
+    profile: u64,
+    history: Option<&snapshot::History>,
+) -> Node {
+    let start = fx.genesis.genesis_height;
     let store = Store::new(root.to_path_buf());
     let mut app = App::new(fx.l1(), fx.engine(), fx.params.clone(), store, test_options()).unwrap();
     init_chain(&mut app, fx.request.clone()).await.unwrap();
+    if let Some(config) = &fx.params.switch {
+        app.l1().state().etna_fork_time = Some((fx.params.inbox, config.fork_timestamp));
+    }
     for _ in 0..3 {
         step(&mut app).await;
     }
-    // The snapshot at 4 sets the committee for 6. Only A signs 4 and 5.
+    // The snapshot at S+4 sets the committee for S+6. Only A signs S+4 and S+5.
     let powers = match profile {
         1 => [1, 1, 1],
         2 => [1, 2, 3],
@@ -27,29 +44,50 @@ async fn prefix(fx: &Fixture, root: &Path, profile: u64) -> Node {
     let mut members =
         vec![(test_key(1), powers[0]), (test_key(2), powers[1]), (test_key(3), powers[2])];
     members.sort();
-    let checkpoint = InboxStorage { min_total_stake: U256::from(1), ..landed(&app, fx, 1) };
-    advance(app.l1(), fx, 66, &checkpoint, None);
-    for h in 4..=5 {
+    if let Some(samples) = history {
+        for (&h, sample) in samples {
+            assert_eq!(sample.success, 1);
+            assert_eq!(sample.full, if h < 128 { 124 } else { 128 });
+            let stake = if h < 128 { G0_MINIMUM - 4 } else { G0_MINIMUM - 1 };
+            assert_eq!(sample.words.total_stake, U256::from(stake));
+            recovery_rollover::check_records(&sample.words, &members);
+        }
+    }
+    let checkpoint = InboxStorage { min_total_stake: U256::from(1), ..landed(&app, fx, start + 1) };
+    insert(app.l1(), fx, 66, &checkpoint, start, None);
+    app.l1().set_finalized(66);
+    for h in start + 4..=start + 5 {
         let before = app.state().unwrap().next_validators.clone();
-        let env = hand_envelope(&app, (h == 4).then(|| fx.anchor_witness(app.l1(), 66)));
-        app.engine().set_staking_words(
-            env.block.header.hash_slow(),
-            app.params.staking,
-            &signers::snapshot(h, powers.iter().sum(), &members),
-        );
+        let env = hand_envelope(&app, (h == start + 4).then(|| fx.anchor_witness(app.l1(), 66)));
+        let words;
+        let snapshot = if let Some(samples) = history {
+            &samples[&h].words
+        } else {
+            words = signers::snapshot(h, powers.iter().sum(), &members);
+            &words
+        };
+        let el = env.block.header.hash_slow();
+        app.engine().set_staking_words(el, app.params.staking, snapshot);
         let mut p = process_req(&app, h, bft_time(&app), vec![env.encode()]);
         p.proposed_last_commit =
             Some(commit_info(&fx.fallback_keys.validator_set(), &[BlockIdFlag::Commit]));
         assert_eq!(process(&mut app, p.clone()).await, response::ProcessProposal::Accept);
+        let first = app.engine().state().calls.len();
         let delta = finalize::updates_of(&decide(&mut app, &p).await);
+        if history.is_some() {
+            recovery_rollover::check_reads(&app, first, el, true);
+        }
         snapshot::check_updates(&before, &members, &delta);
     }
-    assert_eq!(app.store.load_at(4).unwrap().unwrap().next_validators, members);
+    assert_eq!(app.store.load_at(start + 4).unwrap().unwrap().next_validators, members);
     assert_eq!(app.state().unwrap().next_validators, members);
-    poll(&mut app, false, 1).await;
+    poll(&mut app, false, start + 1).await;
     assert!(app.trust.is_ready());
-    let landed = InboxStorage { min_total_stake: U256::from(1), ..landed(&app, fx, 3) };
-    advance(app.l1(), fx, 68, &landed, None);
+    let minimum = if history.is_some() { G0_MINIMUM } else { 1 };
+    let landed =
+        InboxStorage { min_total_stake: U256::from(minimum), ..landed(&app, fx, start + 3) };
+    insert(app.l1(), fx, 68, &landed, start + 1, None);
+    app.l1().set_finalized(68);
     app
 }
 
@@ -78,6 +116,16 @@ pub(super) fn snapshot_at(app: &Node, height: u64, el: B256) {
     );
 }
 
+// G0 has already chosen its H+1 signers. At 129 the new anchored minimum
+// exceeds the actual stored stake by one, queuing A alone for H+2.
+fn last_snapshot(app: &Node, el: B256, history: Option<&snapshot::History>) {
+    if let Some(samples) = history {
+        app.engine().set_staking_words(el, app.params.staking, &samples[&129].words);
+    } else {
+        snapshot_at(app, 6, el);
+    }
+}
+
 // Echo schedules the finalized view and the next worker read independently.
 // No wall-clock polling or launcher timing enters this comparison.
 struct Peer {
@@ -91,15 +139,27 @@ struct Peer {
     accepted: Option<(B256, B256)>,
     expect_cold: bool,
     finalized_cold: bool,
+    history: Option<Arc<snapshot::History>>,
     child: Option<recovery_confirm::Child>,
 }
 
 fn child(app: &Node, fx: &Fixture, generation: u64, branch: Option<u8>) -> RawL1Header {
-    let facts = InboxStorage { min_total_stake: U256::from(1), ..landed(app, fx, 3) };
-    let mut words = facts.slots();
-    words.push((inbox::landing_record_slots(3)[0], U256::from(1)));
+    let start = fx.genesis.genesis_height;
+    let checkpoint = start + 3;
+    let minimum = match (start, generation) {
+        (SWITCH, 1) => recovery_rollover::MINIMUM,
+        (SWITCH, 0) => G0_MINIMUM,
+        _ => 1,
+    };
+    let mut facts =
+        InboxStorage { min_total_stake: U256::from(minimum), ..landed(app, fx, checkpoint) };
     if generation == 1 {
-        generation::mark_recovery(&mut words, 3, 69, fx.fallback_keys.hash());
+        facts.fallback_keys_hash = fx.fallback_keys.hash();
+    }
+    let mut words = facts.slots();
+    words.push((inbox::landing_record_slots(checkpoint)[0], U256::from(start + 1)));
+    if generation == 1 {
+        generation::mark_recovery(&mut words, checkpoint, 69, fx.fallback_keys.hash());
     }
     let mut header = l1_header(69, Fixture::l1_timestamp(69));
     if let Some(tag) = branch {
@@ -117,9 +177,10 @@ async fn view(app: &Node, fx: &Fixture, child: &RawL1Header) -> [u64; 4] {
     // Siblings carrying the same generation can also have identical state roots.
     assert_eq!(latest.hash, child.hash());
     let confirmed = fx.anchor_state(app.l1(), pin);
-    let cut = app.store.load_at(3).unwrap().unwrap();
+    let checkpoint = fx.genesis.genesis_height + 3;
+    let cut = app.store.load_at(checkpoint).unwrap().unwrap();
     for anchor in [&latest, &confirmed] {
-        assert_eq!(anchor.inbox.last_checkpoint_height, 3);
+        assert_eq!(anchor.inbox.last_checkpoint_height, checkpoint);
         assert_eq!(anchor.inbox.last_checkpoint_hash, cut.parent.hash);
     }
     let pending = match app.own_anchor(69).await {
@@ -139,7 +200,7 @@ async fn sibling(app: &mut Node, fx: &Fixture, [old, new]: [u64; 2], stage: usiz
         0 => {
             let a = child(app, fx, old, Some(1));
             let first = view(app, fx, &a).await;
-            poll(app, false, 3).await;
+            poll(app, false, fx.genesis.genesis_height + 3).await;
             assert!(app.trust.is_ready());
             first
         }
@@ -169,6 +230,9 @@ async fn sibling(app: &mut Node, fx: &Fixture, [old, new]: [u64; 2], stage: usiz
 impl AbciHandler for Peer {
     async fn handle_request(&mut self, req: Request) -> Result<Response, AbciError> {
         let app = &mut self.app;
+        let start = self.fx.genesis.genesis_height;
+        let height = start + 6;
+        let checkpoint = start + 3;
         if let Some(child) = &mut self.child {
             let header = matches!(&req, Request::Echo(e) if e.message == "header");
             if header ||
@@ -178,7 +242,7 @@ impl AbciHandler for Peer {
                         Request::ProcessProposal(_) |
                         Request::FinalizeBlock(_) |
                         Request::Commit
-                ) && app.state().unwrap().last_height == 6)
+                ) && app.state().unwrap().last_height == height)
             {
                 return child.handle(app, &self.fx, req).await;
             }
@@ -189,7 +253,7 @@ impl AbciHandler for Peer {
                     "sample" => {
                         let disk = app.store.load().unwrap().unwrap();
                         assert_eq!(app.state(), Some(&disk));
-                        assert!(matches!(disk.last_height, 5 | 6));
+                        assert!((height - 1..=height).contains(&disk.last_height));
                         assert!(app.store.fatal_evidence().unwrap().is_none());
                         let reason = app.halt.as_deref();
                         assert!(matches!(
@@ -200,7 +264,7 @@ impl AbciHandler for Peer {
                             reason == Some("superseded"),
                             reason == Some("placeholder_proposal"),
                             self.finalized_cold,
-                            disk.last_height == 6
+                            disk.last_height == height
                         ])
                         .to_string();
                         return Ok(Response::Echo(response::Echo { message }));
@@ -238,8 +302,11 @@ impl AbciHandler for Peer {
                         assert_eq!(app.state(), Some(&old));
                         check_old_head(app, &old);
                         let prior = app.trust.target.clone().unwrap();
-                        let previous =
-                            if self.branches.is_some() { (68, 3, 0) } else { (66, 1, 0) };
+                        let previous = if self.branches.is_some() {
+                            (68, checkpoint, 0)
+                        } else {
+                            (66, start + 1, 0)
+                        };
                         assert_eq!((prior.l1_number, prior.height, prior.generation), previous);
                         let pin = app.l1().state().finalized;
                         if matches!(self.branches, Some([_, 0])) {
@@ -270,7 +337,7 @@ impl AbciHandler for Peer {
                             result?;
                         } else {
                             assert_eq!(pin, 68);
-                            poll(app, false, 3).await;
+                            poll(app, false, checkpoint).await;
                         }
                         assert!(app.trust.is_ready());
                         assert_eq!(app.trust.target.as_ref().unwrap().generation, 0);
@@ -281,7 +348,7 @@ impl AbciHandler for Peer {
                 Ok(Response::Echo(response::Echo { message: message.into() }))
             }
             Request::ProcessProposal(p) => {
-                assert_eq!(p.height.value(), 6);
+                assert_eq!(p.height.value(), height);
                 let pin = self.proposal_pins.pop_front().expect("extra ProcessProposal");
                 assert_eq!(app.l1().state().finalized, pin.finalized);
                 assert_eq!(self.split_views, pin.commands);
@@ -321,10 +388,10 @@ impl AbciHandler for Peer {
                 };
                 assert_eq!(block.anchor.number, anchor);
                 assert_eq!(block.anchor.inbox.recovery_generation, 0);
-                assert_eq!(block.anchor.inbox.last_checkpoint_height, 3);
+                assert_eq!(block.anchor.inbox.last_checkpoint_height, checkpoint);
                 assert_eq!(
                     block.anchor.inbox.last_checkpoint_hash,
-                    app.store.load_at(3).unwrap().unwrap().parent.hash
+                    app.store.load_at(checkpoint).unwrap().unwrap().parent.hash
                 );
                 let el = block.block.header.hash_slow();
                 let block_id = (B256::from_slice(hash.as_bytes()), el);
@@ -348,11 +415,11 @@ impl AbciHandler for Peer {
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(submitted, [el]);
-                snapshot_at(app, 6, el);
+                last_snapshot(app, el, self.history.as_deref());
                 Ok(reply)
             }
             Request::FinalizeBlock(p) => {
-                assert_eq!(p.height.value(), 6);
+                assert_eq!(p.height.value(), height);
                 assert_eq!(p.txs.len(), 1);
                 let env = crate::envelope::EtnaEnvelope::decode(&p.txs[0]).unwrap();
                 let payload = env.block.header.hash_slow();
@@ -363,7 +430,7 @@ impl AbciHandler for Peer {
                     // on B and C without calling ProcessProposal for Y.
                     let id = B256::from_slice(p.hash.as_bytes());
                     assert_ne!(self.accepted.unwrap().0, id);
-                    snapshot_at(app, 6, payload);
+                    last_snapshot(app, payload, self.history.as_deref());
                     self.accepted = Some((id, payload));
                 }
                 let (id, el) = self.accepted.unwrap();
@@ -383,18 +450,36 @@ impl AbciHandler for Peer {
                 assert_eq!(calls, &expected[usize::from(!cold)..]);
                 self.finalized_cold = cold;
                 let Response::FinalizeBlock(ref result) = reply else { unreachable!() };
-                assert!(result.validator_updates.is_empty());
+                if self.history.is_some() {
+                    recovery_rollover::check_reads(app, before, el, false);
+                    let expected = [(test_key(1), 1)];
+                    let after = app.pending.as_ref().unwrap().signers.after;
+                    assert_eq!(after.total_stake, Some(U256::from(G0_MINIMUM - 1)));
+                    assert_eq!(after.min_total_stake, Some(U256::from(G0_MINIMUM)));
+                    assert_eq!(
+                        after.fallback_reason,
+                        Some(crate::store::FallbackReason::BelowMinTotalStake)
+                    );
+                    snapshot::check_updates(
+                        &app.state().unwrap().next_validators,
+                        &expected,
+                        &finalize::updates_of(result),
+                    );
+                    assert_eq!(app.pending.as_ref().unwrap().next_validators, expected);
+                } else {
+                    assert!(result.validator_updates.is_empty());
+                }
                 assert_eq!(result.app_hash.as_bytes(), el.as_slice());
-                assert_eq!(app.store.load().unwrap().unwrap().last_height, 5);
+                assert_eq!(app.store.load().unwrap().unwrap().last_height, height - 1);
                 Ok(reply)
             }
             Request::Commit => {
                 let result = app.handle(req).await?;
                 let disk = app.store.load().unwrap().unwrap();
                 assert_eq!(app.state(), Some(&disk));
-                assert_eq!((disk.last_height, disk.generation), (6, 0));
+                assert_eq!((disk.last_height, disk.generation), (height, 0));
                 assert_eq!((disk.last_comet_hash, disk.parent.hash), self.accepted.unwrap());
-                assert_eq!(app.engine().state().chain[&6].hash_slow(), disk.parent.hash);
+                assert_eq!(app.engine().state().chain[&height].hash_slow(), disk.parent.hash);
                 Ok(result)
             }
             Request::PrepareProposal(_) | Request::Flush => app.handle(req).await,
@@ -414,7 +499,9 @@ fn check_old_head(app: &Node, old: &AppState) {
 fn sample_fresh(nodes: &[Node], stores: &[Store]) -> [u64; 5] {
     assert_eq!(nodes.len(), 3);
     let common = nodes[0].state().unwrap();
-    let mut row = [common.last_height + 39, 0, 0, 0, 0];
+    let checkpoint = common.start_height();
+    // Preserve the labels 42/43 used by both existing G0 projections.
+    let mut row = [common.last_height - checkpoint + 42, 0, 0, 0, 0];
     for (i, app) in nodes.iter().enumerate() {
         assert_eq!(app.state(), Some(common));
         assert_eq!(app.store.load().unwrap().as_ref(), Some(common));
@@ -428,17 +515,23 @@ fn sample_fresh(nodes: &[Node], stores: &[Store]) -> [u64; 5] {
         }
         let el = app.engine().state();
         let (h, head) = el.chain.last_key_value().unwrap();
-        if *h == 4 {
+        if *h == checkpoint + 1 {
             let next = app.pending.as_ref().unwrap_or(common);
-            assert_eq!((next.generation, next.last_height), (1, 4));
+            assert_eq!((next.generation, next.last_height), (1, checkpoint + 1));
             assert_eq!(head.hash_slow(), next.parent.hash);
-            assert_eq!(head.parent_hash, stores[i].load_at(3).unwrap().unwrap().parent.hash);
-            assert_ne!(next.parent.hash, stores[i].load_at(4).unwrap().unwrap().parent.hash);
+            assert_eq!(
+                head.parent_hash,
+                stores[i].load_at(checkpoint).unwrap().unwrap().parent.hash
+            );
+            assert_ne!(
+                next.parent.hash,
+                stores[i].load_at(checkpoint + 1).unwrap().unwrap().parent.hash
+            );
             row[3] |= bit;
         } else {
             let old = stores[i].load().unwrap().unwrap();
             assert_eq!((*h, head.hash_slow()), (old.last_height, old.parent.hash));
-            if *h == 6 {
+            if *h == checkpoint + 3 {
                 row[2] |= bit;
             }
         }
@@ -448,39 +541,63 @@ fn sample_fresh(nodes: &[Node], stores: &[Store]) -> [u64; 5] {
 
 async fn start_fresh(fx: &Fixture, old: &Store, root: &Path, l1: MockL1, el: MockEngine) -> Node {
     let target = Store::new(root.to_owned());
+    // Serve the new list by method only after G0 has stopped. Both the
+    // list and the fork time are read at the same finalized L1 hash.
+    l1.state().calls.clear();
+    serve_fallback_keys(&l1, fx.params.inbox, &fx.fallback_keys);
     let mut app = generation::boot(l1, el, fx.params.clone(), target).await;
-    let cut = old.load_at(3).unwrap().unwrap();
+    let pin = app.l1().state().headers[&69].hash();
+    let mut reads = 0;
+    for call in app.l1().calls() {
+        if let L1Call::CallAt { address, input, hash } = call &&
+            input.as_ref() == getFallbackKeysCall::SELECTOR
+        {
+            assert_eq!((address, hash), (fx.params.inbox, pin));
+            reads += 1;
+        }
+    }
+    assert!(reads > 0);
+    let checkpoint = fx.genesis.genesis_height + 3;
+    let cut = old.load_at(checkpoint).unwrap().unwrap();
     let state = app.state().unwrap();
-    assert_eq!((state.generation, state.last_height, state.start_height()), (1, 3, 3));
+    assert_eq!(
+        (state.generation, state.last_height, state.start_height()),
+        (1, checkpoint, checkpoint)
+    );
     assert_ne!(state.chain_id, cut.chain_id);
     assert_eq!(state.last_comet_hash, B256::ZERO);
     assert_eq!(state.parent.hash, cut.parent.hash);
     assert_eq!(state.next_validators, fx.fallback_keys.validator_set());
     let retained = state.recovery.as_ref().unwrap();
-    assert_eq!((retained.generation, retained.height, retained.l1_number), (1, 3, 69));
+    assert_eq!((retained.generation, retained.height, retained.l1_number), (1, checkpoint, 69));
     assert_eq!((retained.el_hash, retained.comet_hash), (cut.parent.hash, cut.last_comet_hash));
-    let doc = app.store.load_original_genesis().unwrap().unwrap();
-    assert_eq!(doc.initial_height, "4");
+    let doc = generation::published(&app);
+    assert_eq!(doc.initial_height, (checkpoint + 1).to_string());
     assert_eq!(doc.chain_id, state.chain_id);
     let init = init_chain(&mut app, init_chain_request(&doc)).await.unwrap();
-    assert_eq!(init.app_hash.as_bytes(), cut.parent.hash.as_slice());
+    recovery_rollover::check_init(&init, cut.parent.hash);
     check_old_head(&app, &old.load().unwrap().unwrap());
     app
+}
+
+async fn match_fresh(nodes: &mut [Node], stores: &[Store]) -> [[u64; 5]; 2] {
+    let installed = sample_fresh(nodes, stores);
+    for (i, app) in nodes.iter_mut().enumerate() {
+        let checkpoint = app.state().unwrap().start_height();
+        read_record(app, false, checkpoint, 69).await.unwrap();
+        let target = app.trust.target.as_ref().unwrap();
+        let cut = stores[i].load_at(checkpoint).unwrap().unwrap();
+        assert_eq!((target.generation, target.l1_number, target.height), (1, 69, checkpoint));
+        assert_eq!(target.l1_hash, app.l1().state().headers[&69].hash());
+        assert_eq!((target.hash, target.comet_hash), (cut.parent.hash, Some(cut.last_comet_hash)));
+    }
+    [installed, sample_fresh(nodes, stores)]
 }
 
 // The decision at the first G1 height is an input here. Drive one real
 // proposal through all three ABCI apps without simulating a second signer set.
 async fn follow_fresh(nodes: &mut [Node], stores: &[Store]) -> [[u64; 5]; 4] {
-    let installed = sample_fresh(nodes, stores);
-    for (i, app) in nodes.iter_mut().enumerate() {
-        read_record(app, false, 3, 69).await.unwrap();
-        let target = app.trust.target.as_ref().unwrap();
-        let cut = stores[i].load_at(3).unwrap().unwrap();
-        assert_eq!((target.generation, target.l1_number, target.height), (1, 69, 3));
-        assert_eq!(target.l1_hash, app.l1().state().headers[&69].hash());
-        assert_eq!((target.hash, target.comet_hash), (cut.parent.hash, Some(cut.last_comet_hash)));
-    }
-    let matched = sample_fresh(nodes, stores);
+    let [installed, matched] = match_fresh(nodes, stores).await;
     let request = first_request(&mut nodes[0]).await;
     for node in &mut nodes[1..] {
         assert_eq!(process(node, request.clone()).await, response::ProcessProposal::Accept);
@@ -516,6 +633,56 @@ enum Exercise {
     Repropose(u64),
     Rebuild(u64),
     Confirm(u64, u64),
+    Rollover([u64; 4], Arc<snapshot::History>, Arc<snapshot::History>),
+}
+
+// Opening LevelDB for another read would itself rewrite the log. Compare
+// the exact files while the G0 homes remain closed for the duration of G1.
+fn old_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn collect(dir: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for item in fs::read_dir(dir).unwrap() {
+            let entry = item.unwrap();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                collect(&entry.path(), files);
+            } else {
+                assert!(kind.is_file());
+                files.insert(entry.path(), fs::read(entry.path()).unwrap());
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    for i in 0..3 {
+        let dir = root.join(format!("old-comet-{i}"));
+        collect(&root.join(i.to_string()), &mut files);
+        collect(&dir, &mut files);
+        for name in ["key", "state", "state.db/CURRENT", "blockstore.db/CURRENT"] {
+            assert!(!files[&dir.join(name)].is_empty());
+        }
+    }
+    files
+}
+
+// Read back both sides of each outstanding update before starting G1.
+fn old_signers(stdout: &str, stores: &[Store]) -> [u64; 4] {
+    let mut reports = stdout.lines().filter_map(|line| line.strip_prefix("ETNA-OLD "));
+    let mut values = [0; 4];
+    for (i, store) in stores.iter().enumerate() {
+        let [role, height, current, next, signed, round, step]: [u64; 7] =
+            serde_json::from_str(reports.next().unwrap()).unwrap();
+        let disk = store.load().unwrap().unwrap();
+        let parent = store.load_at(height - 1).unwrap().unwrap();
+        assert_eq!((role, height, signed), (1 << i, disk.last_height, 129));
+        assert_eq!(current, recovery_rollover::code(&parent));
+        assert_eq!(next, recovery_rollover::code(&disk));
+        values[i] = next;
+        if round == 2 {
+            assert_eq!(step, 2);
+            values[3] |= role;
+        }
+    }
+    assert!(reports.next().is_none());
+    values
 }
 
 async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) {
@@ -523,10 +690,10 @@ async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) 
         Exercise::Single(old) => {
             (old, "TestEtnaRecoveryQuorum", 8, 20, 13, 0, inputs[1..4] == [4; 3])
         }
-        Exercise::Repropose(old) => {
+        Exercise::Repropose(old) | Exercise::Rollover([old, 0, ..], ..) => {
             (Some(old), "TestEtnaRecoveryRounds", 11, 25, 21, inputs[5], inputs[1..4] == [5; 3])
         }
-        Exercise::Rebuild(old) => {
+        Exercise::Rebuild(old) | Exercise::Rollover([old, ..], ..) => {
             (Some(old), "TestEtnaRecoveryFresh", 14, 36, 24, inputs[3], inputs[1] == 0)
         }
         Exercise::Confirm(old, _) => {
@@ -537,26 +704,39 @@ async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) 
     let arrival = if let Exercise::Confirm(_, at) = exercise { Some(at) } else { None };
     let fresh_l1 = arrival.map(|_| successor::fresh_pin(1));
     let multi = !matches!(exercise, Exercise::Single(_));
-    let repeat = matches!(exercise, Exercise::Repropose(_));
+    let repeat = matches!(exercise, Exercise::Repropose(_) | Exercise::Rollover([_, 0, ..], ..));
+    let history = match &exercise {
+        Exercise::Rollover(_, prior, _) => Some(prior.clone()),
+        _ => None,
+    };
+    let rollover = history.is_some();
+    let start = fx.genesis.genesis_height;
+    assert_eq!(start, if rollover { SWITCH } else { 0 });
     assert_eq!(inputs.len(), if repeat { 6 } else { 5 });
     assert_eq!(inputs[0] == 3, multi);
     let plan = &inputs[..5];
     let branches = orphan.map(|old| [old, u64::from(!stable)]);
     let mut nodes = Vec::new();
     for i in 0..3 {
-        nodes.push(prefix(fx, &root.join(i.to_string()), plan[0]).await);
+        nodes.push(prefix(fx, &root.join(i.to_string()), plan[0], history.as_deref()).await);
     }
     let a = &nodes[0];
     let parent = a.state().unwrap();
-    let current = a.store.load_at(4).unwrap().unwrap();
+    let current = a.store.load_at(start + 4).unwrap().unwrap();
     assert_eq!(
-        a.store.load_at(3).unwrap().unwrap().next_validators,
+        a.store.load_at(start + 3).unwrap().unwrap().next_validators,
         fx.fallback_keys.validator_set()
     );
+    // The G0 checkpoint and stores have already been created with A alone
+    // in the original generation record. Only G1 names A,B,C.
+    let mut selected = fx.clone();
+    if rollover {
+        selected.fallback_keys = fallback_list(&[1, 2, 3]);
+    }
     let ports = [AbciPort::reserve(), AbciPort::reserve(), AbciPort::reserve()];
     let sockets = ports.each_ref().map(AbciPort::address);
     let case = json!({
-        "confirmAfter": after, "arrival": arrival,
+        "confirmAfter": after, "arrival": arrival, "rollover": rollover,
         "plan": plan, "replace": branches.is_some(), "sockets": sockets, "chain": fx.request.chain_id.to_string(),
         "parentHash": parent.parent.hash.as_slice(), "parentID": parent.last_comet_hash.as_slice(),
         "time": bft_time(a), "current": Validators::from_members(&current.next_validators).unwrap().hash().as_bytes(),
@@ -570,7 +750,7 @@ async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) 
     let mut backends = vec![];
     for (i, (app, port)) in nodes.into_iter().zip(ports).enumerate() {
         assert_eq!(app.state(), Some(&parent));
-        assert_eq!(app.store.load_at(4).unwrap().as_ref(), Some(&current));
+        assert_eq!(app.store.load_at(start + 4).unwrap().as_ref(), Some(&current));
         stores.push(app.store.clone());
         backends.push((app.l1.clone(), app.engine.clone()));
         let marker = root.join(format!("halt-{i}"));
@@ -612,7 +792,8 @@ async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) 
         };
         let peer = Peer {
             app,
-            fx: fx.clone(),
+            fx: selected.clone(),
+            history: history.clone(),
             proposal_pins: proposal_pins.into(),
             branches,
             split_views: multi.then_some(0),
@@ -700,7 +881,7 @@ async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) 
         } else {
             handshake::check_persisted_halt(fx, store, SUPERSEDED).await
         };
-        if let Some(disk) = store.load_at(6).unwrap() {
+        if let Some(disk) = store.load_at(start + 6).unwrap() {
             applied |= 1 << i;
             assert_eq!(first.get_or_insert_with(|| disk.clone()), &disk);
             if arrival.is_some() {
@@ -718,17 +899,37 @@ async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) 
     assert_eq!(last[applied_col], applied);
     let mut trace: Vec<_> = rows.iter().map(|row| [row.as_slice(), &[0; 5]].concat()).collect();
     if !stable {
+        let retained = rollover.then(|| old_files(root));
         let mut fresh = Vec::new();
         for (i, (source, engine)) in backends.into_iter().enumerate() {
             let l1 = MockL1::default();
             *l1.state() = std::mem::take(&mut *source.state());
             let dir = root.join(format!("fresh-{i}"));
-            fresh.push(start_fresh(fx, &stores[i], &dir, l1, engine.reopen()).await);
+            fresh.push(start_fresh(&selected, &stores[i], &dir, l1, engine.reopen()).await);
         }
-        for extra in follow_fresh(&mut fresh, &stores).await {
+        let mut record = |extra: [u64; 5]| {
             let mut row = last.clone();
             row[if repeat { 6 } else { 5 }] = trace.len() as u64 + 1;
             trace.push([row.as_slice(), &extra].concat());
+        };
+        if let Exercise::Rollover(key, _, samples) = exercise {
+            assert!(views.next().is_none());
+            let old = old_signers(&stdout, &stores);
+            let homes = match_fresh(&mut fresh, &stores).await;
+            for extra in homes {
+                record(extra);
+            }
+            let g1 =
+                recovery_rollover::run(&selected, root, fresh, &stores, key[2], key[3], samples)
+                    .await;
+            let observed: Vec<_> =
+                g1.iter().map(|row| [key.as_slice(), &[homes[1][2]], &old, row].concat()).collect();
+            assert!(old_files(root) == retained.unwrap(), "G1 changed a retained G0 home");
+            println!("ETNA {}", json!([trace, observed]));
+            return;
+        }
+        for extra in follow_fresh(&mut fresh, &stores).await {
+            record(extra);
         }
     }
     let mut suffix = stdout.lines().filter_map(|s| s.strip_prefix("ETNA-CONFIRM "));
@@ -745,6 +946,53 @@ async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) 
     }
     assert!(views.next().is_none());
     assert!(suffix.next().is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires the stock CometBFT test built by recovery_rollover.py"]
+async fn rollover() {
+    let mut spec = GenesisSpec { genesis_height: SWITCH, ..GenesisSpec::new(1) };
+    spec.params.unsettled_limit = 4;
+    let mut fx = Fixture::build(spec);
+    fx.params.switch = Some(SwitchConfig {
+        unzen_inbox: alloy_primitives::Address::with_last_byte(1),
+        fork_timestamp: fx.el_chain.last().unwrap().timestamp + 1,
+        signal_service_implementation: alloy_primitives::Address::with_last_byte(2),
+        staking_implementation: alloy_primitives::Address::with_last_byte(3),
+    });
+    let load = |file, range| {
+        snapshot::read_words(file, 0..=4, range)
+            .into_iter()
+            .map(|(m, samples)| (m, Arc::new(samples)))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let old_words = load("g0-words.json", 124..=129);
+    let new_words = load("g1-words.json", 127..=130);
+    let mut native = Vec::new();
+    for old in 0..=1 {
+        for branch in 0..=2 {
+            for mode in 0..=4 {
+                for cut in [0, 126, 127, 128, 129, 130] {
+                    native.push(vec![old, branch, mode, cut]);
+                }
+            }
+        }
+    }
+    for input in schedules(native) {
+        let key @ [old, branch, mode, cut]: [u64; 4] = input.try_into().unwrap();
+        assert!(old <= 1 && mode <= 4 && matches!(cut, 0 | 126..=130));
+        let plan: &[u64] = match branch {
+            0 => &[3, 0, 0, 1, 0, 2], // A still holds the original lock.
+            1 => &[3, 1, 8, 10, 2],   // Only B and C have the deciding block.
+            2 => &[3, 1, 8, 10, 0],   // A receives the parts before stopping.
+            _ => panic!("unknown branch"),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let exercise = Exercise::Rollover(key, old_words[&mode].clone(), new_words[&mode].clone());
+        timeout(Duration::from_secs(60), compare(&fx, dir.path(), plan, exercise))
+            .await
+            .expect("generation transition timeout");
+    }
 }
 
 async fn drive_rounds(cuts: &[u64]) {

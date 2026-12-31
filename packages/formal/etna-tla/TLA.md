@@ -2295,6 +2295,99 @@ supplies a recent finalized L1 anchor for the next real vote timestamps
 and retains checkpoint 42. It checks the parent seat read and the
 resulting header. The run ends before on-chain accounting or settlement.
 
+#### Who signs the first four blocks after recovery?
+
+Start with **`0 1 4 128`**. A stopped at 128 on G0. B and C committed 129. The three nodes recover from 126, commit two G1 blocks and restart.
+At that point they need **two different committees**. A and C sign 129.
+B and C sign 130. Both pairs have three units of voting power, so the
+total alone cannot tell whether the right keys signed.
+
+Use the [Forge prerequisites](#compare-settlement-and-recovery-with-solidity)
+as well as the Rust and Go dependencies for the previous comparison.
+
+```sh
+python3 alignment/recovery_rollover.py "$TLA2TOOLS_JAR" --traces
+```
+
+Read the [four rows](alignment/RecoveryRolloverTrace.tla) for that input.
+`saved` and `future` are CometBFT's validator sets for H + 1 and H + 2
+after committing H. `confirmed` identifies the precommits carried in H
+for its parent. It says nothing about L1 settlement.
+
+|   H | Proposer | Signs H | Saved for H + 1 | Future for H + 2 | Confirmed by H |
+| --: | :------- | :------ | :-------------- | :--------------- | :------------- |
+| 127 | C        | ABC     | ABC             | AC               | None           |
+| 128 | A        | ABC     | AC              | BC               | ABC            |
+| 129 | C        | AC      | BC              | BC               | ABC            |
+| 130 | C        | BC      | BC              | BC               | AC             |
+
+For `signers`, `saved` and `future` read A's power plus four times B's
+plus sixteen times C's. ABC is 21, AC is 33 and BC is 36. For votes
+and commits read mask bits 1, 2 and 4. At 130 the stores hold a seen
+commit from B and C (6). The run stops before a successor can confirm it.
+
+The [driver](alignment/recovery_rollover.py) varies four inputs.
+
+- `old` selects which L1 child at 69 disappears before finality, G0
+  or G1. In both cases a different child carrying G1 becomes final.
+- `branch` selects the [G0 history](alignment/recovery_quorum.rs).
+  In 0, A holds its round-zero lock and all three halt at 128. In 1,
+  A has prevoted again in round two while only B and C have committed
+  the round-one decision. In 2, A gets the missing parts and commits
+  it too. The driver matches every earlier observation through the
+  local checkpoint check against the round or fresh proposal model.
+  Label 42 there means the common checkpoint at 126 here. The new
+  comparison replaces the two supplied G1 decision and commit rows.
+- `mode` controls the seats in the [staking test](alignment/RolloverTrace.t.sol).
+  Mode 0 keeps fallback, 1 selects BC, 2 selects AC, 3 first selects
+  BC at 128 and 4 selects AC at 127 followed by BC at 128.
+- `cut` is 0 for continuous execution, 126 for a restart after
+  InitChain or 127 through 130 for a restart after that commit.
+  Each cut reopens the three apps, the CometBFT databases and FilePV.
+
+**Why use these heights?** The contract freezes the seats at block
+start. The [generation and epoch rules](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L185)
+require full stores on consecutive blocks here. Forge starts from
+the same contract state at 126 on both branches. On G1 it copies the
+seats at 127, then the fixture requests A's exit and restores B in
+mode 4. The next full store at 128 sees that change. Blocks 129 and
+130 update the snapshot height while retaining the records from 128.
+Each full store first affects [who signs two blocks later](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L194-L199).
+
+Each G1 pair has exactly the anchored minimum of 3,000,000,002 base
+units. The two extra units count toward the minimum even though they
+add no voting power. G0 at 129 is one unit below its own threshold.
+An old node that committed 129 has queued A alone for 131. A node
+still at 128 has queued powers 1, 1 and 2 for 130. Neither update
+belongs to the new generation.
+
+**What crosses the boundary?** The [Rust fixture](alignment/recovery_rollover.rs)
+checks the published genesis against the retained copy and checks
+that there is no separate trust root. The [Go fixture](comet/testdata/recovery_rollover_test.go)
+reads each publication, checks the [generation start](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L511-L515)
+and uses stock CometBFT v0.40.1 with a separate FilePV per generation.
+The first proposal has an empty LastBlockID and LastCommit. Its anchor
+provides the actual stake threshold. The synthetic parent holds the
+maximum uint256 until then. Both initial heights use the recovery keys.
+
+The fixture pauses one recipient with exactly two thirds of the power
+at each vote step. That recipient has no lock after the partial prevote
+and no decision after the partial precommit. After full delivery it
+checks the lock on all three nodes, then verifies their commits. Rust
+checks that forkchoice installs the new head before the app reads its
+snapshot. It compares the resulting validator updates with both CometBFT
+sets and checks that the closed G0 files remain byte-for-byte identical.
+
+**Limits.** The G0 CometBFT state at 128 is a fixture. G1 starts from
+the checked InitChain result. The test drives round zero with all
+eligible keys present. It schedules messages within CometBFT and calls
+the apps over local ABCI sockets.
+Mock L1 supplies the recovery record. The mock EL serves Forge's 258
+snapshot words at each selected hash. It does not execute the staking
+transactions in those payloads or prove their state roots. A cut is a
+coordinated clean reopen. The launcher, full network reactor, crash
+replay, remote signers and time to recovery are outside this comparison.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

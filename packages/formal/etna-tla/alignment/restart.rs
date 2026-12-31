@@ -9,6 +9,7 @@ mod handshake;
 mod parent;
 mod recovery_confirm;
 mod recovery_quorum;
+mod recovery_rollover;
 mod resume;
 mod storage;
 mod worker;
@@ -85,7 +86,7 @@ async fn reopen(
 }
 
 async fn poll(app: &mut Node, missing: bool, height: u64) {
-    let pin = if height == 3 { 68 } else { 66 };
+    let pin = if height == app.state().unwrap().genesis.genesis_height + 3 { 68 } else { 66 };
     read_record(app, missing, height, pin).await.unwrap();
     let target = app.trust.target.as_ref().unwrap();
     assert_eq!((target.height, target.l1_number), (height, pin));

@@ -118,7 +118,7 @@ pub(super) fn supply_start(fx: &Fixture, l1: &MockL1, engine: &MockEngine) {
     }
 }
 
-fn published(app: &Node) -> GenesisDoc {
+pub(super) fn published(app: &Node) -> GenesisDoc {
     let dir = app.store.start_dir();
     assert!(!dir.join(TRUST_ROOT_FILE).try_exists().unwrap());
     let raw = std::fs::read(dir.join(GENESIS_FILE)).expect("published generation genesis");

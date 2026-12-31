@@ -36,6 +36,7 @@ import recovery_reorg
 import recovery_confirm
 import recovery_fresh
 import recovery_rounds
+import recovery_rollover
 import recovery_vote
 import peer_pool
 import reorg
@@ -139,6 +140,7 @@ BASELINES = {
     "RecoveryRoundsTrace": (recovery_rounds.Row, recovery_rounds.index),
     "RecoveryFreshTrace": (recovery_fresh.Row, recovery_fresh.index),
     "RecoveryConfirmTrace": (recovery_confirm.Row, recovery_confirm.index),
+    "RecoveryRolloverTrace": (recovery_rollover.Row, recovery_rollover.index),
     "RecoveryVoteTrace": (recovery_vote.Row, recovery_vote.index),
     "FinalReorgTrace": (final_reorg.Row, final_reorg.index),
     "RecoveryLagTrace": (recovery_lag.Row, recovery_lag.index),
@@ -191,6 +193,37 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryRolloverTrace": ("RecoveryRollover", "RolloverOrder", (
+        ("reuse the old signing set", "first == StartSet(Fallback)", "first == StartSet(Power(1,1,2))"),
+        ("carry a pending G0 update", "Advance(first,Fallback)", 'Advance(first,Outstanding["B"])'),
+        ("reset the live committee on restart", "!.live = s.disk", "!.live = Genesis"),
+        ("reopen only A", "!.reopened = Peers", '!.reopened = {"A"}'),
+        ("lose the restart marker", "!.restarted = TRUE", "!.restarted = FALSE"),
+        ("drop C from the priority tie", "Tie == Power(2,3,1)", "Tie == Power(1,2,3)"),
+        ("prepare with a different proposer", "!.prepared = cur.proposer", "!.prepared = 2"),
+        ("only voters process the proposal", "!.processed = Peers", "!.processed = Eligible(cur.power)"),
+        ("lock at exactly two thirds", "!.locked = EnoughFor(s.signers,v)]\nCompletePrevote",
+         "!.locked = TRUE]\nCompletePrevote"),
+        ("decide at exactly two thirds", "!.decided = EnoughFor(s.signers,v)", "!.decided = TRUE"),
+        ("accept a zero stake snapshot", "valid == MeetsMinimum(candidate)", "valid == TRUE"),
+        ("reject the exact stake threshold", "Remainder(p) >= 2", "Remainder(p) > 2"),
+        ("skip the generation store", "due == s.generation # G1.generation", "due == FALSE"),
+        ("skip the epoch store", r"H \div 128 > s.full \div 128", "FALSE"),
+        ("freeze the snapshot height", "!.stamp = H", "!.stamp = @"),
+        ("copy active seats on every block", "!.full = IF due THEN H ELSE @", "!.full = H"),
+        ("include block transactions in the snapshot", "IF due THEN s.seats",
+         r"IF due THEN (IF H = 127 /\ mode \in {3,4} THEN BC ELSE s.seats)"),
+        ("substitute a same-power committee", "THEN candidate ELSE Fallback", "THEN BC ELSE Fallback"),
+        ("misreport the selection source", "IF valid THEN 2 ELSE 1", "IF valid THEN 1 ELSE 2"),
+        ("skip the intermediate ABCI set", "!.appNext = s.live.app", "!.appNext = s.live.current.power"),
+        ("promote one height early", "Image(H,prior,next", "Image(H,next,next"),
+        ("do not advance priorities", "next == Advance(prior,s.pending)", "next == StartSet(s.pending)"),
+        ("lose the latest seen commit", "next,s.commits,s.pending", "next,{},s.pending"),
+        ("confirm the current signers", "!.confirmed = s.live.seen", "!.confirmed = Eligible(cur.power)"),
+        ("skip one Comet store", "!.applied = Peers", r'!.applied = Peers \ {"B"}'),
+        ("skip one ABCI Commit", "!.committed = Peers", r'!.committed = Peers \ {"A"}'),
+        ("overwrite G0 on commit", "!.disk = saved", "!.disk = saved, !.archive = <<0,0,0,0,0>>"),
+    )),
     "RecoveryConfirmTrace": ("RecoveryConfirm", "ConfirmOrder", (
         ("count queued nil in seen", "route # 5 THEN signed", "TRUE THEN signed"),
         ("send the later prevote instead of the deciding precommit",
@@ -919,6 +952,7 @@ FAIRNESS = {
     "RecoveryRoundsTrace": "WF_vars(Next)",
     "RecoveryFreshTrace": "WF_vars(Next)",
     "RecoveryConfirmTrace": "WF_vars(Next)",
+    "RecoveryRolloverTrace": "WF_vars(Next)",
     "RecoveryVoteTrace": "WF_voteVars(VoteNext)",
     "RecoveryLagTrace": "WF_lagVars(LagNext)",
     "RecoveryNodeTrace": "WF_nodeVars(NodeNext)",
@@ -946,6 +980,12 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryRolloverTrace":
+        for phase, action in (("restore", "Reopen"), ("offer", "Propose"),
+                              ("fullPV", "CompletePrevote"), ("partialPC", "PartialPrecommit"),
+                              ("fullPC", "CompletePrecommit"), ("apply", "Finalize"),
+                              ("commit", "Commit")):
+            yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
     if module == "RecoveryConfirmTrace":
         yield "never start Propose", "n = 3 -> s' =", "n = 3 -> FALSE /\\ s' ="
         yield "never assemble the proposal", "n = 5 -> Propose", "n = 5 -> FALSE"

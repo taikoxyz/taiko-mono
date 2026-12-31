@@ -166,6 +166,12 @@ A still lacks the block. Delay one more vote and [A proposes X again
 before committing Y](TLA.md#which-round-does-a-commit-after-signing-again).
 Then [follow the deciding round into the next block](TLA.md#which-vote-does-the-successor-confirm).
 
+**Who signs after recovery?** [Reopen all three nodes after block 128](TLA.md#who-signs-the-first-four-blocks-after-recovery).
+Two different committees have the same total power. Check the signatures
+at 129 and 130 to see whether the restart preserved both pending changes.
+The example follows the staking contract's snapshots through ABCI and
+stock CometBFT, including the first vote on the new chain.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

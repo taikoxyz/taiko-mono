@@ -1,6 +1,7 @@
 package consensus
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -45,9 +46,14 @@ func recoveryRoster(t *testing.T, profile int64) (*types.ValidatorSet, *types.Va
 	return parent, current
 }
 
+// The rollover fixture straddles the staking snapshot boundary at 128.
+// All other G0 fixtures keep their original heights.
+const rolloverCheckpoint int64 = 126
+
 type recoveryInput struct {
 	Plan                                []int64
 	Replace                             bool
+	Rollover                            bool
 	ConfirmAfter                        int64
 	Sockets                             []string
 	Chain                               string
@@ -59,6 +65,8 @@ type recoveryPeer struct {
 	lateNode
 	wire                          *lateWireApp
 	stopped                       bool
+	retained                      bool
+	contested                     int64 // G0 height under vote, stable across commits.
 	prevote, precommit, nilCommit *types.Vote
 }
 
@@ -74,12 +82,16 @@ func (in recoveryInput) start(t *testing.T) []*recoveryPeer {
 	require.Equal(t, in.Next, next.Hash())
 	params := types.DefaultConsensusParams()
 	params.Validator.PubKeyTypes = []string{secp256k1eth.KeyType}
+	initial, h := int64(1), int64(6)
+	if in.Rollover {
+		initial, h = rolloverCheckpoint-2, rolloverCheckpoint+3
+	}
 	st := sm.State{
-		Version: sm.InitStateVersion, ChainID: in.Chain, InitialHeight: 1, LastBlockHeight: 5,
+		Version: sm.InitStateVersion, ChainID: in.Chain, InitialHeight: initial, LastBlockHeight: h - 1,
 		LastBlockID: types.BlockID{Hash: in.ParentID, PartSetHeader: types.PartSetHeader{Total: 1, Hash: make([]byte, 32)}},
 		AppHash:     in.ParentHash, LastResultsHash: sm.TxResultsHash([]*abci.ExecTxResult{{}}),
-		LastValidators: parent, Validators: current, NextValidators: next, LastHeightValidatorsChanged: 6,
-		ConsensusParams: *params, LastHeightConsensusParamsChanged: 6,
+		LastValidators: parent, Validators: current, NextValidators: next, LastHeightValidatorsChanged: h,
+		ConsensusParams: *params, LastHeightConsensusParamsChanged: h,
 	}
 	var seen *types.Commit
 	var peers []*recoveryPeer
@@ -91,24 +103,32 @@ func (in recoveryInput) start(t *testing.T) []*recoveryPeer {
 		require.NoError(t, err)
 		require.True(t, endpoint.Addr().IsLoopback())
 		require.NotZero(t, endpoint.Port())
-		dir := t.TempDir()
+		var dir string
+		if in.Rollover {
+			// Keep G0's stores and last signatures until the separate G1
+			// execution has finished. The Rust caller owns the case directory.
+			dir = filepath.Join(filepath.Dir(os.Getenv("ETNA_BALLOT_INPUT")), fmt.Sprintf("old-comet-%d", i))
+			require.NoError(t, os.Mkdir(dir, 0o700))
+		} else {
+			dir = t.TempDir()
+		}
 		pv := privval.NewFilePV(secp256k1eth.PrivKey{31: byte(i + 2)}, filepath.Join(dir, "key"), filepath.Join(dir, "state"))
 		pv.Save()
 		if i == 0 {
-			v := &types.Vote{Type: cmtproto.PrecommitType, Height: 5, BlockID: st.LastBlockID,
+			v := &types.Vote{Type: cmtproto.PrecommitType, Height: st.LastBlockHeight, BlockID: st.LastBlockID,
 				ValidatorAddress: pv.Key.Address, Timestamp: time.Unix(in.Time, 0).UTC()}
 			_, err := types.SignAndCheckVote(v, pv, st.ChainID, false)
 			require.NoError(t, err)
-			seen = &types.Commit{Height: 5, BlockID: st.LastBlockID, Signatures: []types.CommitSig{v.CommitSig()}}
-			require.NoError(t, parent.VerifyCommit(st.ChainID, st.LastBlockID, 5, seen))
+			seen = &types.Commit{Height: st.LastBlockHeight, BlockID: st.LastBlockID, Signatures: []types.CommitSig{v.CommitSig()}}
+			require.NoError(t, parent.VerifyCommit(st.ChainID, st.LastBlockID, st.LastBlockHeight, seen))
 		}
-		n := &recoveryPeer{lateNode: lateNode{t: t, dir: dir, key: pv}}
+		n := &recoveryPeer{lateNode: lateNode{t: t, dir: dir, key: pv}, retained: in.Rollover, contested: h}
 		client := abcicli.NewSocketClient(addr, true)
 		require.NoError(t, client.Start())
 		t.Cleanup(func() { client.Stop() })
 		n.wire = &lateWireApp{Client: client, log: &n.app}
-		n.State, n.stores = etnaWaitNode(t, pv, n.wire, st.Copy(), seen)
-		n.enterNewRound(6, 0)
+		n.State, n.stores = etnaWaitNodeAt(t, dir, pv, n.wire, st.Copy(), seen)
+		n.enterNewRound(h, 0)
 		peers = append(peers, n)
 	}
 	return peers
@@ -178,7 +198,7 @@ func (n *recoveryPeer) readNil(st sm.State) {
 	require.Len(t, n.internalMsgQueue, 1)
 	v := (<-n.internalMsgQueue).Msg.(*VoteMessage).Vote
 	require.NoError(t, v.ValidateBasic())
-	require.Equal(t, int64(6), v.Height)
+	require.Equal(t, n.contested, v.Height)
 	require.Zero(t, v.Round)
 	require.Equal(t, cmtproto.PrecommitType, v.Type)
 	require.True(t, v.BlockID.IsZero())
@@ -192,7 +212,8 @@ func (n *recoveryPeer) readNil(st sm.State) {
 // The collector can see a quorum even if no live recipient remains.
 func collectRecoveryVotes(t *testing.T, st sm.State, peers []*recoveryPeer, round int32, kind cmtproto.SignedMsgType, id types.BlockID, skipStopped bool) (messages [3]*types.Vote, mask int64, ok bool) {
 	t.Helper()
-	set := types.NewVoteSet(st.ChainID, 6, round, kind, st.Validators)
+	h := peers[0].contested
+	set := types.NewVoteSet(st.ChainID, h, round, kind, st.Validators)
 	for i, n := range peers {
 		v := n.prevote
 		if kind == cmtproto.PrecommitType {
@@ -212,7 +233,7 @@ func collectRecoveryVotes(t *testing.T, st sm.State, peers []*recoveryPeer, roun
 		require.True(t, chosen.Equals(id))
 		if kind == cmtproto.PrecommitType {
 			commit := set.MakeExtendedCommit(st.ConsensusParams.ABCI).ToCommit()
-			require.NoError(t, st.Validators.VerifyCommit(st.ChainID, id, 6, commit))
+			require.NoError(t, st.Validators.VerifyCommit(st.ChainID, id, h, commit))
 		}
 	}
 	return messages, mask, ok
@@ -248,7 +269,7 @@ func relayRecoveryVotes(t *testing.T, peers []*recoveryPeer, kind cmtproto.Signe
 			if v == nil || (withhold && j == 1) {
 				continue
 			}
-			if n.Height != 6 {
+			if n.Height != n.contested {
 				break
 			}
 			if local.GetByAddress(v.ValidatorAddress) == nil {
@@ -271,15 +292,15 @@ func relayRecoveryVotes(t *testing.T, peers []*recoveryPeer, kind cmtproto.Signe
 			}
 			require.Equal(t, majority, n.precommit != nil)
 		} else {
-			require.Equal(t, majority, n.stored().LastBlockHeight == 6)
+			require.Equal(t, majority, n.stored().LastBlockHeight == n.contested)
 			if majority {
 				if len(n.internalMsgQueue) > 0 {
 					require.Zero(t, i)
 					n.readNil(st)
 				}
-				seen := n.blockStore.LoadSeenCommit(6)
+				seen := n.blockStore.LoadSeenCommit(n.contested)
 				require.NotNil(t, seen)
-				require.NoError(t, st.Validators.VerifyCommit(st.ChainID, id, 6, seen))
+				require.NoError(t, st.Validators.VerifyCommit(st.ChainID, id, n.contested, seen))
 				require.Equal(t, local.MakeExtendedCommit(st.ConsensusParams.ABCI).ToCommit().ToProto(), seen.ToProto())
 			}
 		}
@@ -336,16 +357,16 @@ func (n *recoveryPeer) checkStoredProposal(id types.BlockID, peers []*recoveryPe
 	t := n.t
 	t.Helper()
 	st := n.stored()
-	if st.LastBlockHeight == 5 {
-		require.Nil(t, n.blockStore.LoadSeenCommit(6))
-		require.Nil(t, n.blockStore.LoadBlock(6))
+	if st.LastBlockHeight == n.contested-1 {
+		require.Nil(t, n.blockStore.LoadSeenCommit(n.contested))
+		require.Nil(t, n.blockStore.LoadBlock(n.contested))
 		require.Nil(t, n.app.finalize)
 		require.NotContains(t, n.app.calls, "commit")
 		return false, 0
 	}
-	require.Equal(t, int64(6), st.LastBlockHeight)
+	require.Equal(t, n.contested, st.LastBlockHeight)
 	require.True(t, id.Equals(st.LastBlockID))
-	require.True(t, n.blockStore.LoadBlock(6).HashesTo(id.Hash))
+	require.True(t, n.blockStore.LoadBlock(n.contested).HashesTo(id.Hash))
 	require.Equal(t, cstypes.RoundStepNewHeight, n.Step)
 	require.Equal(t, []byte(id.Hash), n.app.finalize.Hash)
 	require.NotNil(t, proposal)
@@ -354,12 +375,12 @@ func (n *recoveryPeer) checkStoredProposal(id types.BlockID, peers []*recoveryPe
 	require.Equal(t, []string{"finalize", "commit"}, n.app.calls[len(n.app.calls)-2:])
 	// A peer saves the first sufficient set it receives. Resolve each
 	// signature by validator address, independent of voting-power order.
-	seen := n.blockStore.LoadSeenCommit(6)
+	seen := n.blockStore.LoadSeenCommit(n.contested)
 	require.NotNil(t, seen)
 	require.NoError(t, seen.ValidateBasic())
 	require.Equal(t, round, seen.Round)
 	require.Len(t, seen.Signatures, len(peers))
-	require.NoError(t, st.LastValidators.VerifyCommit(st.ChainID, id, 6, seen))
+	require.NoError(t, st.LastValidators.VerifyCommit(st.ChainID, id, n.contested, seen))
 	var mask int64
 	for i, sender := range peers {
 		idx, val := st.LastValidators.GetByAddress(sender.key.Key.Address)
@@ -384,7 +405,7 @@ func (n *recoveryPeer) checkReopened() {
 	t := n.t
 	t.Helper()
 	prior := n.stored()
-	seen := n.stores.blocks.LoadSeenCommit(6).ToProto()
+	seen := n.stores.blocks.LoadSeenCommit(n.contested).ToProto()
 	n.State = nil
 	require.NoError(t, n.stores.close())
 	n.stores.open(t)
@@ -392,20 +413,58 @@ func (n *recoveryPeer) checkReopened() {
 	loaded, err := n.stores.states.Load()
 	require.NoError(t, err)
 	require.True(t, loaded.Equals(prior))
-	saved := n.stores.blocks.LoadSeenCommit(6)
+	if n.retained {
+		n.reportOld(loaded)
+	}
+	saved := n.stores.blocks.LoadSeenCommit(n.contested)
 	require.Equal(t, seen, saved.ToProto())
-	block := n.stores.blocks.LoadBlock(6)
-	if loaded.LastBlockHeight == 5 {
+	block := n.stores.blocks.LoadBlock(n.contested)
+	if loaded.LastBlockHeight == n.contested-1 {
 		require.Nil(t, saved)
 		require.Nil(t, block)
 		return
 	}
 	require.NotNil(t, block)
 	require.True(t, block.HashesTo(loaded.LastBlockID.Hash))
-	require.NoError(t, loaded.LastValidators.VerifyCommit(loaded.ChainID, loaded.LastBlockID, 6, saved))
+	require.NoError(t, loaded.LastValidators.VerifyCommit(loaded.ChainID, loaded.LastBlockID, n.contested, saved))
 }
 
-// Keep the height-six VoteSets across updateToState. Verify each received
+// The H129 stake is one unit below the anchored minimum. Only A is due at H131.
+func (n *recoveryPeer) reportOld(st sm.State) {
+	t := n.t
+	t.Helper()
+	var role, current, next int64
+	for i := range 3 {
+		addr := secp256k1eth.PrivKey{31: byte(i + 2)}.PubKey().Address()
+		if bytes.Equal(n.key.Key.Address, addr) {
+			role = 1 << i
+		}
+		_, signer := st.Validators.GetByAddress(addr)
+		require.NotNil(t, signer)
+		current += signer.VotingPower << (2 * i)
+		if _, future := st.NextValidators.GetByAddress(addr); future != nil {
+			next += future.VotingPower << (2 * i)
+		}
+	}
+	require.NotZero(t, role)
+	require.Equal(t, int64(4), st.Validators.TotalVotingPower())
+	require.Equal(t, int64(37), current)
+	if st.LastBlockHeight == n.contested {
+		require.Equal(t, int64(1), st.NextValidators.TotalVotingPower())
+		require.Equal(t, int64(1), next)
+	} else {
+		require.Equal(t, n.contested-1, st.LastBlockHeight)
+		require.Equal(t, current, next)
+		require.Equal(t, int64(4), st.NextValidators.TotalVotingPower())
+	}
+	last := n.saved()
+	require.Equal(t, n.key.LastSignState, last)
+	data, err := json.Marshal([]int64{role, st.LastBlockHeight, current, next, last.Height, int64(last.Round), int64(last.Step)})
+	require.NoError(t, err)
+	fmt.Println("ETNA-OLD " + string(data))
+}
+
+// Keep the contested VoteSets across updateToState. Verify each received
 // entry against that sender's queued block vote, including A's own vote.
 func receivedRecovery(t *testing.T, set *types.VoteSet, peers []*recoveryPeer, id types.BlockID) int64 {
 	t.Helper()
@@ -544,7 +603,7 @@ func TestEtnaRecoveryQuorum(t *testing.T) {
 		}
 		n.handleMsg(msgInfo{Msg: &ProposalMessage{Proposal: prop}, PeerID: "peer"})
 		for j := 0; j < int(parts.Total()); j++ {
-			n.handleMsg(msgInfo{Msg: &BlockPartMessage{Height: 6, Round: 0, Part: parts.GetPart(j)}, PeerID: "peer"})
+			n.handleMsg(msgInfo{Msg: &BlockPartMessage{Height: n.contested, Round: 0, Part: parts.GetPart(j)}, PeerID: "peer"})
 		}
 		require.Equal(t, []string{"process"}, n.app.calls)
 		require.Equal(t, a.app.process.Txs, n.app.process.Txs)
