@@ -135,8 +135,8 @@ example := conflicting_landings_implicate_third (verify := verify) (chainId := c
     ConflictAt [left] [right] 41)
 
 -- Theorem 2 holds for the commits that the caller names. The long runs cover the fork at 41 with
--- commits at 41 and 42. The pair at 41 spans rounds 0 and 1, so it only attributes `a`. The pair at
--- 42 shares a round, so `a` double signed.
+-- commits at 41 and 42. The pair at 41 spans rounds 0 and 1, so it shows only that `a` signed
+-- both. The pair at 42 shares a round, so `a` double signed.
 example : votingPower initial < 3 * votingPower (commonSigners verify chainId initial
       (commitAt a 41 0 741) (commitAt a 41 1 742)) ∧
     ∃ x ∈ (commitAt a 42 0 751).votes, ∃ y ∈ (commitAt a 42 0 752).votes,

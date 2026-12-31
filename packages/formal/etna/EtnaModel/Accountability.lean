@@ -1,9 +1,9 @@
 import EtnaModel.LandingSegment
 import EtnaModel.L2StakingProtocol
 
-/-! Accountable finality (section 1, "Finality" and "Slashing scope"). Who answers for two
-conflicting commits depends on who signs. A candidate's members held seats at the last
-full store. A same-round double sign can cost them their remaining principal even after exit. The
+/-! Accountable finality (section 1, "Finality" and "Slashing scope"). What a double sign costs
+depends on who signs. A candidate's members held seats at the last full store. A same-round
+double sign can cost them their remaining principal even after exit. The
 fallback key set's keys have power 1 and no stake: a double sign by one of them reverts unless
 a bond is registered to the same key (COMM-4.3-8c, LIMIT-12-23). Vote and signature encodings,
 address derivation and token transfers are the adapters' of `PerBlockGuest` and `L2Staking`. -/

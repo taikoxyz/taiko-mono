@@ -20,8 +20,9 @@ signature, inside `Settled`, the hashes bind the sets that a chain of landings t
 (`HashesBind`) and the execution proofs bind each terminal block's decision words
 (`PostStatesOpen`). The signature holds for every such chain. The chain itself needs neither of the
 last two. None is about honesty or stake.
-The same committee may also have signed a conflicting block: nothing here excludes it, and
-`Accountability.conflicting_landings_implicate_third` says who answers for it. -/
+The same committee may also have signed a conflicting block: nothing here excludes it.
+`Accountability.conflicting_landings_implicate_third` says how much of one signing set then signed
+for both. -/
 def LandedCheckpointsSigned : Prop :=
   ∀ {rules : LandRules} {guest : GuestRules} {valid : ExecutionValid} {adapters : Bridge.Adapters}
       {atStart : List Saved} {genesisHeight startHash : Nat} {l1 : L1State} {past : List L1State},

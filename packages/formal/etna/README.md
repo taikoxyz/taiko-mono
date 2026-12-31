@@ -410,20 +410,22 @@ rules)` starts the next generation at c. `same_nonce_same_generation` proves tha
   made-up root and stays paid.
 
 - [`Accountability`](EtnaModel/Accountability.lean) states accountable finality (H2', section 1
-  "Finality" and "Slashing scope"). Who answers for a conflict depends on who signs:
+  "Finality" and "Slashing scope"). What a double sign costs depends on who signs:
 
   - `same_round_double_sign`: two commits that pass `validCommit` for one member list at one height
     and round under one chain id, for different block ids, share signers with more than a third of
     the power. Each common signer has two counted precommits that form STAKE-4.1-32's vote pair,
     with the height and the round in the rule's ranges.
-  - `conflicting_landings_implicate_third`: two runs of accepted landings from the generation
-    origin that land different blocks at one height agree on the signing set at the lowest such
-    height. Any two commits that cover the two blocks there share signers with more than a third of
-    that set's power. When the two commits share height and round, each common signer double signed
-    in one round. Otherwise the case is cross-height or cross-round: the signers are attributable,
-    but STAKE-4.1-32 does not slash them. Conflicts are by Comet hash, which commits the EL hash
-    only through the execution check of PROOF-6.2-20. That the runs never conflict while Byzantine
-    power stays below a third is CometBFT's own safety, which is outside the model.
+  - `conflicting_landings_implicate_third`: two runs of accepted landings from the generation origin
+    that land different blocks at one height agree on the signing set at the lowest such height. Any
+    two commits that cover the two blocks there share signers with more than a third of that set's
+    power. When the two commits share height and round, each common signer double signed in one
+    round. Otherwise the overlap alone does not show which of them are at fault: an honest validator
+    that precommitted one block in round 0 may unlock on a later polka and precommit another block
+    in round 1. STAKE-4.1-32 slashes only a same-round pair. Conflicts are by Comet hash, which
+    commits the EL hash only through the execution check of PROOF-6.2-20. That the runs never
+    conflict while Byzantine power stays below a third is CometBFT's own safety, which is outside
+    the model.
   - `conflicting_landings_slashable` joins the two results around it, for any two covering commits
     that the caller names. When a candidate signs the fork height and the two commits share a height
     and round, the members that signed both hold more than a third of the set's voting power, as the
