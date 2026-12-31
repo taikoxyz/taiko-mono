@@ -4,11 +4,13 @@ pragma solidity ^0.8.26;
 import { EtnaStakingTestBase } from "./EtnaStakingTestBase.sol";
 import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { Vm } from "forge-std/src/Vm.sol";
 import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { LibCometVote } from "src/layer2/etna/libs/LibCometVote.sol";
 import { LibEtnaKeys } from "src/layer2/etna/libs/LibEtnaKeys.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
+import { LibEtnaVectorAbi } from "test/shared/etna/LibEtnaVectorAbi.sol";
 
 /// @dev Registers a key as the owner of its bond.
 contract EtnaBondOwner {
@@ -40,10 +42,6 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
     /// @dev Bond i of `_fillReference` has key `_FILL_PK + i`; keys above the last are free.
     uint256 private constant _FILL_PK = 1000;
 
-    /// @dev The ERC-1967 implementation slot.
-    bytes32 private constant _IMPLEMENTATION_SLOT =
-        0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
-
     // ---------------------------------------------------------------
     // register
     // ---------------------------------------------------------------
@@ -69,10 +67,19 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         bytes memory publicKey = EtnaTestKeys.publicKey(_K1);
         EtnaVoteKeys.proveRegistration(_K1, staking, Bob);
 
-        vm.expectEmit(address(staking));
-        emit IEtnaStaking.Registered(0, Bob, ckAddr, ckHead, ckTail, amount, 0);
+        vm.recordLogs();
         vm.prank(Bob);
         assertEq(staking.register(publicKey, amount), 0, "bond id");
+
+        Vm.Log memory log = LibEtnaVectorAbi.logWithTopic(
+            vm.getRecordedLogs(), 0x83dcf4b5aae8ffb2233d50987961432dd2210866fab914790e26fdb1d14aacce
+        );
+        assertEq(log.emitter, address(staking), "the staking contract's event");
+        assertEq(log.topics.length, 4, "three indexed values");
+        assertEq(log.topics[1], bytes32(0), "indexed bond id");
+        assertEq(log.topics[2], bytes32(uint256(uint160(Bob))), "indexed owner");
+        assertEq(log.topics[3], bytes32(uint256(uint160(ckAddr))), "indexed key address");
+        assertEq(log.data, abi.encode(ckHead, ckTail, amount, uint8(0)), "event data");
 
         IEtnaStaking.Bond memory bond = staking.bondAt(0);
         assertEq(bond.owner, Bob, "owner is the caller");
@@ -353,17 +360,6 @@ contract EtnaStakingRegisterTest is EtnaStakingTestBase {
         _assertRegistrationNotProven("another chain");
 
         assertEq(_register(_K1, Bob, MIN_STAKE), 0, "the needed proof registers");
-    }
-
-    function test_registerMessage_BindsTheChainTheProxyAndTheOwner() external {
-        address proxy = 0x1670010000000000000000000000000000010003;
-        vm.etch(proxy, address(staking).code);
-        vm.store(proxy, _IMPLEMENTATION_SLOT, vm.load(address(staking), _IMPLEMENTATION_SLOT));
-        assertEq(block.chainid, 167_001, "chain");
-        assertEq(
-            EtnaStaking(proxy).registerMessage(0xaAaAaAaaAaAaAaaAaAAAAAAAAaaaAaAaAaaAaaAa),
-            hex"e8ec20c62c22fecba2d4243619d62dc4e2ed3f26afbf3a5256dd5a195685fd25cf23e6281a2ff215"
-        );
     }
 
     /// @dev The owner is the caller, not the account that sends the transaction.

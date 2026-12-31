@@ -19,8 +19,8 @@ const MAX_MISS_LIMIT = 65_535;
 const MAX_UNSETTLED_LIMIT = 262_144;
 const PUBLIC_CHAIN_IDS = [167000, 167009, 167013];
 
-// EtnaStaking calls HasClaim where the deterministic deployment proxy puts it with a zero salt.
-const DEPLOYMENT_PROXY = "0x4e59b44847b379578588920cA78FbF26c0B4956C";
+// `LibEtnaKeys.HAS_CLAIM`, where EtnaStaking calls HasClaim.
+const HAS_CLAIM = "0xd5b43CaA86dc62a3eA56960E19F8A74fc73d5d32";
 
 const STAKING_IMMUTABLES = [
     "token",
@@ -384,12 +384,7 @@ export async function deployEtna(
     const hasClaim = require(
         path.join(ARTIFACTS_PATH, "./HasClaim.yul/HasClaim.json"),
     );
-    const hasClaimAddress = ethers.utils.getCreate2Address(
-        DEPLOYMENT_PROXY,
-        ethers.constants.HashZero,
-        ethers.utils.keccak256(hasClaim.bytecode.object),
-    );
-    result.alloc[hasClaimAddress] = {
+    result.alloc[HAS_CLAIM] = {
         contractName: "HasClaim",
         storage: {},
         code: hasClaim.deployedBytecode.object,

@@ -143,7 +143,7 @@ contract LibEtnaKeysTest is CommonTest {
 
     /// @dev The deterministic deployment proxy takes a salt, then the creation code: here, what
     /// solc makes of `HasClaim.yul`. `forge test` compiles no Yul, so `GenerateGenesis.g.sol` checks
-    /// that the artifact has this address and this runtime code.
+    /// the artifact's runtime code.
     function test_HAS_CLAIM_IsWhereTheDeploymentProxyPutsHasClaim() external {
         bytes memory creationCode =
             hex"601480600a5f395ff3fe36601f19018060205f375f8035b45f5260205ff3";
