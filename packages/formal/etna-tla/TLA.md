@@ -2505,11 +2505,11 @@ run the stock CometBFT handshake and let all three sign or observe 132.
 python3 alignment/recovery_store.py "$TLA2TOOLS_JAR" --traces
 ```
 
-Compare **`4 1 2 0`** and **`4 1 3 0`**. Mode 4 changes the signing
+Compare **`4 1 2 0 0`** and **`4 1 3 0 0`**. Mode 4 changes the signing
 set from AC at 129 to BC at 130. Target 1 selects A, whose last
 signature stays at 129. The third number selects the interruption.
-The final zero keeps the L1 tip fixed during the handshake. In both
-runs Comet has saved block 131 and its `FinalizeBlock` response. The
+The last two zeros keep the L1 tip fixed during the handshake. In
+both runs Comet has saved block 131 and its `FinalizeBlock` response. The
 live app reports height 130. After reopening, `Info` reports 130 in the
 first case and 131 in the second. That difference changes the [handshake](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L404-L451).
 
@@ -2525,7 +2525,7 @@ first case and 131 in the second. That difference changes the [handshake](https:
 
 Read the four [observations](alignment/recovery_store.py) per input
 in order. Step 0 samples the interruption. Step 1 reads the reopened app
-after a fresh check of checkpoint 127. Step 2 samples the handshake result.
+after a fresh check of checkpoint 127 in these two runs. Step 2 samples the handshake result.
 Step 3 follows the finalized landing of 128 and the decision at 132.
 `replay` counts Comet blocks replayed. `finals` and `commits` count calls
 that completed in the actual app. `ack` counts Commit replies that reached
@@ -2546,14 +2546,14 @@ The commit for 132 itself still lacks a successor.
 
 The [model](alignment/RecoveryStoreTrace.tla) separates the app file,
 live state, execution head and each Comet store. It assumes a successful
-reopen, a responsive L1 and EL, and delivery of all eligible votes.
+reopen, eventual L1 and EL responses, and delivery of all eligible votes.
 The test controls call boundaries and reopens local stores cleanly.
 It does not simulate power loss, partial file writes, WAL replay
 or a launcher restart.
 
 #### Can a new L1 head release a replay?
 
-Compare **`4 1 0 1`** and **`4 1 0 2`** from the same command.
+Compare **`4 1 0 1 0`** and **`4 1 0 2 0`** from the same command.
 B and C have committed 131. A is an observer and its own L1 still
 reports the parent as final. It rejects the proposal locally, receives
 the decision and stops after saving the block. The replacement at the
@@ -2566,7 +2566,7 @@ same L1 height affects only an unfinalized child.
 | Either start after switching to the selected child             |               127 |                          126 |        130 |
 | The selected child becomes final and the handshake finishes    |               127 |                          127 |        131 |
 
-The last input selects the starting child. The [app fixture](alignment/recovery_store.rs)
+The fourth input selects the starting child. The [app fixture](alignment/recovery_store.rs)
 reads the sibling's header and verifies the Inbox witness. Both paths
 restart on that sibling. They keep the same `FinalizeBlock` request
 pending across two [local anchor reads](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L433-L459).
@@ -2582,6 +2582,39 @@ acceptance of a live proposal and is zero on steps without a proposal.
 At step 2 the replay has adopted checkpoint 127 while the worker's
 last matched record is still 126. The fixture refreshes the worker at
 127 before advancing to 128. At step 3, block 132 confirms 131.
+
+#### Which checkpoint does replay pass to the execution engine?
+
+Keep **`4 1 0 2`** fixed and vary the last input, `advance`. A starts
+with an unfinalized sibling that has the same Inbox root as the selected
+child. The validators decide 131 with an anchor for checkpoint 127.
+Change when A sees the next landing, 128. Read step 2 after the
+[handshake](comet/testdata/recovery_store_test.go).
+
+| Advance | What A sees                                      | Latest checkpoint | Worker target | Matched | Safe | Finalized |
+| ------: | ------------------------------------------------ | ----------------: | ------------: | ------: | ---: | --------: |
+|       0 | Only 127 becomes final during the wait           |               127 |           126 |     126 |  131 |       127 |
+|       1 | Both landings become final during the wait       |               128 |           126 |     126 |  131 |       127 |
+|       2 | Both are final at the first worker poll          |               128 |           128 |     128 |  131 |       127 |
+|       3 | Same timing as 2, but the record read fails once |               128 |           128 |       0 |    0 |       127 |
+
+In 1 the [worker](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L123-L185)
+last checked 126 before replay. Its next poll goes directly to 128.
+In 2 it has already checked both hashes for 128. In 3 it knows the
+target and lacks the Comet hash. The ABCI app can still replay 131.
+It checks the historical L1 header from the decision and sends the
+[execution engine](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L367-L428)
+a zero safe hash. The finalized hash comes from the anchor for 127.
+The retry reads the missing record at the same L1 block before 132.
+
+In the [trace](alignment/recovery_store.py), `known` names the target
+and `trust` is zero until the worker matches it. `safe` and `settled`
+give the heights of the safe and finalized hashes in this step's
+`FinalizeBlock` forkchoice request. The [fixture](alignment/recovery_store.rs)
+maps the observed hashes back to the mock EL chain. Both fields are zero
+when `finals=0`. All four cases end with a safe hash for 132 and a
+finalized hash for 128. The test observes the requests to the mock EL.
+It does not check how a production engine processes them.
 
 #### Does every lander stop on the same fork?
 

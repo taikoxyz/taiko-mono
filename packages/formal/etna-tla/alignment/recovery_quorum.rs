@@ -1012,25 +1012,31 @@ async fn store() {
     for mode in 0..=4 {
         for target in [1, 2, 4] {
             for stop in 0..=6 {
-                native.push(vec![mode, target, stop, 0]);
+                native.push(vec![mode, target, stop, 0, 0]);
             }
         }
     }
     // Only the non-voter can reject the proposal while all signing
     // power still reaches a decision in this round.
     let observers = [(1, 1), (2, 2), (3, 1), (4, 1)];
-    for (mode, target) in observers {
-        for sibling in 1..=2 {
-            native.push(vec![mode, target, 0, sibling]);
+    for advance in 0..=3 {
+        for (mode, target) in observers {
+            for sibling in 1..=2 {
+                native.push(vec![mode, target, 0, sibling, advance]);
+            }
         }
     }
     let cases = schedules(native).into_iter().map(|input| {
-        let [mode, target, stop, sibling]: [u64; 4] = input.try_into().unwrap();
+        let [mode, target, stop, sibling, advance]: [u64; 5] = input.try_into().unwrap();
         assert!(matches!(target, 1 | 2 | 4) && stop <= 6);
-        if sibling != 0 {
-            assert!(sibling <= 2 && stop == 0 && observers.contains(&(mode, target)));
+        if sibling == 0 {
+            assert_eq!(advance, 0);
+        } else {
+            assert!(
+                sibling <= 2 && advance <= 3 && stop == 0 && observers.contains(&(mode, target))
+            );
         }
-        ([0, 1, mode, 0], Tail::Store([target, stop, sibling]))
+        ([0, 1, mode, 0], Tail::Store([target, stop, sibling, advance]))
     });
     drive_rollover(cases, 132).await;
 }

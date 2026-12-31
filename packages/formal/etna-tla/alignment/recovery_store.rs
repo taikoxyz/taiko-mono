@@ -2,7 +2,6 @@
 //! the stock Comet handshake and the next committed settlement.
 use super::*;
 use crate::{envelope::AnchorWitness, l1::verify_anchor_witness, types::AnchorState};
-use alloy_primitives::Address;
 use std::{future::poll_fn, pin::pin};
 
 // Read the selected tip independently of the finalized pointer. The
@@ -37,6 +36,28 @@ fn tip(l1: &MockL1, address: Address, b: &AnchorState) -> [u64; 3] {
     [branch, anchor.inbox.last_checkpoint_height, view.finalized - (b.number - 1)]
 }
 
+// Install the same linked landing whether the observer sees it before
+// reopening, during replay, or immediately before the next proposal.
+fn finalize_child(l1: &MockL1, address: Address, pin: u64, store: &Store) {
+    let next = store.load_at(EPOCH_BOUNDARY).unwrap().unwrap();
+    include(l1, address, pin + 1, &next, false);
+    l1.set_finalized(pin + 2);
+}
+
+// read_record clears the L1 log immediately before refreshing trust.
+// Inspect just that refresh for any extra read of the previous landing.
+async fn refresh_checkpoint(app: &mut Node, missing: bool, height: u64, pin: u64) {
+    read_record(app, missing, height, pin).await.unwrap();
+    if height == EPOCH_BOUNDARY {
+        let previous = inbox::landing_record_slots(FIRST);
+        for call in app.l1().calls() {
+            if let L1Call::AccountWitness { slots, .. } = call {
+                assert!(previous.iter().all(|slot| !slots.contains(slot)));
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct Trace {
     first: Option<AppState>,
@@ -49,7 +70,8 @@ struct Trace {
     infos: usize,
     accepted: Option<bool>,
     polls: u64,
-    samples: Vec<[u64; 13]>,
+    fcu: Option<[u64; 2]>,
+    samples: Vec<[u64; 16]>,
 }
 
 pub(super) struct Trial {
@@ -57,12 +79,13 @@ pub(super) struct Trial {
     target: u64,
     stop: u64,
     sibling: u64,
+    advance: u64,
     trace: Mutex<Trace>,
 }
 
 impl Trial {
-    pub(super) fn new(mode: u64, target: u64, stop: u64, sibling: u64) -> Arc<Self> {
-        Arc::new(Self { mode, target, stop, sibling, trace: Mutex::default() })
+    pub(super) fn new(mode: u64, target: u64, stop: u64, sibling: u64, advance: u64) -> Arc<Self> {
+        Arc::new(Self { mode, target, stop, sibling, advance, trace: Mutex::default() })
     }
 
     pub(super) fn first(&self) -> AppState {
@@ -73,8 +96,35 @@ impl Trial {
         bit == self.target && self.sibling != 0
     }
 
+    pub(super) fn unmatched(&self) -> bool {
+        self.advance == 3
+    }
+
+    fn check_reopened(&self, app: &Node, pin: u64) {
+        if self.unmatched() {
+            let target = app.trust.target.as_ref().unwrap();
+            assert!(!app.trust.is_ready() && target.comet_hash.is_none());
+            assert!(app.trust.reason.as_ref().unwrap().contains("record unavailable"));
+            assert_eq!(
+                (target.generation, target.height, target.l1_number),
+                (1, EPOCH_BOUNDARY, pin + 2)
+            );
+            assert_eq!(target.l1_hash, app.l1().state().headers[&(pin + 2)].hash());
+            assert_eq!(
+                target.hash,
+                app.store.load_at(EPOCH_BOUNDARY).unwrap().unwrap().parent.hash
+            );
+        } else if self.advance == 2 {
+            check_target(app, pin + 2, EPOCH_BOUNDARY);
+        } else if self.sibling != 0 {
+            check_target(app, pin, CHECKPOINT);
+        } else {
+            check_target(app, pin + 1, FIRST);
+        }
+    }
+
     // The finality barrier advances the validators only. Keep this
-    // observer at the common parent through the proposal and restart.
+    // observer at the common parent through the proposal.
     pub(super) async fn wait_at_parent(&self, app: &mut Node, pin: u64, barrier: bool) {
         let before = app.store.load().unwrap().unwrap();
         assert_eq!((before.last_height, before.anchor.number), (LIMIT, pin));
@@ -87,7 +137,12 @@ impl Trial {
             let state = if self.sibling == 1 {
                 app.l1().state().states[&pin].clone()
             } else {
-                landing_image(app, pin, &app.store.load_at(FIRST).unwrap().unwrap())
+                landing_image(
+                    app.l1(),
+                    app.params.inbox,
+                    pin,
+                    &app.store.load_at(FIRST).unwrap().unwrap(),
+                )
             };
             app.l1().insert_block(header, state);
         }
@@ -116,8 +171,9 @@ impl Trial {
         }
     }
 
-    // Keep one actual cold FinalizeBlock pending across two distinct
-    // reads of the parent. Replacing its child does not finalize the child.
+    // If the observer still sees the parent finalized, keep one cold
+    // FinalizeBlock pending across two distinct reads. In every case
+    // require canonicality of the decided anchor at its original height.
     pub(super) async fn replay(
         &self,
         app: &mut Node,
@@ -130,12 +186,13 @@ impl Trial {
         let b = self.trace.lock().unwrap().decided.as_ref().unwrap().2.anchor.clone();
         let pin = parent.anchor.number;
         assert_eq!(b.number, pin + 1);
-        check_target(app, pin, CHECKPOINT);
+        self.check_reopened(app, pin);
         let (l1, engine, store) = (app.l1.clone(), app.engine.clone(), app.store.clone());
         let address = app.params.inbox;
-        let state = landing_image(app, pin, &store.load_at(FIRST).unwrap().unwrap());
-        let mut replacement = l1_header(pin + 1, Fixture::l1_timestamp(pin + 1));
-        replacement.parent_hash = parent.anchor.hash;
+        let expected_polls = if self.advance < 2 { 2 } else { 0 };
+        if expected_polls == 0 {
+            assert_eq!(tip(&l1, address, &b), [0, EPOCH_BOUNDARY, 2]);
+        }
         let mut start = l1.state().calls.len();
         let before = engine.state().calls.len();
         let mut polls = 0;
@@ -143,7 +200,7 @@ impl Trial {
         let out = poll_fn(|cx| {
             let result = future.as_mut().poll(cx);
             if result.is_pending() &&
-                polls < 2 &&
+                polls < expected_polls &&
                 l1.calls()[start..] == [L1Call::Finalized, L1Call::Header(pin)]
             {
                 let [branch, _, finalized] = tip(&l1, address, &b);
@@ -161,12 +218,16 @@ impl Trial {
                 assert!(store.fatal_evidence().unwrap().is_none());
                 if polls == 0 {
                     assert_eq!(branch, self.sibling);
-                    let selected = l1.insert_block(replacement.clone(), state.clone());
-                    assert_eq!(selected.hash(), b.hash);
+                    include(&l1, address, pin, &store.load_at(FIRST).unwrap().unwrap(), true);
+                    assert_eq!(l1.state().headers[&b.number].hash(), b.hash);
                     assert_eq!(l1.state().finalized, pin);
                 } else {
                     assert_eq!(branch, 0);
-                    l1.set_finalized(pin + 1);
+                    if self.advance == 1 {
+                        finalize_child(&l1, address, pin, &store);
+                    } else {
+                        l1.set_finalized(pin + 1);
+                    }
                 }
                 start += 2;
                 polls += 1;
@@ -174,11 +235,12 @@ impl Trial {
             result
         })
         .await?;
-        assert_eq!(polls, 2);
+        assert_eq!(polls, expected_polls);
         assert!(
             l1.calls()[start..].starts_with(&[L1Call::Finalized, L1Call::CanonicalHash(pin + 1)])
         );
-        assert_eq!(tip(&l1, address, &b), [0, FIRST, 1]);
+        let expected_tip = if self.advance == 0 { [0, FIRST, 1] } else { [0, EPOCH_BOUNDARY, 2] };
+        assert_eq!(tip(&l1, address, &b), expected_tip);
         self.trace.lock().unwrap().polls = polls;
         Ok(out)
     }
@@ -208,14 +270,43 @@ impl Trial {
         history: &snapshot::History,
         req: request::FinalizeBlock,
     ) -> Result<Response, AbciError> {
-        let replay = self.trace.lock().unwrap().reopened;
+        let height = req.height.value();
+        assert!(matches!(height, LAST | SUCCESSOR));
+        let replay = height == LAST && self.trace.lock().unwrap().reopened;
         if replay {
             assert_eq!(bit, self.target);
             assert!(app.verdicts.0.is_empty() && app.pending.is_none());
             assert_eq!(self.trace.lock().unwrap().samples.len(), 2);
         }
         assert_eq!(app.verdicts.get(&req.hash).is_none(), replay);
+        let start = app.engine().state().calls.len();
         let out = apply(app, self.mode, history, req.clone(), None, replay.then_some(self)).await?;
+        if bit == self.target {
+            // Count only this FinalizeBlock's writes, excluding startup FCUs.
+            let writes = successor::NextBlock::writes_since(app, start);
+            let Some(EngineCall::Forkchoice { safe, finalized, .. }) = writes.last() else {
+                panic!("missing FinalizeBlock forkchoice");
+            };
+            let engine = app.engine().state();
+            let resolve = |hash: &B256| {
+                if *hash == B256::ZERO {
+                    return 0;
+                }
+                engine
+                    .chain
+                    .iter()
+                    .rev()
+                    .find(|(_, block)| block.hash_slow() == *hash)
+                    .unwrap()
+                    .0
+                    .to_owned()
+            };
+            let fcu = [resolve(safe), resolve(finalized)];
+            assert!(self.trace.lock().unwrap().fcu.replace(fcu).is_none());
+        }
+        if height == SUCCESSOR {
+            return Ok(out);
+        }
         let Response::FinalizeBlock(reply) = &out else { unreachable!() };
         let pending = app.pending.as_ref().unwrap();
         let mut trace = self.trace.lock().unwrap();
@@ -272,11 +363,25 @@ impl Trial {
                 assert_eq!(app.state(), Some(&disk));
                 assert_eq!(generation::published(app), doc);
                 assert!(app.pending.is_none() && app.verdicts.0.is_empty());
-                let (checkpoint, finalized) =
-                    if self.sibling == 0 { (FIRST, pin + 1) } else { (CHECKPOINT, pin) };
+                let (checkpoint, finalized) = if self.advance >= 2 {
+                    assert_eq!(app.l1().state().finalized, pin);
+                    include(
+                        app.l1(),
+                        app.params.inbox,
+                        pin,
+                        &app.store.load_at(FIRST).unwrap().unwrap(),
+                        true,
+                    );
+                    finalize_child(app.l1(), app.params.inbox, pin, &app.store);
+                    (EPOCH_BOUNDARY, pin + 2)
+                } else if self.sibling == 0 {
+                    (FIRST, pin + 1)
+                } else {
+                    (CHECKPOINT, pin)
+                };
                 assert_eq!(app.l1().state().finalized, finalized);
-                read_record(app, false, checkpoint, finalized).await.unwrap();
-                check_target(app, finalized, checkpoint);
+                refresh_checkpoint(app, self.unmatched(), checkpoint, finalized).await;
+                self.check_reopened(app, pin);
                 assert_eq!(app.store.state_heights().unwrap(), retained);
                 let mut trace = self.trace.lock().unwrap();
                 assert_eq!((trace.samples.len(), trace.infos), (1, 1));
@@ -314,8 +419,24 @@ impl Trial {
         let executed = if el == LAST { &trace.decided.as_ref().unwrap().2 } else { local };
         assert_eq!((el, header.hash_slow()), (executed.last_height, executed.parent.hash));
         let target = app.trust.target.as_ref().unwrap();
-        let offset = if step == 3 { 2 } else { u64::from(self.sibling == 0) };
-        check_target(app, pin + offset, CHECKPOINT + offset);
+        match step {
+            0 if self.sibling != 0 => check_target(app, pin, CHECKPOINT),
+            0 => check_target(app, pin + 1, FIRST),
+            1 | 2 => self.check_reopened(app, pin),
+            3 => check_target(app, pin + 2, EPOCH_BOUNDARY),
+            _ => unreachable!(),
+        }
+        let fcu = trace.fcu.take();
+        assert_eq!(
+            fcu.is_some(),
+            match step {
+                0 => self.stop >= 1,
+                2 => self.stop <= 2,
+                3 => true,
+                _ => false,
+            }
+        );
+        let [safe, settled] = fcu.unwrap_or_default();
         let [branch, latest, finalized] =
             tip(app.l1(), app.params.inbox, &trace.decided.as_ref().unwrap().2.anchor);
         let polls = std::mem::take(&mut trace.polls);
@@ -328,13 +449,16 @@ impl Trial {
             el,
             disk.anchor.inbox.last_checkpoint_height,
             floor,
-            target.height,
+            if app.trust.is_ready() { target.height } else { 0 },
             code(&disk),
             branch,
             latest,
             finalized,
             polls,
             u64::from(accepted.unwrap_or(false)),
+            target.height,
+            safe,
+            settled,
         ]);
     }
 
@@ -350,12 +474,6 @@ impl Trial {
         let disk = app.store.load().unwrap().unwrap();
         assert_eq!(app.state(), Some(&disk));
         assert!(app.pending.is_none() && app.verdicts.0.is_empty());
-        assert_eq!(app.l1().state().finalized, pin + 1);
-        if self.lagging(bit) {
-            check_target(app, pin, CHECKPOINT);
-            read_record(app, false, FIRST, pin + 1).await.unwrap();
-        }
-        check_target(app, pin + 1, FIRST);
         let first = app.store.load_at(FIRST).unwrap().unwrap();
         {
             let mut trace = self.trace.lock().unwrap();
@@ -365,10 +483,22 @@ impl Trial {
             assert_eq!(trace.advanced & bit, 0);
             trace.advanced |= bit;
         }
-        let next = app.store.load_at(EPOCH_BOUNDARY).unwrap().unwrap();
-        include(app, pin + 1, &next);
-        app.l1().set_finalized(pin + 2);
-        read_record(app, false, EPOCH_BOUNDARY, pin + 2).await.unwrap();
+        let ahead = bit == self.target && self.advance != 0;
+        if ahead {
+            assert_eq!(app.l1().state().finalized, pin + 2);
+            self.check_reopened(app, pin);
+        } else {
+            assert_eq!(app.l1().state().finalized, pin + 1);
+            if self.lagging(bit) {
+                check_target(app, pin, CHECKPOINT);
+                read_record(app, false, FIRST, pin + 1).await.unwrap();
+            }
+            check_target(app, pin + 1, FIRST);
+            finalize_child(app.l1(), app.params.inbox, pin, &app.store);
+        }
+        if !ahead || self.advance != 2 {
+            refresh_checkpoint(app, false, EPOCH_BOUNDARY, pin + 2).await;
+        }
         check_target(app, pin + 2, EPOCH_BOUNDARY);
         self.check_floor(app, bit);
     }
@@ -394,7 +524,7 @@ impl Trial {
             } else if step == 3 {
                 assert_eq!(events[6].masks, [0, sample[14], 7, 7, 0, 0, 0]);
             }
-            let mut row = vec![self.mode, self.target, self.stop, self.sibling];
+            let mut row = vec![self.mode, self.target, self.stop, self.sibling, self.advance];
             row.extend(sample);
             row.extend(app);
             rows.push(row);

@@ -36,7 +36,7 @@ class SensitivityTest(unittest.TestCase):
                           "RecoveryVoteTrace": 6, "RecoveryQuorumTrace": 7,
                           "RecoveryRoundsTrace": 7, "RecoveryFreshTrace": 8,
                           "RecoveryConfirmTrace": 6, "RecoveryRolloverTrace": 15,
-                          "RecoveryFinalityTrace": 13, "RecoveryStoreTrace": 16}
+                          "RecoveryFinalityTrace": 13, "RecoveryStoreTrace": 17}
                 self.assertEqual(len(changes), counts.get(module, 1))
                 for i, (_, old, new) in enumerate(changes):
                     mutated = edit(source, old, new)
@@ -198,7 +198,7 @@ class SensitivityTest(unittest.TestCase):
 
         for module, runner, rows in (
             ("RecoveryFinalityTrace", sensitivity.recovery_finality, make(4, 4, 0)),
-            ("RecoveryStoreTrace", sensitivity.recovery_store, trace(4, 1, 0, 2)),
+            ("RecoveryStoreTrace", sensitivity.recovery_store, trace(4, 1, 0, 2, 1)),
         ):
             row, validate = sensitivity.BASELINES[module]
             field = "round" if module == "RecoveryFinalityTrace" else "step"

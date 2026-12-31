@@ -192,6 +192,12 @@ It has the decided block in its block store. The app keeps waiting even
 when the new L1 tip matches the block. Its own L1 must report finality
 before the execution head moves.
 
+**What if L1 already confirms 128 while the app replays 131?**
+[Compare the three views](TLA.md#which-checkpoint-does-replay-pass-to-the-execution-engine).
+The worker can already trust 128, still trust 126 or lack the record
+for 128. All three replays pass 127 to the execution engine as finalized.
+Only the last requests a zero safe hash.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

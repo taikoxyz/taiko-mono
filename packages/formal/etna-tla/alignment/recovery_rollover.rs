@@ -11,6 +11,7 @@ use crate::{
     store::FallbackReason,
     test_utils::{init_chain_request, test_key},
 };
+use alloy_primitives::Address;
 use etna_core::staking::{StakingWords, snapshot_slots};
 use std::{
     fs,
@@ -28,7 +29,7 @@ mod persistence;
 pub(super) enum Tail {
     Plain,
     Finality([u64; 2]),
-    Store([u64; 3]),
+    Store([u64; 4]),
 }
 
 const CHECKPOINT: u64 = 126;
@@ -170,10 +171,14 @@ async fn reopen(app: &mut Node, cut: u64) {
 // Rebuild the parent Inbox from its actual words before applying the
 // landing. Preserving its root checks that this projection includes all
 // prior records, including G0's two landings and G1's activation at 69.
-fn landing_image(app: &Node, pin: u64, landed: &AppState) -> crate::test_utils::TestState {
+fn landing_image(
+    l1: &MockL1,
+    address: Address,
+    pin: u64,
+    landed: &AppState,
+) -> crate::test_utils::TestState {
     let height = landed.last_height;
     assert!(matches!(height, FIRST | EPOCH_BOUNDARY));
-    let address = app.params.inbox;
     let mut slots = inbox::anchor_slots();
     slots.push(inbox::slot(inbox::CONFIG_HASH));
     for generation in [0, 1] {
@@ -185,8 +190,8 @@ fn landing_image(app: &Node, pin: u64, landed: &AppState) -> crate::test_utils::
     if height == EPOCH_BOUNDARY {
         slots.extend(inbox::landing_record_slots(FIRST));
     }
-    let l1 = app.l1().state();
-    assert_eq!(l1.finalized, pin);
+    let l1 = l1.state();
+    assert!(l1.finalized <= pin);
     let parent = l1.headers[&pin].clone();
     let proof = l1.states[&pin].witness(address, &slots);
     drop(l1);
@@ -203,11 +208,11 @@ fn landing_image(app: &Node, pin: u64, landed: &AppState) -> crate::test_utils::
     inbox_words_state(address, words)
 }
 
-fn include(app: &Node, pin: u64, landed: &AppState) {
-    assert!(!app.l1().state().headers.contains_key(&(pin + 1)));
+fn include(l1: &MockL1, address: Address, pin: u64, landed: &AppState, replace: bool) {
+    assert_eq!(l1.state().headers.contains_key(&(pin + 1)), replace);
     let mut header = l1_header(pin + 1, Fixture::l1_timestamp(pin + 1));
-    header.parent_hash = app.l1().state().headers[&pin].hash();
-    app.l1().insert_block(header, landing_image(app, pin, landed));
+    header.parent_hash = l1.state().headers[&pin].hash();
+    l1.insert_block(header, landing_image(l1, address, pin, landed));
 }
 
 // At depth four the next block needs a newer checkpoint. Inclusion
@@ -225,7 +230,7 @@ async fn landing(app: &mut Node, pin: u64, finalized: bool) {
         read_record(app, false, FIRST, pin + 1).await.unwrap();
         check_target(app, pin + 1, FIRST);
     } else {
-        include(app, pin, &first);
+        include(app.l1(), app.params.inbox, pin, &first, false);
         assert!(matches!(app.own_anchor(pin + 1).await, Err(AbciError::L1Pending(_))));
         app.l1().state().calls.clear();
         app.refresh_trust().await.unwrap();
@@ -366,7 +371,8 @@ async fn apply(
     if anchor.is_none() {
         writes.push(EngineCall::NewPayload(el));
     }
-    writes.push(EngineCall::Forkchoice { head: el, safe: el, finalized: checkpoint });
+    let safe = if replay.is_some_and(|run| run.unmatched()) { B256::ZERO } else { el };
+    writes.push(EngineCall::Forkchoice { head: el, safe, finalized: checkpoint });
     assert_eq!(successor::NextBlock::writes_since(app, start), writes);
     check_reads(app, start, el, !words.total_stake.is_zero());
     let chain = &app.engine().state().chain;
@@ -548,7 +554,7 @@ impl AbciHandler for Peer {
                 if let Some(peer) = observer.as_deref() {
                     peer.decide(app.verdicts.get(&p.hash).is_some());
                 }
-                if let Some(run) = self.persistence.as_ref().filter(|_| h == LAST) {
+                if let Some(run) = self.persistence.as_ref().filter(|_| h >= LAST) {
                     return run.decide(app, self.bit, &self.history, p).await;
                 }
                 return apply(app, self.mode, &self.history, p, observer.as_deref(), None).await;
@@ -664,10 +670,10 @@ pub(super) async fn run(
             trial = Some(finality::Trial::new(&nodes, mode, [early, poll]));
             ("TestEtnaRecoveryFinality", "ETNA-FINALITY ")
         }
-        Tail::Store([target, stop, sibling]) => {
+        Tail::Store([target, stop, sibling, advance]) => {
             config["target"] = json!(target);
             config["stop"] = json!(stop);
-            persistence = Some(persistence::Trial::new(mode, target, stop, sibling));
+            persistence = Some(persistence::Trial::new(mode, target, stop, sibling, advance));
             ("TestEtnaRecoveryStore", "ETNA-STORE ")
         }
     };

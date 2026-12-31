@@ -676,28 +676,30 @@ The [store comparison](TLA.md#does-the-handshake-execute-131-again)
 keeps the same prefixes and revisions as the local finality comparison.
 In 105 histories all peers authenticate 127 before voting. These
 cover five staking histories, three target peers and seven stops.
-[Eight more](TLA.md#can-a-new-l1-head-release-a-replay) replace an
-unfinalized L1 child while a restarted observer waits for finality.
-Four start without the landing. Four start with the same Inbox root
-and a different header. No finalized L1 block changes.
+In [32 more](TLA.md#can-a-new-l1-head-release-a-replay) a nonvoting
+observer sees an unfinalized L1 child replaced. Four committee histories
+combine with two starting children and [four schedules](TLA.md#which-checkpoint-does-replay-pass-to-the-execution-engine)
+for finality and worker reads. No finalized L1 block changes.
 
 The [driver](alignment/recovery_store.py) checks every cut, reopen,
-handshake and successor against the same prefixes. This gives 113
-histories and 452 samples per direction and revision. TLC must reject
-14,012 controls. Each changes a single non-input field or omits one
+handshake and successor against the same prefixes. This gives 137
+histories and 548 samples per direction and revision. TLC must reject
+18,632 controls. Each changes a single non-input field or omits one
 of the four samples.
 
 | Action at startup                              | Histories | Real calls to the app for 131 during replay |
 | :--------------------------------------------- | --------: | :------------------------------------------ |
-| Replay against the app at 130                  |        53 | One `FinalizeBlock` and one `Commit`        |
+| Replay against the app at 130                  |        77 | One `FinalizeBlock` and one `Commit`        |
 | Use Comet's saved response with the app at 131 |        45 | None                                        |
 | Reopen after Comet saved state 131             |        15 | None                                        |
 
-In 36 histories the target key left the committee at 129 or 130.
+In 60 histories the target key left the committee at 129 or 130.
 Its last signature stays at 128 or 129 while the node applies 131 and 132. In 15 histories the test saves the actual pending app state before
 pruning. The old file survives until the next increase of the retention
-floor. The execution engine and L1 are fixtures. The test reopens real
-local stores without a machine crash or WAL recovery.
+floor. During 24 replays L1 already confirms 128 when the app sends
+the finalized hash for 127. In eight, an unavailable landing record
+leaves the safe hash at zero. The execution engine and L1 are fixtures.
+The test reopens real local stores without a machine crash or WAL recovery.
 
 ### Native worker restarts
 
@@ -813,8 +815,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 54 exports exercise 2,623 history deletions, 25,575 row deletions and
-17,586 renumbered deletions. These checks reuse the same TLC output.
+The 54 exports exercise 2,647 history deletions, 25,671 row deletions and
+17,658 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -855,7 +857,7 @@ or a different violation fails the check.
 | RecoveryConfirmTrace  |      18 | Substitute a later prevote for the precommit | `ConfirmOrder`     |
 | RecoveryRolloverTrace |      40 | Acknowledge Commit before pruning            | `RolloverOrder`    |
 | RecoveryFinalityTrace |      30 | Skip a mixed prevote timeout                 | `FinalityOrder`    |
-| RecoveryStoreTrace    |      35 | Reuse a saved response before the app save   | `StoreOrder`       |
+| RecoveryStoreTrace    |      44 | Reuse a saved response before the app save   | `StoreOrder`       |
 | PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace         |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -878,14 +880,14 @@ or a different violation fails the check.
 | LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 623 changes exercise 52 projections. The 54 baseline runs include
+These 632 changes exercise 52 projections. The 54 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 157 additional progress checks. Thirty-one remove weak fairness
-across 29 trace modules, including both replay policies. The other 126 keep
+There are 158 additional progress checks. Thirty-one remove weak fairness
+across 29 trace modules, including both replay policies. The other 127 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -930,9 +932,10 @@ pruning, commit, inclusion, the unsigned probe, L1 finality or the record read.
 Twelve local finality probes stop proposal handling, voting, a timeout,
 round change, decision, cached execution, cold waiting, release,
 completion or the final record check.
-Fifteen store probes stop the decision, execution, response save, app
+Sixteen store probes stop the decision, execution, response save, app
 save, pruning, commit, acknowledgement, state save, reopen, record check,
-handshake, branch switch, local finality, worker refresh or next landing.
+handshake, branch switch, local finality, the early landing of 128,
+worker refresh or next landing.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.
