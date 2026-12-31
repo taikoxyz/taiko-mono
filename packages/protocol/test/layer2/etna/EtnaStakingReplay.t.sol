@@ -43,11 +43,7 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
         for (uint256 i = 1; i <= _LAST_ACCOUNT; ++i) {
             _accountNumbers[_account(i)] = i;
         }
-        _forEachCase(
-            _loadConformance("staking_traces.json", "etna-current-staking-traces-1"),
-            ".runs",
-            _replay
-        );
+        _forEachRun("staking_traces.json", "etna-current-staking-traces-1", _replay);
     }
 
     function _replay(string memory _j, string memory _p, string memory _id) private {

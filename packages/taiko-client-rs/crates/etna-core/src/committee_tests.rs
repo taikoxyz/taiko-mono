@@ -3,11 +3,7 @@ use crate::{
     fallback::FallbackKeys,
     params::UINT48_MAX,
     staking::{RECORD_COUNT, StakingWords},
-    test_utils::{
-        conformance::{SNAPSHOT_SEATS, cases},
-        test_key, vectors,
-        vectors::word_at,
-    },
+    test_utils::{test_key, vectors, vectors::word_at},
 };
 use alloy_primitives::{B64, FixedBytes, hex};
 use proptest::{collection::vec, prelude::*};
@@ -158,12 +154,24 @@ fn shared_record_word_2_vectors_pack_prefix_and_power() {
     }
 }
 
+/// The cases of `section` in the file that the Etna model generates; at least one.
+fn conformance_cases<T: serde::de::DeserializeOwned>(section: &str) -> Vec<T> {
+    let mut file: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../testdata/etna_current_conformance/snapshot_seats.json"
+    ))
+    .unwrap();
+    let cases: Vec<T> = serde_json::from_value(file[section].take()).unwrap();
+    assert!(!cases.is_empty(), "no case in {section}");
+    cases
+}
+
 /// Beyond STOR-B-21's widths, `decode_member` refuses an invalid key and power 0, so a record
 /// with either reports no fields.
 #[test]
 fn conformance_records_decode() {
     #[derive(Deserialize)]
     struct Case {
+        id: String,
         word1: U256,
         word2: U256,
         expect: Expect,
@@ -184,7 +192,7 @@ fn conformance_records_decode() {
         (expect.fits && power > 0).then_some((key, power))
     };
     let other = (test_key(1), 1);
-    for (id, Case { word1, word2, expect }) in cases::<Case>(SNAPSHOT_SEATS, "records") {
+    for Case { id, word1, word2, expect } in conformance_cases("records") {
         assert_eq!(decode_member(word1, word2), member(&expect), "{id}");
         // Only an empty record leaves the other seat's member as the whole set.
         let snapshot = words(H, m(), &[(0, [word1, word2]), (1, record(other.0, other.1))]);
@@ -198,6 +206,7 @@ fn conformance_records_decode() {
 fn conformance_snapshots_give_their_members() {
     #[derive(Deserialize)]
     struct Case {
+        id: String,
         records: Vec<(usize, U256, U256)>,
         expect: Expect,
     }
@@ -206,7 +215,7 @@ fn conformance_snapshots_give_their_members() {
         valid: bool,
         members: Option<Vec<(FixedBytes<33>, B64)>>,
     }
-    for (id, Case { records, expect }) in cases::<Case>(SNAPSHOT_SEATS, "snapshots") {
+    for Case { id, records, expect } in conformance_cases("snapshots") {
         let records: Vec<_> =
             records.into_iter().map(|(seat, word1, word2)| (seat, [word1, word2])).collect();
         let members = expect.members.unwrap_or_default().into_iter().map(|(key, power)| {

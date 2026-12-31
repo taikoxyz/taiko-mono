@@ -47,9 +47,6 @@ def jUint (width n : Nat) : JVal := jHex (Etna.Design.Encoding.bytesBE width n)
 /-- A one-line array of strings. -/
 def jStrs (items : List String) : JVal := jRow (items.map jStr)
 
-/-- The positions below `width` of the bits set in `n`, ascending. -/
-def setBits (width n : Nat) : List Nat := (List.range width).filter n.testBit
-
 /-- Stops the generator with `message` unless `ok`: a file is written only when the model agrees
 with the generator's own reading of the cases that it checks. -/
 def ensure (ok : Bool) (message : String) : Except String Unit :=

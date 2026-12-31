@@ -22,8 +22,6 @@ use crate::{
     types::{AccountWitness, GenesisRecord, StorageProof},
 };
 
-/// The vectors that the Etna model generates (`testdata/etna_current_conformance`).
-pub(crate) mod conformance;
 mod fixture;
 mod mocks;
 pub(crate) mod vectors;

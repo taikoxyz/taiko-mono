@@ -16,6 +16,10 @@ mkdir -p .lake/audit
 lake env lean -o .lake/audit/Audit.olean scripts/Audit.lean
 LEAN_PATH="$PWD/.lake/audit" lake env lean scripts/AuditTests.lean
 LEAN_PATH="$PWD/.lake/audit" lake env lean --run scripts/RunAudit.lean
+# leanchecker replays every built module, and a restored cache can hold one whose source is gone.
+(cd .lake/build/lib/lean && find . -name '*.olean') | while read -r olean; do
+  [ -f "${olean%.olean}.lean" ] || rm ".lake/build/lib/lean/$olean"
+done
 for library in EtnaModel EtnaStatements EtnaProofs EtnaWitnesses EtnaVectors; do
   lake env leanchecker "$library"
 done

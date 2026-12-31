@@ -1,6 +1,6 @@
 import EtnaModel.PerBlockCommittee
 
-/-! Compressed secp256k1 keys for the snapshot and fallback-key vectors. The curve check is
+/-! Compressed secp256k1 keys for the vectors. The curve check is
 ENC-A-48's, `PerBlockCommittee.decompresses`, so a key's validity is computed, never asserted. -/
 namespace Etna.Vectors.Keys
 open Etna.Design PerBlockCommittee

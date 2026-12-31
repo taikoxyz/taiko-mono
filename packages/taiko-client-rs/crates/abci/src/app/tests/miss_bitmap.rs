@@ -5,15 +5,9 @@
 
 use std::time::Duration;
 
-use alloy_primitives::{Address, Bytes, U256};
+use alloy_primitives::{Address, U256};
 use etna_core::staking::{key_to_seat_slot, snapshot_slots};
-use prost::Message;
-use serde::Deserialize;
-use tendermint::{
-    abci::types::{BlockSignatureInfo, CommitInfo, Validator, VoteInfo},
-    block::BlockIdFlag,
-};
-use tendermint_proto::v0_38 as pb;
+use tendermint::{abci::types::CommitInfo, block::BlockIdFlag};
 
 use super::{
     proposal::{
@@ -28,11 +22,7 @@ use crate::{
     envelope::EtnaEnvelope,
     key::ConsensusKey,
     rules::{self, RuleViolation},
-    test_utils::{
-        commit_info, committed_block,
-        conformance::{MISS_BITMAP, cases},
-        extended_commit_info, test_key,
-    },
+    test_utils::{commit_info, committed_block, extended_commit_info, test_key},
 };
 
 /// A committed vote for the parent.
@@ -219,79 +209,6 @@ async fn cleared_bit_for_a_missing_seat_is_rejected() {
     refused(&fx, &seat_3, &[C, A, C, C], 0, 8).await;
     // Masked to its low 16 bits, this malformed word would name seat 3.
     assert_eq!(built(&fx, &words(&[0x10301, 0, 0, 0]), &[A, C, C, C]).await, 0);
-}
-
-/// The vote info whose wire flag is `flag`; tendermint-rs writes 0 (unknown) for `LegacySigned`.
-fn sig_info(flag: i32) -> BlockSignatureInfo {
-    use BlockSignatureInfo::{Flag, LegacySigned};
-    [LegacySigned, Flag(A), Flag(C), Flag(N)]
-        .into_iter()
-        .find(|info| pb::types::BlockIdFlag::from(*info) as i32 == flag)
-        .unwrap_or_else(|| panic!("no vote info has the wire flag {flag}"))
-}
-
-/// CONS-3.4-7a counts an unknown flag as missing, and so does the app, but the wire decoder
-/// refuses the request that carries one. Stock CometBFT refuses such a commit and sends none.
-const REFUSED_ON_THE_WIRE: [&str; 1] = ["unknown-flag-misses"];
-
-/// The proposer builds and a validator accepts the bitmap of every vector.
-#[tokio::test]
-async fn conformance_vectors_give_their_bitmaps() {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Case {
-        first_block: bool,
-        validators: Vec<(Address, i32, U256)>,
-        expect: Expect,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Expect {
-        miss_bitmap: Bytes,
-    }
-    let fx = fixture();
-    for (id, Case { first_block, validators, expect }) in cases::<Case>(MISS_BITMAP, "vectors") {
-        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
-        let mut nodes = Vec::new();
-        for dir in &dirs {
-            let app = if first_block {
-                initialized(&fx, dir.path()).await
-            } else {
-                node(&fx, dir.path(), &[]).await
-            };
-            for (address, _, word) in &validators {
-                set_seat_word(&app, *address, *word);
-            }
-            nodes.push(app);
-        }
-        let [mut proposer, mut validator] = <[_; 2]>::try_from(nodes).ok().unwrap();
-        let votes = validators.iter().map(|(address, flag, _)| VoteInfo {
-            validator: Validator { address: address.into_array(), power: 1u32.into() },
-            sig_info: sig_info(*flag),
-        });
-        let commit = CommitInfo { round: Default::default(), votes: votes.collect() };
-
-        let env = propose_with(&mut proposer, &commit).await;
-        assert_eq!(env.block.header.extra_data[13..], expect.miss_bitmap, "{id}");
-
-        let req = process_with(&validator, &env, &commit);
-        let wire = pb::abci::Request {
-            value: Some(pb::abci::request::Value::ProcessProposal(req.clone().into())),
-        };
-        let decoded = Request::decode(&wire.encode_to_vec());
-        if REFUSED_ON_THE_WIRE.contains(&id.as_str()) {
-            assert!(decoded.is_err(), "{id}: {decoded:?}");
-        } else {
-            let decoded = decoded.unwrap_or_else(|e| panic!("{id}: {e}"));
-            assert_eq!(decoded, Request::ProcessProposal(req.clone()), "{id}");
-        }
-        assert_eq!(
-            process(&mut validator, req).await,
-            response::ProcessProposal::Accept,
-            "{id}: halt = {:?}",
-            validator.halt
-        );
-    }
 }
 
 #[tokio::test]

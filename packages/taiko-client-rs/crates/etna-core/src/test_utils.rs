@@ -1,6 +1,5 @@
 //! Test-only fixtures shared by the portable consensus regression suites.
 use alloy_primitives::{Address, U256};
-pub(crate) mod conformance;
 pub(crate) mod vectors;
 /// Deterministic valid consensus key derived from a nonzero test scalar.
 pub(crate) fn test_key(seed: u64) -> crate::key::ConsensusKey {

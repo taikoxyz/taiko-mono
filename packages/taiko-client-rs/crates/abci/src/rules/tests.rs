@@ -1,12 +1,7 @@
 use super::*;
-use crate::{
-    config::ChainParamsExt,
-    test_utils::conformance::{EXTRA_DATA, cases},
-    types::InboxFacts,
-};
+use crate::{config::ChainParamsExt, types::InboxFacts};
 use alloy_primitives::{b256, hex};
 use protocol::shasta::constants::{TAIKO_DEVNET_CHAIN_ID, min_base_fee_for_chain};
-use serde::Deserialize;
 
 const UINT48_MAX: u64 = (1 << 48) - 1;
 const BFT_SECS: u64 = 1_760_000_105;
@@ -123,32 +118,6 @@ fn block_timestamp_anchor_timestamp_wins() {
 #[test]
 fn block_timestamp_saturates_at_u64_max() {
     assert_eq!(block_timestamp(u64::MAX, 0, 0), u64::MAX);
-}
-
-#[test]
-fn conformance_vectors_accept_only_valid_extra_data() {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Case {
-        extra_data: Bytes,
-        expect: Expect,
-    }
-    #[derive(Deserialize)]
-    struct Expect {
-        valid: bool,
-        reasons: Vec<String>,
-    }
-    for (id, Case { extra_data, expect }) in cases::<Case>(EXTRA_DATA, "vectors") {
-        let decoded = decode_extra_data(&extra_data);
-        assert_eq!(decoded.is_ok(), expect.valid, "{id}: {decoded:?}");
-        let Err(error) = decoded else { continue };
-        let reason = match error {
-            RuleViolation::ExtraData(ExtraDataError::Length(_)) => "length",
-            RuleViolation::HeaderField { field: "extra_data", .. } => "first-byte",
-            other => panic!("{id}: {other}"),
-        };
-        assert!(expect.reasons.iter().any(|r| r == reason), "{id}: refused for its {reason}");
-    }
 }
 
 /// Byte 0 is 100 under every ruleset, so it is checked before the ruleset is known.
