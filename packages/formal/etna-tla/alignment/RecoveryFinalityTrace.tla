@@ -8,10 +8,7 @@ VARIABLES mode, early, poll, s, rows
 vars == <<mode,early,poll,s,rows>>
 Input == <<mode,Mask(early),poll>>
 First ==
-    LET h127 == StartSet(Fallback)
-        h128 == Advance(h127,Fallback)
-        h129 == Advance(h128,Signing(mode,129))
-        h130 == Advance(h129,Signing(mode,130))
+    LET h130 == BeforeLimit(mode)
     IN Advance(h130,Signing(mode,131))
 Ballot(cur,local) ==
     [phase |-> "read", cur |-> cur, local |-> local, view |-> {}, matched |-> {},

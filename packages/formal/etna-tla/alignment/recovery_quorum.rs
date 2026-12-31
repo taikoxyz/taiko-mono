@@ -9,6 +9,7 @@ use crate::{
 };
 use alloy_sol_types::SolCall;
 use etna_core::comet::validators::Validators;
+use recovery_rollover::Tail;
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc, time::Duration};
 use tendermint::block::BlockIdFlag;
 use tokio::{process::Command, task::JoinSet, time::timeout};
@@ -650,7 +651,7 @@ enum Exercise {
     Repropose(u64),
     Rebuild(u64),
     Confirm(u64, u64),
-    Rollover([u64; 4], Arc<snapshot::History>, Arc<snapshot::History>, Option<[u64; 2]>),
+    Rollover([u64; 4], Arc<snapshot::History>, Arc<snapshot::History>, Tail),
 }
 
 // Opening LevelDB for another read would itself rewrite the log. Compare
@@ -929,7 +930,7 @@ async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) 
             row[if repeat { 6 } else { 5 }] = trace.len() as u64 + 1;
             trace.push([row.as_slice(), &extra].concat());
         };
-        if let Exercise::Rollover(key, _, samples, finality) = exercise {
+        if let Exercise::Rollover(key, _, samples, tail) = exercise {
             assert!(views.next().is_none());
             let old = old_signers(&stdout, &stores);
             let homes = match_fresh(&mut fresh, &stores).await;
@@ -937,8 +938,7 @@ async fn compare(fx: &Fixture, root: &Path, inputs: &[u64], exercise: Exercise) 
                 record(extra);
             }
             let (g1, rounds) =
-                recovery_rollover::run(&selected, root, fresh, &stores, key, samples, finality)
-                    .await;
+                recovery_rollover::run(&selected, root, fresh, &stores, key, samples, tail).await;
             let observed: Vec<_> =
                 g1.iter().map(|row| [key.as_slice(), &[homes[1][2]], &old, row].concat()).collect();
             assert!(old_files(root) == retained.unwrap(), "G1 changed a retained G0 home");
@@ -982,7 +982,8 @@ async fn rollover() {
             }
         }
     }
-    drive_rollover(schedules(native), false).await;
+    let cases = schedules(native).into_iter().map(|input| (input.try_into().unwrap(), Tail::Plain));
+    drive_rollover(cases, 131).await;
 }
 
 #[tokio::test]
@@ -996,10 +997,34 @@ async fn finality() {
             }
         }
     }
-    drive_rollover(schedules(native), true).await;
+    let cases = schedules(native).into_iter().map(|input| {
+        let [mode, early, poll]: [u64; 3] = input.try_into().unwrap();
+        assert!(early <= 7 && poll <= 1);
+        ([0, 1, mode, 0], Tail::Finality([early, poll]))
+    });
+    drive_rollover(cases, 131).await;
 }
 
-async fn drive_rollover(cases: Vec<Vec<u64>>, per_peer: bool) {
+#[tokio::test]
+#[ignore = "requires the stock CometBFT test built by recovery_store.py"]
+async fn store() {
+    let mut native = Vec::new();
+    for mode in 0..=4 {
+        for target in [1, 2, 4] {
+            for stop in 0..=6 {
+                native.push(vec![mode, target, stop]);
+            }
+        }
+    }
+    let cases = schedules(native).into_iter().map(|input| {
+        let [mode, target, stop]: [u64; 3] = input.try_into().unwrap();
+        assert!(matches!(target, 1 | 2 | 4) && stop <= 6);
+        ([0, 1, mode, 0], Tail::Store([target, stop]))
+    });
+    drive_rollover(cases, 132).await;
+}
+
+async fn drive_rollover(cases: impl Iterator<Item = ([u64; 4], Tail)>, end: u64) {
     let mut spec = GenesisSpec { genesis_height: SWITCH, ..GenesisSpec::new(1) };
     spec.params.unsettled_limit = 4;
     let mut fx = Fixture::build(spec);
@@ -1016,15 +1041,8 @@ async fn drive_rollover(cases: Vec<Vec<u64>>, per_peer: bool) {
             .collect::<BTreeMap<_, _>>()
     };
     let old_words = load("g0-words.json", 124..=129);
-    let new_words = load("g1-words.json", 127..=131);
-    for input in cases {
-        let (key, finality) = if per_peer {
-            let [mode, early, poll]: [u64; 3] = input.try_into().unwrap();
-            assert!(early <= 7 && poll <= 1);
-            ([0, 1, mode, 0], Some([early, poll]))
-        } else {
-            (input.try_into().unwrap(), None)
-        };
+    let new_words = load("g1-words.json", 127..=end);
+    for (key, tail) in cases {
         let [old, branch, mode, cut] = key;
         assert!(old <= 1 && mode <= 4 && matches!(cut, 0 | 126..=131));
         let plan: &[u64] = match branch {
@@ -1035,7 +1053,7 @@ async fn drive_rollover(cases: Vec<Vec<u64>>, per_peer: bool) {
         };
         let dir = tempfile::tempdir().unwrap();
         let exercise =
-            Exercise::Rollover(key, old_words[&mode].clone(), new_words[&mode].clone(), finality);
+            Exercise::Rollover(key, old_words[&mode].clone(), new_words[&mode].clone(), tail);
         timeout(Duration::from_secs(60), compare(&fx, dir.path(), plan, exercise))
             .await
             .expect("generation transition timeout");

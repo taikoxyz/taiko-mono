@@ -49,25 +49,45 @@ def prefixes(jar):
     return result
 
 
-def snapshots(tests):
+def before_landing(jar):
+    # Old branch 1 has B and C at 129 while A only prevoted in round two.
+    # Take four heights before the unsigned probe in the original projection.
+    old = prefixes(jar)
+    histories = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
+    check_join(histories, old)
+    return old[0, 1], {m: histories[0, 1, m, 0][:-1] for m in range(5)}
+
+
+def joined(records, old, parents, kind):
+    for before, prefix, actual in records:
+        rows = typed(actual, kind)
+        mode = rows[0].mode
+        if typed(before, fresh.Row) != old or typed(prefix, Row) != parents.get(mode):
+            raise SystemExit(f"Different G0 or G1 prefix for {rows[0][:3]}")
+        yield rows
+
+
+def snapshots(tests, *, successor=False):
+    end = 132 if successor else 131
     modes = range(5)
     if set(tests) != {f"test_rollover{i}()" for i in modes}:
         raise SystemExit("Unexpected staking history grid")
     for test in tests.values():
         labels = [line.split()[0] for line in test["decoded_logs"] if line.startswith(("G0 ", "G1 "))]
-        if labels != ["G0"] * 6 + ["G1"] * 5:
+        if labels != ["G0"] * 6 + ["G1"] * (end - 126):
             raise SystemExit("Unexpected generation order in the staking history")
     return (observations(tests, modes, range(124, 130), "rollover", label="G0"),
-            observations(tests, modes, range(127, 132), "rollover", label="G1"))
+            observations(tests, modes, range(127, end + 1), "rollover", label="G1"))
 
 
-def stake_inputs(work, client):
+def stake_inputs(work, client, *, successor=False):
+    contract = "RecoveryStoreTest" if successor else "RolloverTraceTest"
     env = {**os.environ, "FOUNDRY_PROFILE": "default", "FOUNDRY_FFI": "false",
            "FOUNDRY_SRC": "alignment", "FOUNDRY_TEST": "alignment"}
     output = run(["forge", "test", "--offline", "-vv", "--json", "--match-contract",
-                  "^RolloverTraceTest$"], work, env=env, timeout=300)
-    tests = json.loads(output)["alignment/RolloverTrace.t.sol:RolloverTraceTest"]["test_results"]
-    for gen, cases in enumerate(snapshots(tests)):
+                  f"^{contract}$"], work, env=env, timeout=300)
+    tests = json.loads(output)[f"alignment/RolloverTrace.t.sol:{contract}"]["test_results"]
+    for gen, cases in enumerate(snapshots(tests, successor=successor)):
         (client / "crates/abci" / f"g{gen}-words.json").write_text(json.dumps(cases))
 
 
@@ -166,10 +186,10 @@ def options(description):
 
 
 @contextmanager
-def runner(revision):
+def runner(revision, *, successor=False):
     with TemporaryDirectory() as temp, protocol(revision, "RolloverTrace.t.sol") as work:
         client = stage(Path(temp), revision)
-        stake_inputs(work, client)
+        stake_inputs(work, client, successor=successor)
         stock = stock_consensus(client / "tools/etna-comet", "--build-wire",
                                 str(client / "crates/abci/etna-wire.test"))
         print(f"Etna ABCI at {revision} with {stock['module']}", flush=True)

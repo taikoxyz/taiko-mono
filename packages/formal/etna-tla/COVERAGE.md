@@ -603,10 +603,14 @@ and advances its synthetic tag before the next reader starts.
 
 The [five-block comparison](TLA.md#who-signs-after-recovery-and-the-first-landing)
 continues six of the earlier G0 histories through the first G1 landing.
-It uses `7de6b358ee` and `f319e70cf9`. The
-staking contract, SPEC sections 3, 4.2, 4.3, 8.4 and 9 and the ABCI app
-logic match across them. The socket server and launcher differ. The
-comparison runs the server and uses local signing without the launcher.
+The default comparison uses `7de6b358ee`. Repeat it with
+`--revision 3f47e6f9cdb636bf0becef1b2cab02c9f3b18f50`.
+SPEC sections 3, 4.2, 4.3, 8.4 and 9 and the ABCI app logic match.
+The newer staking contract requires a nonzero registrar for `setKeyAllowed`.
+These schedules register directly with the registrar disabled. All stored
+seat words agree across the two revisions and `f319e70cf9`. The socket
+server and launcher differ between the first two revisions. The comparison
+runs the server and uses local signing without the launcher.
 
 For each revision the [driver](alignment/recovery_rollover.py) compares
 210 histories in each direction. The 1,050 observations per direction
@@ -665,6 +669,29 @@ TLC must reject 4,180 controls, one per non-input field per round and
 one omitted retry per two-round history. The fixture assumes reliable
 delivery, scheduled finality and an unchanged canonical L1 child after
 the recovery. It does not displace a finalized L1 block.
+
+### Interrupting one peer during the first G1 settlement
+
+The [store comparison](TLA.md#does-the-handshake-execute-131-again)
+keeps the same prefixes and revisions as the local finality comparison.
+All peers authenticate 127 before voting. Five staking histories, three
+target peers and seven stop positions give 105 histories and 420 samples
+per direction and revision. The [driver](alignment/recovery_store.py)
+checks every cut, reopen, handshake and successor against those prefixes.
+TLC must reject 10,920 controls. Each one changes a single non-input
+field or omits one of the four samples.
+
+| Action at startup                              | Histories | Real calls to the app for 131 during replay |
+| :--------------------------------------------- | --------: | :------------------------------------------ |
+| Replay against the app at 130                  |        45 | One `FinalizeBlock` and one `Commit`        |
+| Use Comet's saved response with the app at 131 |        45 | None                                        |
+| Reopen after Comet saved state 131             |        15 | None                                        |
+
+In 28 histories the target key left the committee at 129 or 130.
+Its last signature stays at 128 or 129 while the node applies 131 and 132. In 15 histories the test saves the actual pending app state before
+pruning. The old file survives until the next increase of the retention
+floor. The execution engine and L1 are fixtures. The test reopens real
+local stores without a machine crash or WAL recovery.
 
 ### Native worker restarts
 
@@ -777,7 +804,7 @@ CI checks the clean export first. It then removes each history and
 each observation in turn and requires the validator to reject the
 result. For a consecutive, one-based `step` column, CI also repeats
 each nonterminal deletion with the remaining steps renumbered.
-The 53 exports exercise 2,510 history deletions, 25,123 row deletions and
+The 54 exports exercise 2,615 history deletions, 25,543 row deletions and
 17,185 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
@@ -819,6 +846,7 @@ or a different violation fails the check.
 | RecoveryConfirmTrace  |      18 | Substitute a later prevote for the precommit | `ConfirmOrder`     |
 | RecoveryRolloverTrace |      40 | Acknowledge Commit before pruning            | `RolloverOrder`    |
 | RecoveryFinalityTrace |      30 | Skip a mixed prevote timeout                 | `FinalityOrder`    |
+| RecoveryStoreTrace    |      26 | Reuse a saved response before the app save   | `StoreOrder`       |
 | PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
 | ResubmitTrace         |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
@@ -841,14 +869,14 @@ or a different violation fails the check.
 | LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 588 changes exercise 51 projections. The 53 baseline runs include
+These 614 changes exercise 52 projections. The 54 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 141 additional progress checks. Thirty remove weak fairness
-across 28 trace modules, including both replay policies. The other 111 keep
+There are 154 additional progress checks. Thirty-one remove weak fairness
+across 29 trace modules, including both replay policies. The other 123 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -893,6 +921,9 @@ pruning, commit, inclusion, the unsigned probe, L1 finality or the record read.
 Twelve local finality probes stop proposal handling, voting, a timeout,
 round change, decision, cached execution, cold waiting, release,
 completion or the final record check.
+Twelve store probes stop the decision, execution, response save, app
+save, pruning, commit, acknowledgement, state save, reopen, record check,
+handshake or next landing.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

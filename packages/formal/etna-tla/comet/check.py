@@ -168,7 +168,8 @@ if __name__ == "__main__":
                        "catchup_test.go", "limit_test.go", "progress_test.go", "progress_rpc_test.go",
                        "progress_replay_test.go", "progress_cold_test.go", "recovery_quorum_test.go",
                        "recovery_rounds_test.go", "recovery_fresh_test.go",
-                       "recovery_confirm_test.go", "recovery_rollover_test.go", "recovery_finality_test.go")
+                       "recovery_confirm_test.go", "recovery_rollover_test.go", "recovery_finality_test.go",
+                       "recovery_store_test.go")
         print(json.dumps({"module": MODULE, "sum": CHECKSUM}))
     elif args.wal_only:
         print(json.dumps({"module": MODULE, "sum": CHECKSUM, "histories": run(wal_only=True)}))

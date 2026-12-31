@@ -2493,6 +2493,61 @@ block parts arrive, timers fire when scheduled, and local finality
 catches up as described. The driver schedules polls explicitly. It
 measures neither autonomous poll timing nor the time needed for a quorum.
 
+#### Does the handshake execute 131 again?
+
+Keep [the same parent at 130](#who-has-to-wait-for-l1-at-131).
+All three nodes now see the finalized landing of 127 before round zero.
+Two apply the decision. Interrupt only the third node, reopen its stores,
+run the stock CometBFT handshake and let all three sign or observe 132.
+
+```sh
+python3 alignment/recovery_store.py "$TLA2TOOLS_JAR" --traces
+```
+
+Compare **`4 1 2`** and **`4 1 3`**. Mode 4 changes the signing set from
+AC at 129 to BC at 130. Target 1 selects A, whose last signature stays
+at 129. The third number selects an interruption. In both runs Comet has
+saved block 131 and its `FinalizeBlock` response. The live app still says 130. After reopening, `Info` reports 130 in the first case and 131 in
+the second. That single difference changes the [handshake](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L404-L451).
+
+| Stop | Last completed operation on the target          | Comet state | Last app file | Handshake        |
+| ---: | :---------------------------------------------- | ----------: | ------------: | :--------------- |
+|    0 | Save the block and commits                      |         130 |           130 | Call the app     |
+|    1 | Finish `FinalizeBlock` in the app               |         130 |           130 | Call the app     |
+|    2 | Save the response in Comet                      |         130 |           130 | Call the app     |
+|    3 | Save the pending app state before pruning       |         130 |           131 | Use the response |
+|    4 | Complete `Commit` in the app but lose the reply |         130 |           131 | Use the response |
+|    5 | Deliver the reply to Comet                      |         130 |           131 | Use the response |
+|    6 | Save the new Comet state                        |         131 |           131 | No replay        |
+
+Read the four [observations](alignment/recovery_store.py) per input
+in order. Step 0 samples the interruption. Step 1 reads the reopened app
+after a fresh check of checkpoint 127. Step 2 samples the handshake result.
+Step 3 follows the finalized landing of 128 and the decision at 132.
+`replay` counts Comet blocks replayed. `finals` and `commits` count calls
+that completed in the actual app. `ack` counts Commit replies that reached
+the executor. A replay can have all three call and reply counts at zero.
+
+The [Go fixture](comet/testdata/recovery_store_test.go) interrupts the
+[executor](https://github.com/cometbft/cometbft/blob/v0.40.1/state/execution.go#L325-L370)
+and checks stored responses, state, votes and signatures against another
+node. The [Rust fixture](alignment/recovery_store.rs) compares the pending
+state and ABCI response across peers and through a real app replay. At
+stops 1 and 2 the mock execution engine has already reached 131 when
+the app reloads 130. Stop 3 constructs the image between [the save and
+prune calls](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L345-L360)
+using `Store::save` on the actual pending state. File 126 survives the
+handshake. When the retained floor advances again at 132, the app removes
+126 and 127. The successor also confirms the exact votes seen for 131.
+The commit for 132 itself still lacks a successor.
+
+The [model](alignment/RecoveryStoreTrace.tla) separates the app file,
+live state, execution head and each Comet store. It assumes a successful
+reopen, a responsive L1 and EL, and delivery of all eligible votes.
+The test controls call boundaries and reopens local stores cleanly.
+It does not simulate power loss, partial file writes, WAL replay,
+a new L1 fork during the handshake or a launcher restart.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

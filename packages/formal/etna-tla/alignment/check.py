@@ -51,6 +51,7 @@ PROGRESS = {
     "RecoveryConfirmTrace": "ConfirmProgress",
     "RecoveryRolloverTrace": "RolloverProgress",
     "RecoveryFinalityTrace": "FinalityProgress",
+    "RecoveryStoreTrace": "StoreProgress",
     "RecoveryLagTrace": "LagProgress",
     "LanderReorgTrace": "LanderProgress",
     "ProofSuccessTrace": "SuccessProgress",

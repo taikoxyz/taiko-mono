@@ -38,6 +38,7 @@ import recovery_finality
 import recovery_fresh
 import recovery_rounds
 import recovery_rollover
+import recovery_store
 import recovery_vote
 import peer_pool
 import reorg
@@ -143,6 +144,7 @@ BASELINES = {
     "RecoveryConfirmTrace": (recovery_confirm.Row, recovery_confirm.index),
     "RecoveryFinalityTrace": (recovery_finality.Row, recovery_finality.index),
     "RecoveryRolloverTrace": (recovery_rollover.Row, recovery_rollover.index),
+    "RecoveryStoreTrace": (recovery_store.Row, recovery_store.index),
     "RecoveryVoteTrace": (recovery_vote.Row, recovery_vote.index),
     "FinalReorgTrace": (final_reorg.Row, final_reorg.index),
     "RecoveryLagTrace": (recovery_lag.Row, recovery_lag.index),
@@ -195,6 +197,35 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryStoreTrace": ("RecoveryStore", "StoreOrder", (
+        ("reuse the previous proposer", "!.proposer = cur.proposer", "!.proposer = s.cur.proposer"),
+        ("advance an inactive signer's last vote", "IF who \\in votes THEN h ELSE @", "h"),
+        ("leave the previous seen vote set", "!.seen = votes", "!.seen = {}"),
+        ("omit the stored parent commit", "!.confirmed = s.seen", "!.confirmed = {}"),
+        ("save state with the block", "!.block = h,", "!.block = h, !.comet = h,"),
+        ("execute before the first stop", 'After(0,"execute")', '"execute"'),
+        ("leave the execution head behind", "!.el = s.block", "!.el = @"),
+        ("expose the pending height as committed", "!.pending = s.block,", "!.pending = s.block, !.local = s.block,"),
+        ("skip saving the response", "!.response = s.block", "!.response = @"),
+        ("leave the app file at its parent", "!.disk = s.pending", "!.disk = @"),
+        ("save the old checkpoint", "!.checkpoint = s.trust", "!.checkpoint = @"),
+        ("prune before the save interruption", 'After(3,"prune")', '"prune"'),
+        ("leave the old retained file", "!.floor = s.checkpoint", "!.floor = @"),
+        ("lose the application commit", "!.commits = @ + 1", "!.commits = @"),
+        ("acknowledge a lost reply", 'After(4,"ack")', '"ack"'),
+        ("lose the reply", "!.ack = @ + 1", "!.ack = @"),
+        ("skip the state write", "!.comet = s.block", "!.comet = @"),
+        ("reopen at the consensus height", "!.local = s.disk", "!.local = s.comet"),
+        ("reopen with the old trust", "!.trust = 0", "!.trust = @"),
+        ("reset the execution head on reopen", '!.phase = "read",', '!.phase = "read", !.el = s.disk,'),
+        ("authenticate the previous checkpoint", "!.trust = 127", "!.trust = 126"),
+        ("count a synchronized store as a replay", "!.replay = todo", "!.replay = 1"),
+        ("reuse a response before the app save", 's.local = s.comet -> "execute"',
+         's.local = s.comet -> IF s.response = s.block THEN "record" ELSE "execute"'),
+        ("miss the state-only replay", 's.response = s.block -> "state"', 's.response = s.block -> "record"'),
+        ("omit the handshake replay count", "!.replay = todo", "!.replay = 0"),
+        ("advance the next checkpoint too far", "!.trust = 128", "!.trust = 129"),
+    )),
     "RecoveryFinalityTrace": ("RecoveryFinality", "FinalityOrder", (
         ("reuse the fallback committee at 131", "Advance(h130,Signing(mode,131))", "Advance(h130,Fallback)"),
         ("treat inclusion as local finality", "Ballot(First,early)", "Ballot(First,Peers)"),
@@ -1008,6 +1039,7 @@ FAIRNESS = {
     "RecoveryConfirmTrace": "WF_vars(Next)",
     "RecoveryFinalityTrace": "WF_vars(Next)",
     "RecoveryRolloverTrace": "WF_vars(Next)",
+    "RecoveryStoreTrace": "WF_vars(Next)",
     "RecoveryVoteTrace": "WF_voteVars(VoteNext)",
     "RecoveryLagTrace": "WF_lagVars(LagNext)",
     "RecoveryNodeTrace": "WF_nodeVars(NodeNext)",
@@ -1035,6 +1067,12 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryStoreTrace":
+        for phase, action in (("decide", "Decide"), ("execute", "Execute"), ("result", "SaveResult"),
+                              ("save", "SaveApp"), ("prune", "Prune"), ("commit", "Commit"),
+                              ("ack", "Reply"), ("state", "SaveState"), ("reopen", "Reopen"),
+                              ("read", "Authenticate"), ("handshake", "Handshake"), ("land", "LandNext")):
+            yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
     if module == "RecoveryFinalityTrace":
         yield "do not start a new round", 's.phase = "retry" THEN Retry', 's.phase = "retry" THEN FALSE'
         for phase, action in (("prepare", "Prepare"), ("process", "Process"), ("vote", "Prevote"),

@@ -180,6 +180,12 @@ With two units out of three, C alone cannot decide. Once B joins C,
 the observer A can have the block and both commit records on disk
 while its application still reports 130.
 
+**Does Comet run the application again after a restart?**
+[Move the interruption by one write](TLA.md#does-the-handshake-execute-131-again).
+Comet has saved the same block and response in both cases. With the last
+app file at 130 it repeats `FinalizeBlock` and `Commit`. With that file at
+131 it uses the saved response, even if it never received the Commit reply.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

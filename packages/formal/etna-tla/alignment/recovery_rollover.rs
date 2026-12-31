@@ -1,4 +1,4 @@
-//! Continue all three recovered stores through the first five G1 consensus heights.
+//! Continue all three recovered stores through the first G1 consensus heights.
 use super::*;
 use crate::{
     AppState,
@@ -22,12 +22,21 @@ use tokio::{process::Command, task::JoinSet, time::timeout};
 
 #[path = "recovery_finality.rs"]
 mod finality;
+#[path = "recovery_store.rs"]
+mod persistence;
+
+pub(super) enum Tail {
+    Plain,
+    Finality([u64; 2]),
+    Store([u64; 2]),
+}
 
 const CHECKPOINT: u64 = 126;
 const FIRST: u64 = 127;
 const EPOCH_BOUNDARY: u64 = 128;
 const LIMIT: u64 = 130;
 const LAST: u64 = 131;
+const SUCCESSOR: u64 = LAST + 1;
 const UNIT: u64 = 1_000_000_000;
 pub(super) const MINIMUM: u64 = 3 * UNIT + 2;
 
@@ -100,10 +109,10 @@ fn check_target(app: &Node, pin: u64, height: u64) {
     assert!(app.trust.is_ready(), "{:?}", app.trust.reason);
     let target = app.trust.target.as_ref().unwrap();
     let state = app.state().unwrap();
-    let (el, comet) = if height == FIRST {
-        let first = app.store.load_at(FIRST).unwrap().unwrap();
-        assert_eq!((first.generation, first.last_height), (1, FIRST));
-        (first.parent.hash, first.last_comet_hash)
+    let (el, comet) = if matches!(height, FIRST | EPOCH_BOUNDARY) {
+        let landed = app.store.load_at(height).unwrap().unwrap();
+        assert_eq!((landed.generation, landed.last_height), (1, height));
+        (landed.parent.hash, landed.last_comet_hash)
     } else {
         assert_eq!(height, CHECKPOINT);
         let recovery = state.recovery.as_ref().unwrap();
@@ -161,7 +170,9 @@ async fn reopen(app: &mut Node, cut: u64) {
 // Rebuild the parent Inbox from its actual words before applying the
 // landing. Preserving its root checks that this projection includes all
 // prior records, including G0's two landings and G1's activation at 69.
-fn include(app: &Node, pin: u64, first: &AppState) {
+fn include(app: &Node, pin: u64, landed: &AppState) {
+    let height = landed.last_height;
+    assert!(matches!(height, FIRST | EPOCH_BOUNDARY));
     let address = app.params.inbox;
     let mut slots = inbox::anchor_slots();
     slots.push(inbox::slot(inbox::CONFIG_HASH));
@@ -171,6 +182,9 @@ fn include(app: &Node, pin: u64, first: &AppState) {
     for height in [123, 124, CHECKPOINT] {
         slots.extend(inbox::landing_record_slots(height));
     }
+    if height == EPOCH_BOUNDARY {
+        slots.extend(inbox::landing_record_slots(FIRST));
+    }
     let l1 = app.l1().state();
     assert!(!l1.headers.contains_key(&(pin + 1)));
     let parent = l1.headers[&pin].clone();
@@ -178,13 +192,13 @@ fn include(app: &Node, pin: u64, first: &AppState) {
     drop(l1);
     let mut words: Vec<_> = proof.storage.into_iter().map(|w| (w.slot, w.value)).collect();
     assert_eq!(inbox_words_state(address, words.clone()).state_root(), parent.state_root());
-    let [link, el, comet] = inbox::landing_record_slots(FIRST);
+    let [link, el, comet] = inbox::landing_record_slots(height);
     words.extend([
-        (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(FIRST)),
-        (inbox::slot(inbox::LAST_CHECKPOINT_HASH), first.parent.hash.into()),
-        (link, (U256::from(1) << 48usize) | U256::from(CHECKPOINT)),
-        (el, first.parent.hash.into()),
-        (comet, first.last_comet_hash.into()),
+        (inbox::slot(inbox::LAST_CHECKPOINT_HEIGHT), U256::from(height)),
+        (inbox::slot(inbox::LAST_CHECKPOINT_HASH), landed.parent.hash.into()),
+        (link, (U256::from(1) << 48usize) | U256::from(height - 1)),
+        (el, landed.parent.hash.into()),
+        (comet, landed.last_comet_hash.into()),
     ]);
     let mut header = l1_header(pin + 1, Fixture::l1_timestamp(pin + 1));
     header.parent_hash = parent.hash();
@@ -251,6 +265,7 @@ async fn apply(
     history: &snapshot::History,
     req: request::FinalizeBlock,
     observer: Option<&finality::Observer>,
+    replay: bool,
 ) -> Result<Response, AbciError> {
     let parent = app.state().unwrap().clone();
     let h = req.height.value();
@@ -288,7 +303,7 @@ async fn apply(
     let words = &sample.words;
     app.engine().set_staking_words(el, app.params.staking, words);
     let start = app.engine().state().calls.len();
-    let out = if anchor.is_some() {
+    let out = if anchor.is_some() || replay {
         app.handle(Request::FinalizeBlock(req)).await?
     } else {
         assert_eq!(h, LAST);
@@ -323,13 +338,19 @@ async fn apply(
     };
     assert_eq!(pending.next_validators, expected);
     snapshot::check_updates(&parent.next_validators, &expected, &finalize::updates_of(result));
-    let checkpoint = if h == LAST {
-        let child = env.anchor.as_ref().expect("H131 must carry the new anchor");
+    let checkpoint = if h >= LAST {
+        let height = h - (LIMIT - CHECKPOINT);
+        let child = env.anchor.as_ref().expect("expected a new anchor at the limit");
         assert_eq!(child.l1_header, app.l1().state().headers[&pending.anchor.number]);
         assert_eq!(pending.anchor.hash, child.l1_header.hash());
-        assert_eq!(pending.anchor.inbox.last_checkpoint_height, FIRST);
-        assert_eq!(app.store.state_heights().unwrap(), (CHECKPOINT..=LIMIT).collect::<Vec<_>>());
-        app.store.load_at(FIRST).unwrap().unwrap().parent.hash
+        assert_eq!(pending.anchor.inbox.last_checkpoint_height, height);
+        if h == LAST {
+            assert_eq!(
+                app.store.state_heights().unwrap(),
+                (CHECKPOINT..=LIMIT).collect::<Vec<_>>()
+            );
+        }
+        app.store.load_at(height).unwrap().unwrap().parent.hash
     } else {
         pending.recovery.as_ref().unwrap().el_hash
     };
@@ -375,8 +396,9 @@ struct Peer {
     pin: u64,
     history: Arc<snapshot::History>,
     baseline: Arc<AppState>,
-    events: Arc<Mutex<[Events; 6]>>,
+    events: Arc<Mutex<[Events; 7]>>,
     observer: Option<finality::Observer>,
+    persistence: Option<Arc<persistence::Trial>>,
 }
 
 impl AbciHandler for Peer {
@@ -396,6 +418,9 @@ impl AbciHandler for Peer {
         let mut observer = self.observer.as_mut().filter(|_| h >= LAST);
         let (height, event, out) = match req {
             Request::Flush => return app.handle(req).await,
+            Request::Info(_) if self.persistence.is_some() => {
+                return self.persistence.as_ref().unwrap().info(app, self.bit, req).await;
+            }
             Request::Echo(e) => {
                 let (height, event) = match e.message.as_str() {
                     "reopen" => {
@@ -404,6 +429,14 @@ impl AbciHandler for Peer {
                     }
                     "finality/view" | "finality/read" => {
                         observer.unwrap().echo(app, self.pin, &e.message).await;
+                        return Ok(Response::Echo(response::Echo { message: "ready".into() }));
+                    }
+                    command if command.starts_with("store/") => {
+                        self.persistence
+                            .as_ref()
+                            .unwrap()
+                            .echo(app, self.bit, self.pin, command)
+                            .await;
                         return Ok(Response::Echo(response::Echo { message: "ready".into() }));
                     }
                     "rollover/include" | "rollover/final" => {
@@ -462,6 +495,7 @@ impl AbciHandler for Peer {
                 let expected_pin = match h {
                     FIRST => 69,
                     LAST => self.pin + 1,
+                    SUCCESSOR => self.pin + 2,
                     _ => self.pin,
                 };
                 assert_eq!(block.anchor.number, expected_pin);
@@ -475,7 +509,7 @@ impl AbciHandler for Peer {
                         block.anchor.inbox.recovery_generation,
                         block.anchor.inbox.last_checkpoint_height
                     ),
-                    (1, if h == LAST { FIRST } else { CHECKPOINT })
+                    (1, CHECKPOINT + h.saturating_sub(LIMIT))
                 );
                 assert_eq!(
                     successor::NextBlock::writes_since(app, start),
@@ -489,14 +523,21 @@ impl AbciHandler for Peer {
                 if let Some(peer) = observer.as_deref() {
                     peer.decide(app.verdicts.get(&p.hash).is_some());
                 }
-                return apply(app, self.mode, &self.history, p, observer.as_deref()).await;
+                if let Some(run) = self.persistence.as_ref().filter(|_| h == LAST) {
+                    return run.decide(app, self.bit, &self.history, p).await;
+                }
+                return apply(app, self.mode, &self.history, p, observer.as_deref(), false).await;
             }
             Request::Commit => {
                 let pending = app.pending.clone().unwrap();
-                assert_eq!(
-                    app.store.load_at(CHECKPOINT).unwrap().as_ref(),
-                    Some(self.baseline.as_ref())
-                );
+                if h == SUCCESSOR {
+                    self.persistence.as_ref().unwrap().check_floor(app, self.bit);
+                } else {
+                    assert_eq!(
+                        app.store.load_at(CHECKPOINT).unwrap().as_ref(),
+                        Some(self.baseline.as_ref())
+                    );
+                }
                 let out = app.handle(req).await?;
                 assert_eq!(app.state(), Some(&pending));
                 assert_eq!(app.store.load().unwrap().as_ref(), Some(&pending));
@@ -551,7 +592,7 @@ pub(super) async fn run(
     stores: &[Store],
     [_, _, mode, cut]: [u64; 4],
     history: Arc<snapshot::History>,
-    plan: Option<[u64; 2]>,
+    tail: Tail,
 ) -> (Vec<Vec<u64>>, Option<Vec<Vec<u64>>>) {
     assert_eq!((nodes.len(), stores.len()), (3, 3));
     assert!(matches!(cut, 0 | CHECKPOINT..=LAST));
@@ -582,18 +623,27 @@ pub(super) async fn run(
         "recoveryTime": recovery_time,
         "parentHash": baseline.parent.hash.as_slice(), "oldChain": old[0].chain_id,
     });
-    let (test, tag) = if let Some([early, poll]) = plan {
-        config["early"] = json!(early);
-        config["poll"] = json!(poll);
-        ("TestEtnaRecoveryFinality", "ETNA-FINALITY ")
-    } else {
-        ("TestEtnaRecoveryRollover", "ETNA-ROLLOVER ")
+    let mut trial = None;
+    let mut persistence = None;
+    let (test, tag) = match tail {
+        Tail::Plain => ("TestEtnaRecoveryRollover", "ETNA-ROLLOVER "),
+        Tail::Finality([early, poll]) => {
+            config["early"] = json!(early);
+            config["poll"] = json!(poll);
+            trial = Some(finality::Trial::new(&nodes, mode, [early, poll]));
+            ("TestEtnaRecoveryFinality", "ETNA-FINALITY ")
+        }
+        Tail::Store([target, stop]) => {
+            config["target"] = json!(target);
+            config["stop"] = json!(stop);
+            persistence = Some(persistence::Trial::new(mode, target, stop));
+            ("TestEtnaRecoveryStore", "ETNA-STORE ")
+        }
     };
     fs::write(&input, config.to_string()).unwrap();
-    let trial = plan.map(|policy| finality::Trial::new(&nodes, mode, policy));
-    let pin = successor::fresh_pin(1);
+    let pin = successor::fresh_pin(if persistence.is_some() { 2 } else { 1 });
     assert!(pin > 69);
-    let events = Arc::new(Mutex::new([Events::default(); 6]));
+    let events = Arc::new(Mutex::new([Events::default(); 7]));
     let mut workers = JoinSet::new();
     let mut fresh = Vec::new();
     for (i, (app, port)) in nodes.into_iter().zip(ports).enumerate() {
@@ -612,6 +662,7 @@ pub(super) async fn run(
             baseline: baseline.clone(),
             events: events.clone(),
             observer: trial.as_ref().map(|run| run.observer(1 << i)),
+            persistence: persistence.clone(),
         };
         let addr = port.address();
         drop(port);
@@ -645,7 +696,12 @@ pub(super) async fn run(
     let mut lines = stdout.lines().filter_map(|line| line.strip_prefix(tag));
     let body = lines.next().unwrap();
     assert!(lines.next().is_none());
-    let (mut rows, rounds) = if let Some(run) = trial {
+    let events = *events.lock().unwrap();
+    let (mut rows, rounds) = if let Some(run) = &persistence {
+        let [prefix, samples]: [Vec<Vec<u64>>; 2] = serde_json::from_str(body).unwrap();
+        assert_eq!(prefix.len(), 4);
+        (prefix, Some(run.rows(samples, &events)))
+    } else if let Some(run) = trial {
         let [prefix, votes]: [Vec<Vec<u64>>; 2] = serde_json::from_str(body).unwrap();
         assert_eq!(prefix.len(), 4);
         (prefix, Some(run.rows(votes)))
@@ -654,12 +710,21 @@ pub(super) async fn run(
         assert_eq!(rows.len(), 5);
         (rows, None)
     };
-    let events = *events.lock().unwrap();
     let mut reopened = events[0].masks[0];
     let mut rechecked = events[0].rechecked.unwrap_or_default();
     assert_eq!(reopened, if cut == CHECKPOINT { 7 } else { 0 });
     for (i, store) in fresh.iter().enumerate() {
-        assert_eq!(store.state_heights().unwrap(), (FIRST..=LAST).collect::<Vec<_>>());
+        if persistence.is_some() {
+            assert_eq!(
+                store.state_heights().unwrap(),
+                (EPOCH_BOUNDARY..=SUCCESSOR).collect::<Vec<_>>()
+            );
+            for h in EPOCH_BOUNDARY..=SUCCESSOR {
+                assert_eq!(store.load_at(h).unwrap(), fresh[0].load_at(h).unwrap());
+            }
+        } else {
+            assert_eq!(store.state_heights().unwrap(), (FIRST..=LAST).collect::<Vec<_>>());
+        }
         assert!(store.fatal_evidence().unwrap().is_none());
         assert_eq!(store.load_original_genesis().unwrap().as_ref(), Some(&genesis));
         assert!(store.load_at(CHECKPOINT).unwrap().is_none());
@@ -683,10 +748,16 @@ pub(super) async fn run(
             assert_eq!(rechecked, 0);
             rechecked = event.rechecked.unwrap();
         }
-        let state = fresh[0].load_at(h).unwrap().unwrap();
-        for store in &fresh[1..] {
-            assert_eq!(store.load_at(h).unwrap().as_ref(), Some(&state));
-        }
+        let state = if let Some(run) = persistence.as_ref().filter(|_| h == FIRST) {
+            // H132 pruned 127. Use the image read from all peers before H132.
+            run.first()
+        } else {
+            let state = fresh[0].load_at(h).unwrap().unwrap();
+            for store in &fresh[1..] {
+                assert_eq!(store.load_at(h).unwrap().as_ref(), Some(&state));
+            }
+            state
+        };
         for store in stores {
             if let Some(previous) = store.load_at(h).unwrap() {
                 assert_ne!(previous.parent.hash, state.parent.hash);

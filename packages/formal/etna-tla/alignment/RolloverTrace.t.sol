@@ -40,6 +40,10 @@ contract RolloverTraceTest is EtnaStakingTestBase {
         assertTrue(staking.bondAt(id).holdsSeat);
     }
 
+    function _lastHeight() internal pure virtual returns (uint256) {
+        return 131;
+    }
+
     function _trace(uint256 mode) private {
         vm.roll(123);
         // Bonds A, B and C match test_key(1), test_key(2) and test_key(3).
@@ -76,7 +80,7 @@ contract RolloverTraceTest is EtnaStakingTestBase {
 
         assertTrue(vm.revertToStateAndDelete(checkpoint));
         vm.roll(126);
-        for (uint256 h = 127; h <= 131; ++h) {
+        for (uint256 h = 127; h <= _lastHeight(); ++h) {
             _blockStart(1, 0);
             // Both the generation change and the absolute boundary require
             // a full store. Transactions at 127 first affect the latter.
@@ -144,5 +148,12 @@ contract RolloverTraceTest is EtnaStakingTestBase {
                 vm.toString(abi.encode(words))
             )
         );
+    }
+}
+
+// The interrupted app needs the next block to confirm the replayed votes.
+contract RecoveryStoreTest is RolloverTraceTest {
+    function _lastHeight() internal pure override returns (uint256) {
+        return 132;
     }
 }

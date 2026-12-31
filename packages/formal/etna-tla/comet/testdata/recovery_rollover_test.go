@@ -29,6 +29,7 @@ type rolloverInput struct {
 	Genesis      []string
 	Mode, Cut    int64
 	Early, Poll  int64
+	Target, Stop int64
 	OldChain     string
 	RecoveryTime int64
 	ParentHash   []byte
@@ -132,35 +133,41 @@ func (r *rolloverTrace) resume(t *testing.T, st sm.State, reopen bool) {
 			require.Equal(t, n.key.Key.Address, key.Key.Address)
 			n.key = key
 		}
-		// Rust publishes a new start directory on each open. Parse the
-		// file that the launcher would see, including after each reopen.
-		doc, err := types.GenesisDocFromFile(r.paths[i])
-		require.NoError(t, err)
-		require.Equal(t, r.doc, doc)
-		loaded, err := n.stores.states.Load()
-		require.NoError(t, err)
-		require.True(t, loaded.Equals(st))
-		n.State = n.stores.consensus(loaded)
-		bus := types.NewEventBus()
-		require.NoError(t, bus.Start())
-		t.Cleanup(func() {
-			if bus.IsRunning() {
-				require.NoError(t, bus.Stop())
-			}
-		})
-		n.SetEventBus(bus)
-		n.SetPrivValidator(n.key)
-		n.checkLast(r.last[i])
-		if r.seen == nil {
-			require.Equal(t, st.InitialHeight, n.Height)
-			require.True(t, loaded.LastBlockID.IsZero())
-			require.Nil(t, n.LastCommit)
-			require.Zero(t, n.blockStore.Height())
-		} else {
-			require.Equal(t, st.LastBlockHeight+1, n.Height)
-			rebuilt := n.LastCommit.MakeExtendedCommit(st.ConsensusParams.ABCI).ToCommit()
-			require.Equal(t, r.seen.ToProto(), rebuilt.ToProto())
+		r.resumePeer(t, i, st)
+	}
+}
+
+func (r *rolloverTrace) resumePeer(t *testing.T, i int, st sm.State) {
+	t.Helper()
+	n := r.peers[i]
+	// Rust publishes a new start directory on each open. Parse the
+	// file that the launcher would see, including after each reopen.
+	doc, err := types.GenesisDocFromFile(r.paths[i])
+	require.NoError(t, err)
+	require.Equal(t, r.doc, doc)
+	loaded, err := n.stores.states.Load()
+	require.NoError(t, err)
+	require.True(t, loaded.Equals(st))
+	n.State = n.stores.consensus(loaded)
+	bus := types.NewEventBus()
+	require.NoError(t, bus.Start())
+	t.Cleanup(func() {
+		if bus.IsRunning() {
+			require.NoError(t, bus.Stop())
 		}
+	})
+	n.SetEventBus(bus)
+	n.SetPrivValidator(n.key)
+	n.checkLast(r.last[i])
+	if r.seen == nil {
+		require.Equal(t, st.InitialHeight, n.Height)
+		require.True(t, loaded.LastBlockID.IsZero())
+		require.Nil(t, n.LastCommit)
+		require.Zero(t, n.blockStore.Height())
+	} else {
+		require.Equal(t, st.LastBlockHeight+1, n.Height)
+		rebuilt := n.LastCommit.MakeExtendedCommit(st.ConsensusParams.ABCI).ToCommit()
+		require.Equal(t, r.seen.ToProto(), rebuilt.ToProto())
 	}
 }
 

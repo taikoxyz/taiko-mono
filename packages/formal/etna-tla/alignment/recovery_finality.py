@@ -3,11 +3,10 @@
 from collections import namedtuple
 from itertools import product
 
-import recovery_fresh as fresh
 import recovery_rollover as rollover
 from check import changed, tlc
 from client import replay
-from restart import compare, typed
+from restart import compare
 from wait import index as index_inputs
 
 MODULE = "RecoveryFinalityTrace"
@@ -27,27 +26,12 @@ def index(histories):
     return logs
 
 
-def prefixes(jar):
-    # Old branch 1 has B and C at 129 while A only prevoted in round two.
-    # Take four heights before the unsigned probe in the original projection.
-    old = rollover.prefixes(jar)
-    histories = rollover.index(tlc(jar, rollover.SCENARIO, module=rollover.MODULE, row_type=rollover.Row))
-    rollover.check_join(histories, old)
-    return old[0, 1], {m: histories[0, 1, m, 0][:-1] for m in range(5)}
-
-
 def observe(client, old, parents, model=None):
     if model is not None and model.keys() != GRID:
         raise SystemExit("Missing finality inputs")
     cases = None if model is None else set(model)
-    logs = []
-    for before, prefix, actual in replay(client, "restart::recovery_quorum::finality", cases, ignored=True):
-        rows = typed(actual, Row)
-        mode = rows[0].mode
-        if typed(before, fresh.Row) != old or typed(prefix, rollover.Row) != parents.get(mode):
-            raise SystemExit(f"Different G0 or G1 prefix for {rows[0][:3]}")
-        logs.append(rows)
-    return index(logs)
+    records = replay(client, "restart::recovery_quorum::finality", cases, ignored=True)
+    return index(rollover.joined(records, old, parents, Row))
 
 
 def check_join(logs, parents):
@@ -101,7 +85,7 @@ def controls(logs):
 def main():
     jar, revision, traces = rollover.options(__doc__)
     model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
-    old, parents = prefixes(jar)
+    old, parents = rollover.before_landing(jar)
     check_join(model, parents)
     with rollover.runner(revision) as client:
         native = observe(client, old, parents)

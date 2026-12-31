@@ -40,4 +40,10 @@ Signing(mode,h) ==
     CASE h < 129 \/ mode = 0 \/ (h = 129 /\ mode = 3) -> Fallback
       [] mode = 2 \/ (h = 129 /\ mode = 4) -> AC
       [] OTHER -> BC
+
+BeforeLimit(mode) ==
+    LET h127 == StartSet(Fallback)
+        h128 == Advance(h127,Fallback)
+        h129 == Advance(h128,Signing(mode,129))
+    IN Advance(h129,Signing(mode,130))
 ==========================================================================
