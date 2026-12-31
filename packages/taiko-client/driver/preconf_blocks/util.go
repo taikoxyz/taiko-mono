@@ -110,6 +110,12 @@ func (s *PreconfBlockAPIServer) checkMessageBlockNumber(
 	return headL1Origin, nil
 }
 
+// tooOldToRequest reports whether a block is so far behind the given confirmed tip that this node does
+// not request it from its peers.
+func tooOldToRequest(blockID, tip uint64) bool {
+	return tip >= requestSyncMargin && blockID <= tip-requestSyncMargin
+}
+
 // deterministicJitter returns a deterministic jitter based on the peer ID and block hash,
 // such that we dont immediately reply to messages.
 func deterministicJitter(self peer.ID, h common.Hash, max time.Duration) time.Duration {

@@ -496,12 +496,12 @@ func (s *PreconfBlockAPIServer) OnUnsafeL2Response(
 			"blockID", uint64(msg.ExecutionPayload.BlockNumber),
 			"hash", msg.ExecutionPayload.BlockHash.Hex(),
 		)
-		// Do not cache a block that L1 already confirmed, unless this node requested it. An L1 reorg
-		// can make that block necessary again, and this node does not repeat a request.
-		if !s.blockRequestsCache.Contains(msg.ExecutionPayload.BlockHash) {
-			if _, err := s.checkMessageBlockNumber(ctx, msg); err != nil {
-				return nil
-			}
+		// Do not cache a block that this node is never going to request, so that old blocks cannot
+		// fill the cache.
+		headL1Origin, err := s.rpc.L2.HeadL1Origin(ctx)
+		if err == nil && headL1Origin != nil &&
+			tooOldToRequest(uint64(msg.ExecutionPayload.BlockNumber), headL1Origin.BlockID.Uint64()) {
+			return nil
 		}
 		s.tryPutEnvelopeIntoCache(msg, from)
 		return nil
@@ -873,7 +873,7 @@ func (s *PreconfBlockAPIServer) ImportMissingAncientsFromCache(
 
 				tip := progress.HighestOriginBlockID.Uint64()
 
-				if tip >= requestSyncMargin && parentNum <= tip-requestSyncMargin {
+				if tooOldToRequest(parentNum, tip) {
 					log.Debug(
 						"Skipping request for very old block",
 						"tip", tip,
