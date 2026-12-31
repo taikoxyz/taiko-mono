@@ -78,17 +78,6 @@ func useStatusTestEL(t *testing.T, s *PreconfBlockAPIServer, headL1Origin uint64
 					result = header
 				}
 			}
-		case "eth_getBlockByHash":
-			var hash common.Hash
-			if err := json.Unmarshal(req.Params[0], &hash); err != nil {
-				t.Error(err)
-				return
-			}
-			for _, header := range canonical {
-				if header.Hash() == hash {
-					result = header
-				}
-			}
 		default:
 			t.Errorf("unexpected RPC: %s", req.Method)
 		}

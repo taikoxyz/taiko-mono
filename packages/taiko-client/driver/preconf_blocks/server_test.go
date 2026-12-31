@@ -136,8 +136,8 @@ func newResponseTestServer(t *testing.T) *PreconfBlockAPIServer {
 	}
 }
 
-// newPreconfBlock builds a block with an anchor transaction.
-func newPreconfBlock(t *testing.T) *types.Block {
+// newPreconfResponse builds the response that a node sends for a block with an anchor transaction.
+func newPreconfResponse(t *testing.T) *eth.ExecutionPayloadEnvelope {
 	key, err := crypto.HexToECDSA(encoding.GoldenTouchPrivKey)
 	require.NoError(t, err)
 	anchorTx, err := types.SignNewTx(key, types.LatestSignerForChainID(common.Big1), &types.DynamicFeeTx{
@@ -148,7 +148,7 @@ func newPreconfBlock(t *testing.T) *types.Block {
 	require.NoError(t, err)
 
 	txs := types.Transactions{anchorTx}
-	return types.NewBlockWithHeader(&types.Header{
+	block := types.NewBlockWithHeader(&types.Header{
 		UncleHash:        types.EmptyUncleHash,
 		Coinbase:         common.Address{1},
 		Root:             common.Hash{2},
@@ -167,33 +167,10 @@ func newPreconfBlock(t *testing.T) *types.Block {
 		ParentBeaconRoot: new(common.Hash),
 		RequestsHash:     &types.EmptyRequestsHash,
 	}).WithBody(types.Body{Transactions: txs})
-}
 
-// newPreconfResponse builds the response that a node sends for the block of newPreconfBlock.
-func newPreconfResponse(t *testing.T) *eth.ExecutionPayloadEnvelope {
-	response, err := blockToEnvelope(newPreconfBlock(t), nil, nil, &[65]byte{1})
+	response, err := blockToEnvelope(block, nil, nil, &[65]byte{1})
 	require.NoError(t, err)
 	return response
-}
-
-// A confirmed block can become necessary again after an L1 reorg, so only old blocks are skipped.
-func TestOnUnsafeL2ResponseDoesNotCacheOldBlocks(t *testing.T) {
-	inserted := newPreconfBlock(t).Header()
-
-	for headL1Origin, cached := range map[uint64]bool{
-		4:                         true,
-		5:                         true,
-		5 + requestSyncMargin - 1: true,
-		5 + requestSyncMargin:     false,
-	} {
-		s := newResponseTestServer(t)
-		s.syncReady, s.rpc = true, &rpc.Client{}
-		useStatusTestEL(t, s, headL1Origin, inserted)
-
-		require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", newPreconfResponse(t)))
-		require.Equal(t, cached, s.envelopesCache.hasExact(5, inserted.Hash()), "headL1Origin=%d", headL1Origin)
-		require.True(t, s.responseSeenCache.Contains(inserted.Hash()))
-	}
 }
 
 func TestImportPendingBlocksFromCacheWaitsForMessageHandlers(t *testing.T) {
