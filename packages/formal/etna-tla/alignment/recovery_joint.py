@@ -16,29 +16,32 @@ from wait import index as index_inputs
 
 MODULE = "RecoveryJointTrace"
 SCENARIO = "RecoveryJoint"
-Row = namedtuple("Row", "loss6 loss7 el8 step generation landing disk anchor files restarted "
-                        "latest safe finalized held info comet trusted confirmed")
-PLANS = {(0, 4, 0), (1, 0, 1), (2, 1, 4), (4, 3, 0)}
+Row = namedtuple("Row", "max_lag loss6 loss7 el8 step generation landing disk anchor files restarted "
+                        "latest safe finalized held waited info comet trusted confirmed")
+NATIVE = {4: "native", 5: "native_sync"}
+PLANS = {(lag, *plan) for lag in NATIVE
+         for plan in ((0, 4, 0), (1, 0, 1), (2, 1, lag), (4, 3, 0))}
 
 
-def index(histories):
-    logs = index_inputs(histories, PLANS, inputs=lambda row: row[:3])
+def index(histories, max_lag=None):
+    expected = PLANS if max_lag is None else {p for p in PLANS if p[0] == max_lag}
+    logs = index_inputs(histories, expected, inputs=lambda row: row[:4])
     for key, rows in logs.items():
         if tuple(row.step for row in rows) != tuple(range(14)):
             raise SystemExit(f"Incomplete joint restart history for {key}")
     return logs
 
 
-def inputs(logs):
+def inputs(logs, max_lag):
     """Give each physical validator only ABCI file losses and the final EL lag."""
-    return sorted(logs)
+    return sorted(key[1:] for key in logs if key[0] == max_lag)
 
 
 def controls(logs):
     for rows in logs.values():
         for i, row in enumerate(rows):
             yield rows[:i] + rows[i+1:]
-            for field in Row._fields[3:]:
+            for field in Row._fields[4:]:
                 changed = row._replace(**{field: getattr(row, field) ^ 1})
                 yield rows[:i] + (changed,) + rows[i+1:]
 
@@ -49,6 +52,7 @@ FIXTURES = {
     "recovery_el.rs": "lander/tests/support/formal_el.rs",
     "commit.rs": "lander/tests/support/formal_commit.rs",
     "recovery_nodes.rs": "test-harness/src/formal_generation_nodes.rs",
+    "recovery_peer.rs": "test-harness/src/formal_peer.rs",
 }
 
 
@@ -90,20 +94,21 @@ def voters(output):
     return signed
 
 
-def observe(client, executable, pins, model=None):
-    test = "native" if model is None else "driven"
-    schedule = None if model is None else inputs(model)
+def observe(client, executable, pins, lag, model=None):
+    test = NATIVE[lag] if model is None else "driven"
+    schedule = None if model is None else inputs(model, lag)
     output = run_case(client, executable, pins, test, "ETNA_JOINT_INPUTS", schedule,
                       package="crates/lander")
     rows = parse(output, (client / "crates/lander").resolve(), Row)
-    logs = index(rows)
+    logs = index(rows, lag)
     # Native order is fixed in Rust. Reject a driven test that silently
     # ignored the assignment even if its unordered set of paths matches.
-    expected = sorted(PLANS, reverse=True) if schedule is None else schedule
-    if list(logs) != expected:
-        raise SystemExit(f"Wrong {test} assignment {list(logs)}, expected {expected}")
+    expected = inputs(PLANS, lag)[::-1] if schedule is None else schedule
+    assignment = [key[1:] for key in logs]
+    if assignment != expected:
+        raise SystemExit(f"Wrong {test} assignment {assignment}, expected {expected}")
     signed = voters(output)
-    print(f"{test} voters after restart, low bit first in {list(logs)}: {signed}", flush=True)
+    print(f"{test} voters after restart, low bit first in {assignment}: {signed}", flush=True)
     return logs
 
 
@@ -119,12 +124,18 @@ def main():
         install(client)
         build_comet(client)
         executable = build_test(client, "lander", "formal_joint")
-        native = observe(client, executable, pins)
-        driven = observe(client, executable, pins, model)
+        print("Two fresh networks per direction, four peer histories per network", flush=True)
+
+        def pair(schedules=None):
+            return index(rows for lag in NATIVE
+                         for rows in observe(client, executable, pins, lag, schedules).values())
+
+        native = pair()
+        driven = pair(model)
     if sources() != start:
         raise SystemExit("Joint comparison inputs changed during the run")
     compare(jar, SCENARIO, MODULE, Row, model, driven, native, controls, traces,
-            peer="four G1 validators and Reth")
+            peer="G1 validators and Reth", control_batch=476, control_key=lambda rows: rows[0][:4])
 
 
 if __name__ == "__main__":

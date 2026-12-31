@@ -2,6 +2,9 @@
 use super::*;
 use anyhow::ensure;
 
+#[path = "formal_peer.rs"]
+mod peer;
+
 async fn app_at(
     i: usize,
     el: &StandaloneReth,
@@ -83,20 +86,30 @@ impl ContractConsensus {
         &mut self,
         i: usize,
         replace: Option<(Url, ChainParams)>,
-    ) -> Result<u16> {
-        if let Some((l1_http, params)) = replace {
+        donor: Option<&StandaloneReth>,
+    ) -> Result<(u16, u64)> {
+        let retry = if let Some((l1_http, params)) = replace {
             ensure!(i > 0 && i < self.apps.len(), "expected a follower");
             let port = self.apps[i].port();
             ensure!(
                 !self.apps[i].is_running() && self.apps[i].halt().is_none(),
                 "expected clean stop"
             );
-            self.apps[i] =
-                app_at(i, &self.extra_el[i - 1], l1_http, params, &self.tmp, port).await?;
+            let el = &self.extra_el[i - 1];
+            let start = app_at(i, el, l1_http, params, &self.tmp, port);
+            let (app, height) = if let Some(donor) = donor {
+                peer::start_isolated(i, port, el, donor, start).await?
+            } else {
+                (start.await?, 0)
+            };
+            self.apps[i] = app;
+            height
         } else {
+            ensure!(donor.is_none(), "a donor requires an isolated replacement EL");
             self.apps[i].launch().await?;
-        }
-        Ok(self.apps[i].port())
+            0
+        };
+        Ok((self.apps[i].port(), retry))
     }
 
     pub fn formal_start_comet(&self, i: usize) -> Result<()> {

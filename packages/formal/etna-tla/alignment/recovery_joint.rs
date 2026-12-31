@@ -30,8 +30,11 @@ use test_harness::{ContractConsensus, StandaloneReth, set_interval_mining, wait_
 // Newest app files withheld at H6 and H7, then EL lag at H8.
 // The first validator always retains its EL as the canonical reference.
 type Loss = [u64; 3];
-type Row = [u64; 18];
-const PLANS: [Loss; 4] = [[4, 3, 0], [2, 1, 4], [1, 0, 1], [0, 4, 0]];
+type Row = [u64; 20];
+
+fn plans(max_lag: u64) -> [Loss; 4] {
+    [[4, 3, 0], [2, 1, max_lag], [1, 0, 1], [0, 4, 0]]
+}
 
 fn app_dir(nodes: &ContractConsensus, i: usize) -> PathBuf {
     nodes.comet_home(i).with_file_name(format!("app-{i}"))
@@ -203,7 +206,7 @@ impl Window {
 enum Phase {
     Live,
     Rebooted,
-    Open([u16; 4]),
+    Open([(u16, u64); 4]),
 }
 
 // Build a new, isolated EL up to the selected G1 prefix. Its first block
@@ -253,11 +256,12 @@ impl Trace {
             (landing, hash) == (window.checkpoint().last_height, window.checkpoint().parent.hash),
             "unexpected L1 checkpoint"
         );
+        let max_lag = self.cases.iter().map(|plan| plan[2]).max().context("missing input")?;
         for (i, rows) in self.logs.iter_mut().enumerate() {
             let (disk, files) = window.files(app_dir(nodes, i))?;
             let [latest, safe, finalized, held] =
                 window.execution(nodes.formal_el(&f.l2, i), &f.l2).await?;
-            let (restarted, reply, [comet, trusted, confirmed]) = match phase {
+            let (restarted, waited, reply, [comet, trusted, confirmed]) = match phase {
                 Phase::Live => {
                     let (online, votes) = window.online(f, nodes, i).await?;
                     let h = online[2];
@@ -265,13 +269,17 @@ impl Trace {
                         *self.votes.entry(h).or_insert(votes) == votes,
                         "inconsistent canonical voters at {h}"
                     );
-                    (0, 0, online)
+                    (0, 0, 0, online)
                 }
-                Phase::Rebooted => (1, 0, [0; 3]),
-                Phase::Open(ports) => (0, info(ports[i], &window.saved)?, [0; 3]),
+                Phase::Rebooted => (1, 0, 0, [0; 3]),
+                Phase::Open(opened) => {
+                    let (port, target) = opened[i];
+                    (0, target, info(port, &window.saved)?, [0; 3])
+                }
             };
             let [first, second, lag] = self.cases[i];
             rows.push([
+                max_lag,
                 first,
                 second,
                 lag,
@@ -286,6 +294,7 @@ impl Trace {
                 safe,
                 finalized,
                 held,
+                waited,
                 reply,
                 comet,
                 trusted,
@@ -337,17 +346,16 @@ impl Trace {
             el::restart(nodes.formal_el(&f.l2, i)).await?;
         }
         self.record(f, nodes, window, Phase::Rebooted).await?;
-        let mut ports = [0; 4];
-        for (i, port) in ports.iter_mut().enumerate() {
-            *port = nodes
-                .formal_open_app(
-                    i,
-                    (head == 8 && self.cases[i][stop] != 0)
-                        .then(|| (f.anvil.http.clone(), f.params.clone())),
-                )
-                .await?;
+        let mut opened = [(0, 0); 4];
+        for (i, result) in opened.iter_mut().enumerate() {
+            let lag = self.cases[i][2];
+            let replacement =
+                (head == 8 && lag != 0).then(|| (f.anvil.http.clone(), f.params.clone()));
+            // Keep the short replica isolated until the app actually waits for its EL.
+            let donor = (head == 8 && lag == 5).then_some(&f.l2);
+            *result = nodes.formal_open_app(i, replacement, donor).await?;
         }
-        self.record(f, nodes, window, Phase::Open(ports)).await?;
+        self.record(f, nodes, window, Phase::Open(opened)).await?;
         for (i, bytes) in saved.iter().enumerate() {
             ensure!(
                 fs::read(nodes.signing_state_path(i))? == *bytes,
@@ -411,7 +419,8 @@ async fn observe(
 async fn run(cases: [Loss; 4]) -> Result<()> {
     println!("\nETNA-WORKSPACE {}", env!("CARGO_MANIFEST_DIR"));
     ensure!(
-        BTreeSet::from(cases) == BTreeSet::from(PLANS) && cases[0][2] == 0,
+        [4, 5].into_iter().any(|lag| BTreeSet::from(cases) == BTreeSet::from(plans(lag))) &&
+            cases[0][2] == 0,
         "invalid restart inputs"
     );
     let f = ContractFixture::deploy_config(4, 4).await?;
@@ -441,7 +450,13 @@ async fn run(cases: [Loss; 4]) -> Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires a disposable four-validator network"]
 async fn native() -> Result<()> {
-    run(PLANS).await
+    run(plans(4)).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a disposable four-validator network with an EL peer"]
+async fn native_sync() -> Result<()> {
+    run(plans(5)).await
 }
 
 #[tokio::test(flavor = "multi_thread")]

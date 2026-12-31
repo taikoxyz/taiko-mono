@@ -209,6 +209,12 @@ SUITES = {
         ("ignore the EL cutoff", "end(i) == IF tip = 8", "end(i) == IF FALSE"),
         ("lose safe on restart", "THEN tags[i]", "THEN <<tip,landing,landing>>"),
         ("finalize all supplied blocks", "Floor(end(i))", "end(i)"),
+        ("target the oldest file while waiting", "THEN Last(files[i]) ELSE 0", "THEN landing ELSE 0"),
+        ("drop the checkpoint during sync", "THEN landing..waited[i]", "THEN (landing+1)..waited[i]"),
+        ("promote safe on peer sync", "[tags[i] EXCEPT ![1] = waited[i]]",
+         "[tags[i] EXCEPT ![1] = waited[i], ![2] = waited[i]]"),
+        ("promote finalized on peer sync", "[tags[i] EXCEPT ![1] = waited[i]]",
+         "[tags[i] EXCEPT ![1] = waited[i], ![3] = landing]"),
         ("always open the newest file", r"Last(files[i] \cap held[i])", "Last(files[i])"),
         ("always open the engine head", r"Last(files[i] \cap held[i])", "Last(held[i])"),
         ("choose only the oldest file", r"Last(files[i] \cap held[i])", "landing"),
@@ -216,7 +222,7 @@ SUITES = {
         ("skip to the last payload", r"held EXCEPT ![i] = @ \cup {h}", r"held EXCEPT ![i] = @ \cup {tip}"),
         ("resume after the first peer", r"\A i \in Peers : cursor[i] = tip",
          r"\E i \in Peers : cursor[i] = tip"),
-        ("keep the old execution tags", "tags' = All(<<tip,tip,landing>>)", "tags' = tags"),
+        ("skip the last replay forkchoice", "IF h = tip THEN [tags", "IF FALSE THEN [tags"),
         ("confuse current and retained checkpoints", "h,Floor(h),Mask", "h,landing,Mask"),
         ("miss the second restart observation", 'Bit(phase = "cold")', r'Bit(phase = "cold" /\ tip # 7)'),
         ("declare the tip successor-confirmed", "<<tip,landing,tip-1>>", "<<tip,landing,tip>>"),
@@ -1144,7 +1150,8 @@ def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
     if module == "RecoveryJointTrace":
         for phase, action in (("land", "Land"), ("stop", "Stop"), ("restart", "Restart"),
-                              ("open", "Open"), ("info", 'Sample("replay")')):
+                              ("open", "IF Missing = {} THEN Open ELSE WaitForPeer"),
+                              ("sync", "Sync"), ("synced", "Open"), ("info", 'Sample("replay")')):
             yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
         yield "leave the last missing file", "h <= tip", "h < tip"
         yield "never finish the third replay", r"\/ Finish", r"\/ (tip < 8 /\ Finish)"

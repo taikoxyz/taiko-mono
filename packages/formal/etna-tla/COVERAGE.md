@@ -732,33 +732,38 @@ actually makes. For a G1 app and real EL together, see the next comparison.
 
 The [joint comparison](TLA.md#where-does-replay-start-when-the-app-and-el-disagree)
 uses the same two client revisions and Reth images. Each direction runs
-**one fresh network of four validators**. The four histories describe
-those peers across the same three stops. The native fixture chooses
+**two fresh networks of four validators**. Each network contributes
+four histories across the same three stops. The native fixture chooses
 its own inputs independently of TLC. The driven run assigns the four
-plans to the peers in reverse order. The driver checks the assignment
-before comparing the 56 observations in each direction.
+plans to the peers in reverse order. The driver checks the network
+and assignment before comparing the 112 observations in each direction.
 
-| G1 head | Newest app files | EL heads   | Heights reported by ABCI |
-| ------: | ---------------- | ---------- | ------------------------ |
-|       6 | 6, 5, 4, 2       | 6, 6, 6, 6 | 6, 5, 4, 2               |
-|       7 | 3, 7, 6, 4       | 7, 7, 7, 7 | 3, 7, 6, 4               |
-|       8 | 8, 8, 8, 8       | 8, 7, 4, 8 | 8, 7, 4, 8               |
+| G1 head | Newest app files | Initial EL heads | Heights reported by ABCI |
+| ------: | ---------------- | ---------------- | ------------------------ |
+|       6 | 6, 5, 4, 2       | 6, 6, 6, 6       | 6, 5, 4, 2               |
+|       7 | 3, 7, 6, 4       | 7, 7, 7, 7       | 3, 7, 6, 4               |
+|       8 | 8, 8, 8, 8       | 8, 7, 4, 8       | 8, 7, 4, 8               |
+|       8 | 8, 8, 8, 8       | 8, 7, 3, 8       | 8, 7, 8, 8               |
 
 The columns use the driven order. The first two stops withhold 7 and
 8 files across the group. The third keeps all the files and gives
-two peers shorter execution histories. The test waits for all four
-peers to agree after each handshake. At 10 they trust the landing
-at 6 and see the canonical commit for 9. TLC must reject 896 histories
-with one row omitted or one non-input field changed.
+two peers shorter execution histories. Only the third peer's starting
+EL height differs between the two networks. At 4 it shares one state
+with the app. At 3 it shares none. In that run the app waits for 8
+before answering ABCI. After the handshake all four apps trust 4,
+but the EL that synced from its peer still reports safe 3 and
+finalized 1. The next block moves those tags to 9 and 5. At 10 all four
+trust the landing at 6 and see the canonical commit for 9. TLC must
+reject 1,904 histories with one row omitted or one non-input field changed.
 
 The [bootstrap](alignment/recovery_bootstrap.rs) checks the actual
 recovery transaction and replacement of G0 blocks 2–5 before entering
 the model. The driver compares the creation bytecode for the Inbox,
 SignalService, proxy and test verifier against the offline build.
 The [process controls](alignment/recovery_nodes.rs) are added only to
-an archived test harness. The experiment uses equal fallback power,
-a common retained state and a stable L1 branch. It leaves open the
-case where the app and EL have no usable height in common.
+an archived test harness. The experiment uses equal fallback power and
+a stable L1 branch. It checks one complete peer delivery after two
+observed retries. It leaves partial delivery and peer absence open.
 
 ### Native worker restarts
 
@@ -874,8 +879,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 56 exports exercise 2,666 history deletions, 25,787 row deletions and
-17,755 renumbered deletions. These checks reuse the same TLC output.
+The 56 exports exercise 2,670 history deletions, 25,843 row deletions and
+17,807 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -917,7 +922,7 @@ or a different violation fails the check.
 | RecoveryRolloverTrace |      40 | Acknowledge Commit before pruning            | `RolloverOrder`    |
 | RecoveryFinalityTrace |      30 | Skip a mixed prevote timeout                 | `FinalityOrder`    |
 | RecoveryEngineTrace   |      23 | Clear the safe tag on an unknown hash        | `EngineOrder`      |
-| RecoveryJointTrace    |      16 | Return the newest file even if the EL lags   | `JointOrder`       |
+| RecoveryJointTrace    |      20 | Promote safe during peer sync                | `JointOrder`       |
 | RecoveryStoreTrace    |      44 | Reuse a saved response before the app save   | `StoreOrder`       |
 | PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
@@ -941,14 +946,14 @@ or a different violation fails the check.
 | LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 671 changes exercise 54 projections. The 56 baseline runs include
+These 675 changes exercise 54 projections. The 56 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 172 additional progress checks. Thirty-three remove weak fairness
-across 31 trace modules, including both replay policies. The other 139 keep
+There are 174 additional progress checks. Thirty-three remove weak fairness
+across 31 trace modules, including both replay policies. The other 141 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -999,8 +1004,9 @@ handshake, branch switch, local finality, the early landing of 128,
 worker refresh or next landing.
 Five execution probes stop the restart, payload submission, the forkchoice
 request, the tag update or the RPC read.
-Seven joint probes prevent a landing, shutdown, EL restart, app restart,
-Info observation, final replay step or completion of the third handshake.
+Nine joint probes prevent a landing, shutdown, EL restart, app restart,
+peer delivery, opening after sync, Info observation, final replay step
+or completion of the third handshake.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

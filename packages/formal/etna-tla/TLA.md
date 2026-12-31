@@ -2709,9 +2709,11 @@ target, recreate the G1 fork, interrupt a disk write or prove the landings.
 Read the [startup search](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L50-L112)
 alongside `Open` in the [joint model](alignment/RecoveryJointTrace.tla).
 The app needs a saved file **and** the matching canonical execution block
-with its state. It selects the highest such height. With contiguous data
-this is the lower of the two heads. Comparing only the final heights
-would miss which state the app chose.
+with its state. It selects the highest such height. For overlapping
+contiguous histories, this is the lower of the two heads. If they
+do not overlap, the app asks its EL to sync to the newest saved block
+and searches again. Read `Info` **before** CometBFT starts to see which
+height the app actually chose.
 
 Run the [comparison](alignment/recovery_joint.py) with the
 [local devnet setup](#repeat-the-checkpoint-sequence-on-a-local-devnet),
@@ -2739,14 +2741,17 @@ three stops**. Its first two entries count the newest app files moved
 aside while the processes are stopped. The last entry is the EL lag
 at 8. The two lagging peers receive fresh isolated Reth instances.
 The test submits the original G0 block 1 and only the selected G1
-prefix to each. It leaves every app file at 8 in place.
+prefix to each. It leaves every app file at 8 in place. A second
+network repeats the three stops with one change. The EL on the third
+row below starts one block further behind. The table uses the order
+from the TLC inputs. The native run reverses the assignments.
 
-| Input   | `Info` at 6 | `Info` at 7 | `Info` at 8 |
-| ------- | ----------: | ----------: | ----------: |
-| `0 4 0` |           6 |           3 |           8 |
-| `1 0 1` |           5 |           7 |           7 |
-| `2 1 4` |           4 |           6 |           4 |
-| `4 3 0` |           2 |           4 |           8 |
+| Input              | `Info` at 6 | `Info` at 7 | `Info` at 8 |
+| ------------------ | ----------: | ----------: | ----------: |
+| `0 4 0`            |           6 |           3 |           8 |
+| `1 0 1`            |           5 |           7 |           7 |
+| `2 1 4` or `2 1 5` |           4 |           6 |      4 or 8 |
+| `4 3 0`            |           2 |           4 |           8 |
 
 Follow **`2 1 4`**. Steps 8–11 cover the third interruption.
 
@@ -2766,6 +2771,32 @@ Follow **`2 1 4`**. Steps 8–11 cover the third interruption.
    mask returns to 31 while `files` stays at 31. The app trusts the
    landing at 4.
 
+Now follow **`2 1 5`**. The oldest retained file is still 4. The EL
+starts at 3, so `held` is zero. The [observer](alignment/recovery_peer.rs)
+waits for two missing-block retries from this app at the same height.
+It checks that the ABCI port refuses a connection after each one,
+then connects the EL to one local peer. Only the `Info` row records
+the observed retry target in `waited`. A zero elsewhere means no
+target was recorded for that row.
+
+| Observation         | Latest, safe, finalized | Held mask | Retry target | ABCI reply | App trust |
+| ------------------- | ----------------------- | --------: | -----------: | ---------: | --------: |
+| After EL restart    | 3, 3, 1                 |         0 |            — |          — |         — |
+| Before Comet starts | 8, 3, 1                 |        31 |            8 |          8 |         — |
+| After handshake     | 8, 3, 1                 |        31 |            — |          — |         4 |
+| After block 9       | 9, 9, 5                 |        31 |            — |          — |         5 |
+
+Here the EL caught up to 8 before the app opened. The handshake had
+no blocks left to replay. The [startup call](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/mod.rs#L434-L444)
+specifies only the head and sends zero for both other hashes.
+The tag values come from RPC reads. This run does not capture Engine
+API request bodies.
+[SYNC-9-3 and SYNC-9-15](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L521-L524)
+describe two different checks. `FinalizeBlock` passes the proven
+checkpoint to forkchoice. Public services must read app trust.
+Inferring that trust from the EL's finalized tag would give the wrong
+answer at the third observation.
+
 Steps 12 and 13 let all four peers reach 9 and 10. On live rows,
 `confirmed` identifies the preceding block whose commit appears in the
 successor. It is zero while Comet is stopped. The driver prints the
@@ -2778,9 +2809,11 @@ within a run and excluded from the deterministic row comparison.
 TLC can interleave individual replay steps. The implementation checks
 the boundaries above, including the contents of every retained file
 and canonical hashes. It does not observe the order of internal calls
-across peers. All three stops are coordinated. The test uses a statement
-verifier fixture and a single local L1 history. It does not simulate a
-torn write, peer sync without a common state, or an L1 reorg.
+across peers. The model treats delivery of the whole prefix as one
+step. It does not predict when a peer will become available, or which
+file would win if the app saw a partially synced prefix. All three
+stops are coordinated. The test uses a statement verifier fixture and
+a single local L1 history. It does not simulate a torn write or an L1 reorg.
 
 #### Does every lander stop on the same fork?
 
