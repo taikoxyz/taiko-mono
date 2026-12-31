@@ -521,7 +521,7 @@ summary, and the theorem itself lists every premise. Most binding rules have no 
 page counts them. `claims` links each headline statement to its theorem and to the `boundaries` that
 it assumes.
 
-`textHash` is a short SHA-256 of the rule's text in `SPEC.md`. When the text changes, `check.py`
+`textHash` is the SHA-256 of the rule's text in `SPEC.md`. When the text changes, `check.py`
 names the rule and prints the new hash. Check that the reason and the theorems still fit the new
 text, then update the entry. A change to a rule without evidence needs no edit here.
 

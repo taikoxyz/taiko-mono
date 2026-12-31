@@ -140,11 +140,11 @@ def rule_texts(spec):
 
 
 def digests(spec):
-    """A short SHA-256 of the text of each rule, which its evidence repeats."""
+    """The SHA-256 of the text of each rule, which its evidence repeats."""
     texts = {rule: text for rule, (_, text) in rule_texts(spec).items()}
     if checks := LAND_CHECKS.search(spec):
         texts['LAND-6.1-10'] += checks[0]
-    return {rule: hashlib.sha256(text.encode()).hexdigest()[:16] for rule, text in texts.items()}
+    return {rule: hashlib.sha256(text.encode()).hexdigest() for rule, text in texts.items()}
 
 
 def rules(root=ROOT, repo=REPO):
