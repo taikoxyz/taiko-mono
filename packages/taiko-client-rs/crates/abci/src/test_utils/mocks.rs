@@ -393,7 +393,7 @@ pub(crate) struct MockEngineState {
 /// The empty block a simple EL builds from the requested attributes.
 pub(crate) fn simple_block(parent_hash: B256, attrs: &TaikoPayloadAttributes) -> ExecutionBlock {
     let eth = &attrs.payload_attributes;
-    let number = attrs.l1_origin.block_id.to::<u64>();
+    let number = eth.slot_number.expect("Etna attributes carry the block number as the slot");
     let header = Header {
         parent_hash,
         number,

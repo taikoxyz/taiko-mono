@@ -484,7 +484,7 @@ async fn materialized_preconfirmation_block_hash(
     // Treat a zero build-payload id as an uninitialized origin record so we fail closed and
     // re-submit rather than falsely acknowledging a materialized payload.
     if origin.build_payload_args_id == [0u8; 8] ||
-        origin.build_payload_args_id != expected_payload.l1_origin.build_payload_args_id
+        origin.build_payload_args_id != payload.l1_origin().build_payload_args_id
     {
         return Ok(None);
     }
@@ -624,7 +624,7 @@ impl EventSyncer {
                     Ok(Some(block_hash)) => {
                         debug!(
                             block_number,
-                            build_payload_args_id = %PayloadId::new(job.payload.payload().l1_origin.build_payload_args_id),
+                            build_payload_args_id = %PayloadId::new(job.payload.l1_origin().build_payload_args_id),
                             %block_hash,
                             "preconfirmation payload is already materialized"
                         );
@@ -661,7 +661,7 @@ impl EventSyncer {
                             let block_hash = outcome.block.header.hash;
                             info!(
                                 block_number,
-                                build_payload_args_id = %PayloadId::new(job.payload.payload().l1_origin.build_payload_args_id),
+                                build_payload_args_id = %PayloadId::new(job.payload.l1_origin().build_payload_args_id),
                                 %block_hash,
                                 duration_secs,
                                 "preconfirmation payload injected"
@@ -688,7 +688,7 @@ impl EventSyncer {
                         error!(
                             ?err,
                             block_number,
-                            build_payload_args_id = %PayloadId::new(job.payload.payload().l1_origin.build_payload_args_id),
+                            build_payload_args_id = %PayloadId::new(job.payload.l1_origin().build_payload_args_id),
                             duration_secs,
                             "preconfirmation processing failed"
                         );
@@ -1232,7 +1232,7 @@ impl EventSyncer {
         if let Some(block_hash) = materialized_block_hash {
             debug!(
                 block_number = payload.block_number(),
-                build_payload_args_id = %PayloadId::new(payload.payload().l1_origin.build_payload_args_id),
+                build_payload_args_id = %PayloadId::new(payload.l1_origin().build_payload_args_id),
                 %block_hash,
                 "preconfirmation payload is already materialized"
             );
@@ -2878,8 +2878,9 @@ mod tests {
     /// fields not set here are zero in [`sample_payload`] too.
     fn materialized_fixture() -> (PreconfPayload, RpcL1Origin, RpcBlock<TxEnvelope>) {
         let mut attributes = sample_payload(2);
-        attributes.l1_origin.build_payload_args_id = [0x11; 8];
-        let origin = attributes.l1_origin.clone();
+        let origin = attributes.l1_origin.as_mut().unwrap();
+        origin.build_payload_args_id = [0x11; 8];
+        let origin = origin.clone();
         let expected_parent_hash = B256::from([0x22; 32]);
         let mut block = RpcBlock::<TxEnvelope>::default();
         block.header.parent_hash = expected_parent_hash;
@@ -2971,7 +2972,7 @@ mod tests {
         // drives the ingress loop without running the event loop.
         syncer.preconf_ingress_ready.store(true, Ordering::Release);
 
-        let mut initial_head = sample_payload(0).l1_origin;
+        let mut initial_head = sample_payload(0).l1_origin.unwrap();
         initial_head.block_id = U256::ZERO;
         let mut advanced_head = initial_head.clone();
         advanced_head.block_id = U256::from(1u64);
@@ -2992,7 +2993,7 @@ mod tests {
 
     #[tokio::test]
     async fn queued_preconfirmation_binds_inserted_outcome_to_produced_block() {
-        let mut head = sample_payload(0).l1_origin;
+        let mut head = sample_payload(0).l1_origin.unwrap();
         head.block_id = U256::ZERO;
         // On a genesis chain the confirmed head is not written yet, and block 1 is not stale.
         for loop_head in [Some(head.clone()), None] {

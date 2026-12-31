@@ -278,10 +278,12 @@ async fn canonical_block_must_be_the_one_its_origin_records() {
         anchor_block_number: 0,
         is_final_block: true,
     };
-    derived.payload.l1_origin.build_payload_args_id = [1; 8];
+    let derived_origin = derived.payload.l1_origin.as_mut().unwrap();
+    derived_origin.build_payload_args_id = [1; 8];
+    let derived_origin = derived_origin.clone();
 
     for (l2_block_hash, canonical) in [(block.header.hash, true), (B256::ZERO, false)] {
-        let origin = RpcL1Origin { l2_block_hash, ..derived.payload.l1_origin.clone() };
+        let origin = RpcL1Origin { l2_block_hash, ..derived_origin.clone() };
         fixture.l2.push_success(&Some(origin));
         fixture.l2.push_success(&Some(block.clone()));
         let verified =

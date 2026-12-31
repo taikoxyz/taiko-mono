@@ -9,7 +9,7 @@ use alloy_primitives::{B256, Bytes, U256};
 use alloy_rlp::Decodable;
 use alloy_rpc_types_engine::ExecutionPayloadV1;
 use protocol::shasta::{
-    PayloadAttributesInput, build_payload_attributes_with_id, constants::MAX_BLOCK_GAS_LIMIT,
+    PayloadAttributesInput, build_payload_attributes, constants::MAX_BLOCK_GAS_LIMIT,
 };
 
 use crate::codec::{WhitelistExecutionPayloadEnvelope, decompress_tx_list};
@@ -22,14 +22,15 @@ const MAX_BLOCK_TRANSACTIONS: usize =
 ///
 /// `tx_list` carries the already-decompressed transaction list bytes; the L1 origin
 /// `signature` is zeroed for local builds and carries the sequencer signature for
-/// P2P imports.
+/// P2P imports. A beacon root in the envelope is ignored, as in the Go driver: before Etna it is
+/// always zero.
 pub(crate) fn build_driver_payload(
     execution_payload: &ExecutionPayloadV1,
     tx_list: Vec<u8>,
     is_forced_inclusion: bool,
     signature: [u8; 65],
 ) -> TaikoPayloadAttributes {
-    build_payload_attributes_with_id(
+    build_payload_attributes(
         PayloadAttributesInput {
             beneficiary: execution_payload.fee_recipient,
             timestamp: execution_payload.timestamp,
@@ -43,9 +44,6 @@ pub(crate) fn build_driver_payload(
             l1_block_hash: None,
             is_forced_inclusion,
             signature,
-            // Always zero before Etna, so a root in the envelope is ignored, as in the Go driver.
-            parent_beacon_block_root: None,
-            anchor_transaction: None,
         },
         &execution_payload.parent_hash,
     )

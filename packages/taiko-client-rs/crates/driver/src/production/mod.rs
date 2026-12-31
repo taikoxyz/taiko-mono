@@ -11,8 +11,9 @@
 
 use std::sync::Arc;
 
-use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
+use alethia_reth_primitives::payload::attributes::{RpcL1Origin, TaikoPayloadAttributes};
 use alloy::{primitives::B256, rpc::types::Log};
+use protocol::shasta::payload_l1_origin;
 
 use crate::error::DriverError;
 
@@ -88,9 +89,14 @@ impl PreconfPayload {
         self.expected_block_hash
     }
 
+    /// Return the L1 origin of the preconfirmation payload.
+    pub fn l1_origin(&self) -> &RpcL1Origin {
+        payload_l1_origin(&self.payload)
+    }
+
     /// Return the target block number for the preconfirmation payload.
     pub fn block_number(&self) -> u64 {
-        self.payload.l1_origin.block_id.to::<u64>()
+        self.l1_origin().block_id.to::<u64>()
     }
 }
 

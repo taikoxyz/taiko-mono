@@ -48,11 +48,7 @@ async fn el_builds_fill_the_raw_execution_bound_and_pass_it() -> Result<()> {
     })?;
     let nonce = d.l2_provider(0).get_transaction_count(dev_signer().address()).await?;
     let attrs_for = |txs: &[TxEnvelope]| {
-        rules::payload_attributes(
-            &expected,
-            parent.anchor.hash,
-            Some(protocol::shasta::encode_transactions(txs)),
-        )
+        rules::payload_attributes(&expected, Some(protocol::shasta::encode_transactions(txs)))
     };
 
     // Vary the tip so a short RLP signature cannot make us alternate between two input sizes.

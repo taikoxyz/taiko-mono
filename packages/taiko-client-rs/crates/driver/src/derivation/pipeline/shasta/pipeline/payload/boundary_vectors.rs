@@ -17,7 +17,7 @@ use alloy_rpc_types::{Log, eth::Block as RpcBlock};
 use alloy_transport::mock::Asserter;
 use anyhow::{Context, Result, ensure};
 use bindings::inbox::Inbox::Proposed;
-use protocol::shasta::{BlobCoder, validate_anchor_transaction};
+use protocol::shasta::{BlobCoder, payload_l1_origin, validate_anchor_transaction};
 use rpc::blob::BlobDataSource;
 use serde_json::{Value, json};
 
@@ -298,12 +298,13 @@ async fn derive_case(case: &Value) -> Result<Value> {
                 )
                 .await?;
             let payload = &derived.payload;
+            let l1_origin = payload_l1_origin(payload);
             ensure!(
                 payload.payload_attributes.timestamp == block.timestamp &&
                     payload.block_metadata.timestamp == U256::from(block.timestamp) &&
                     payload.payload_attributes.suggested_fee_recipient == block.coinbase &&
                     payload.block_metadata.beneficiary == block.coinbase &&
-                    payload.l1_origin.block_id == U256::from(block_number),
+                    l1_origin.block_id == U256::from(block_number),
                 "payload metadata differs from prepared block"
             );
             let list =
@@ -314,7 +315,7 @@ async fn derive_case(case: &Value) -> Result<Value> {
             let anchor = anchorV4Call::abi_decode(first.input())?;
             let anchor_number = anchor.0.0.to::<u64>();
             let anchor_first = first == &derived.anchor_tx;
-            ensure!(payload.l1_origin.is_forced_inclusion == forced, "payload forced flag");
+            ensure!(l1_origin.is_forced_inclusion == forced, "payload forced flag");
             headers.push(json!({
                 "gas_limit": payload.block_metadata.gas_limit,
                 "extra_data_hex": hex::encode(&payload.block_metadata.extra_data),

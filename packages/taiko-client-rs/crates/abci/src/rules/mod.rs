@@ -7,18 +7,18 @@ use std::{
     fmt::{self, Debug, Write as _},
 };
 
-use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
+use alethia_reth_primitives::payload::attributes::{TaikoBlockMetadata, TaikoPayloadAttributes};
 use alloy_consensus::{EMPTY_OMMER_ROOT_HASH, EMPTY_ROOT_HASH, Header};
 use alloy_eips::eip7685::EMPTY_REQUESTS_HASH;
 use alloy_primitives::{Address, B64, B256, Bytes, U256};
+use alloy_rpc_types_engine::PayloadAttributes;
 use etna_core::extra_data::ExtraDataError;
 /// The 29-byte block `extraData` codec of the portable Etna rules.
 pub use etna_core::extra_data::{
     BASEFEE_SHARING_PCTG, EXTRA_DATA_LEN, EXTRA_DATA_PREFIX_LEN, ExtraData, ExtraDataPrefix,
 };
 use protocol::shasta::{
-    PayloadAttributesInput, build_payload_attributes, calculate_shasta_mix_hash,
-    constants::calculate_next_etna_block_eip4396_base_fee_for_parent,
+    calculate_shasta_mix_hash, constants::calculate_next_etna_block_eip4396_base_fee_for_parent,
 };
 
 use crate::{
@@ -431,42 +431,31 @@ impl fmt::Write for Bounded {
 /// Builds the `engine_forkchoiceUpdatedV4` payload attributes for `e`: the block number as the
 /// slot number and the block gas limit as the target gas limit.
 ///
-/// The EL builds from the pool unless given an explicit RLP transaction list.
-pub fn payload_attributes(
-    e: &ExpectedHeader,
-    anchor_hash: B256,
-    tx_list: Option<Bytes>,
-) -> TaikoPayloadAttributes {
-    let anchor_number = decode_extra_data(&e.extra_data)
-        .expect("ExpectedHeader::extra_data is a 29-byte Etna extraData")
-        .anchor;
-    let mut attrs = build_payload_attributes(PayloadAttributesInput {
-        beneficiary: e.beneficiary,
-        timestamp: e.timestamp,
-        mix_hash: e.mix_hash,
-        gas_limit: e.gas_limit,
-        tx_list,
-        extra_data: e.extra_data.clone(),
+/// The EL builds from the pool unless given an explicit RLP transaction list. It rejects Etna
+/// attributes that carry an L1 origin or an anchor transaction.
+pub fn payload_attributes(e: &ExpectedHeader, tx_list: Option<Bytes>) -> TaikoPayloadAttributes {
+    TaikoPayloadAttributes {
+        payload_attributes: PayloadAttributes {
+            timestamp: e.timestamp,
+            prev_randao: e.mix_hash,
+            suggested_fee_recipient: e.beneficiary,
+            withdrawals: Some(Vec::new()),
+            parent_beacon_block_root: Some(e.parent_beacon_block_root),
+            slot_number: Some(e.number),
+            target_gas_limit: Some(e.gas_limit),
+        },
         base_fee_per_gas: U256::from(e.base_fee),
-        block_number: e.number,
-        l1_block_height: Some(U256::from(anchor_number)),
-        l1_block_hash: Some(anchor_hash),
-        is_forced_inclusion: false,
-        signature: [0; 65],
-        parent_beacon_block_root: Some(e.parent_beacon_block_root),
+        block_metadata: TaikoBlockMetadata {
+            beneficiary: e.beneficiary,
+            gas_limit: e.gas_limit,
+            timestamp: U256::from(e.timestamp),
+            mix_hash: e.mix_hash,
+            tx_list,
+            extra_data: e.extra_data.clone(),
+        },
+        l1_origin: None,
         anchor_transaction: None,
-    });
-    attrs.payload_attributes.slot_number = Some(e.number);
-    attrs.payload_attributes.target_gas_limit = Some(e.gas_limit);
-    attrs.l1_origin.build_payload_args_id =
-        alethia_reth_primitives::payload::builder::payload_id_taiko(
-            &e.parent_hash,
-            &attrs,
-            alethia_reth_primitives::payload::builder::PAYLOAD_ID_VERSION_V2,
-        )
-        .0
-        .0;
-    attrs
+    }
 }
 
 /// Checks `anchor >= parent_anchor` and `anchor >= l1_start`, the generation's L1 start block. Lag

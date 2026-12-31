@@ -362,8 +362,7 @@ fn check_header_reports_the_first_mismatch() {
 #[test]
 fn payload_attributes_mirror_the_expected_header() {
     let e = non_genesis_expected();
-    let anchor_hash = B256::repeat_byte(0xa1);
-    let attrs = payload_attributes(&e, anchor_hash, None);
+    let attrs = payload_attributes(&e, None);
 
     let eth = &attrs.payload_attributes;
     assert_eq!(eth.timestamp, e.timestamp);
@@ -384,37 +383,16 @@ fn payload_attributes_mirror_the_expected_header() {
     assert_eq!(meta.tx_list, None);
     assert_eq!(meta.extra_data, e.extra_data);
 
-    let origin = &attrs.l1_origin;
-    assert_eq!(origin.block_id, U256::from(e.number));
-    assert_eq!(origin.l1_block_height, Some(U256::from(500u64)));
-    assert_eq!(origin.l1_block_hash, Some(anchor_hash));
-    assert!(!origin.is_forced_inclusion);
-    assert_eq!(origin.signature, [0u8; 65]);
-    assert_ne!(origin.build_payload_args_id, [0u8; 8], "payload id is stamped");
+    assert_eq!(attrs.l1_origin, None);
     assert_eq!(attrs.anchor_transaction, None);
 }
 
 #[test]
 fn payload_attributes_can_request_an_explicit_list() {
-    let e = non_genesis_expected();
-    let anchor_hash = B256::repeat_byte(0xa1);
     let tx_list = Bytes::from_static(&[0xc2, 0x01, 0x02]);
-    let ordinary = payload_attributes(&e, anchor_hash, None);
-    let given = payload_attributes(&e, anchor_hash, Some(tx_list.clone()));
+    let given = payload_attributes(&non_genesis_expected(), Some(tx_list.clone()));
 
     assert_eq!(given.block_metadata.tx_list, Some(tx_list));
-    assert!(!given.l1_origin.is_forced_inclusion);
-    assert_ne!(given.l1_origin.build_payload_args_id, ordinary.l1_origin.build_payload_args_id);
-}
-
-#[test]
-fn payload_attributes_id_depends_on_the_parent_hash() {
-    let e = non_genesis_expected();
-    let other = ExpectedHeader { parent_hash: B256::repeat_byte(0x42), ..e.clone() };
-    assert_ne!(
-        payload_attributes(&e, B256::ZERO, None).l1_origin.build_payload_args_id,
-        payload_attributes(&other, B256::ZERO, None).l1_origin.build_payload_args_id
-    );
 }
 
 const L1_0: u64 = 50;

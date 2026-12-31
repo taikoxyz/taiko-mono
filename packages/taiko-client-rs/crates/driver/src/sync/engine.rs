@@ -18,7 +18,7 @@ use alloy_rpc_types_engine::{
     ForkchoiceUpdated, PayloadId, PayloadStatus, PayloadStatusEnum,
 };
 use async_trait::async_trait;
-use protocol::shasta::unzen_active_for_chain_timestamp;
+use protocol::shasta::{payload_l1_origin, unzen_active_for_chain_timestamp};
 use rpc::client::Client;
 use tracing::{debug, info, instrument, warn};
 
@@ -206,6 +206,9 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
     finalized_block_hash: Option<B256>,
     expected_block_hash: Option<B256>,
 ) -> Result<EngineBlockOutcome, EngineSubmissionError> {
+    let l1_origin = payload_l1_origin(payload);
+    let target_block_number = l1_origin.block_id.to::<u64>();
+
     // For a payload carrying the hash of the block it must build, keep the current head and the
     // L1 origin stored at its height, which preparing the payload overwrites, to put back if the
     // built block has another hash, and leave the safe block as it is until then.
@@ -213,7 +216,7 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
         Some(expected) => Some((
             expected,
             rpc.latest_block_hash().await?,
-            rpc.fetch_l1_origin(payload.l1_origin.block_id.to::<u64>()).await?,
+            rpc.fetch_l1_origin(target_block_number).await?,
         )),
         None => None,
     };
@@ -225,15 +228,12 @@ async fn apply_payload_internal<R: EnginePayloadRpc>(
         finalized_block_hash: B256::ZERO,
     };
     let fc_response = rpc.forkchoice_updated_v2(forkchoice_state, Some(payload.clone())).await?;
-    ensure_valid_forkchoice_status(
-        payload.l1_origin.block_id.to::<u64>(),
-        fc_response.payload_status.status,
-    )?;
+    ensure_valid_forkchoice_status(target_block_number, fc_response.payload_status.status)?;
 
     let payload_id = fc_response.payload_id.ok_or(EngineSubmissionError::MissingPayloadId)?;
     tracing::Span::current().record("payload_id", format_args!("{payload_id}"));
 
-    let expected_payload_id = PayloadId::new(payload.l1_origin.build_payload_args_id);
+    let expected_payload_id = PayloadId::new(l1_origin.build_payload_args_id);
     if expected_payload_id != payload_id {
         warn!(
             expected = %expected_payload_id,
@@ -704,12 +704,13 @@ mod tests {
             attrs: Option<TaikoPayloadAttributes>,
         ) -> Result<ForkchoiceUpdated, EngineSubmissionError> {
             if let Some(attrs) = attrs {
+                let l1_origin = payload_l1_origin(&attrs);
                 self.record(EngineCall::ForkchoiceWithAttributes {
                     head: state.head_block_hash,
                     safe: state.safe_block_hash,
                     finalized: state.finalized_block_hash,
-                    attrs_block_number: attrs.l1_origin.block_id.to::<u64>(),
-                    attrs_payload_id: attrs.l1_origin.build_payload_args_id,
+                    attrs_block_number: l1_origin.block_id.to::<u64>(),
+                    attrs_payload_id: l1_origin.build_payload_args_id,
                 });
                 self.attributes_forkchoice
                     .clone()
@@ -780,23 +781,24 @@ mod tests {
 
     /// Payload attributes for block 7, matching [`sample_envelope_v1`]'s block number.
     fn sample_attributes() -> TaikoPayloadAttributes {
-        let mut attributes = build_payload_attributes(PayloadAttributesInput {
-            beneficiary: Address::from([1u8; 20]),
-            timestamp: 1,
-            mix_hash: B256::ZERO,
-            gas_limit: 30_000_000,
-            tx_list: Some(Bytes::new()),
-            extra_data: Bytes::new(),
-            base_fee_per_gas: U256::from(1u64),
-            block_number: 7,
-            l1_block_height: Some(U256::from(100u64)),
-            l1_block_hash: Some(B256::ZERO),
-            is_forced_inclusion: false,
-            signature: [0; 65],
-            parent_beacon_block_root: None,
-            anchor_transaction: None,
-        });
-        attributes.l1_origin.build_payload_args_id = *expected_payload_id().0;
+        let mut attributes = build_payload_attributes(
+            PayloadAttributesInput {
+                beneficiary: Address::from([1u8; 20]),
+                timestamp: 1,
+                mix_hash: B256::ZERO,
+                gas_limit: 30_000_000,
+                tx_list: Some(Bytes::new()),
+                extra_data: Bytes::new(),
+                base_fee_per_gas: U256::from(1u64),
+                block_number: 7,
+                l1_block_height: Some(U256::from(100u64)),
+                l1_block_hash: Some(B256::ZERO),
+                is_forced_inclusion: false,
+                signature: [0; 65],
+            },
+            &sample_parent_hash(),
+        );
+        attributes.l1_origin.as_mut().unwrap().build_payload_args_id = *expected_payload_id().0;
         attributes
     }
 
