@@ -15,11 +15,6 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 /// @dev `testdata/etna_current_conformance/README.md` gives the format of a run and lists what the
 /// test compares.
 contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
-    struct Reader {
-        bytes data;
-        uint256 next;
-    }
-
     uint256 private constant _KEYS = 9;
 
     /// @dev The private key of key i is `_PK + i`.
@@ -233,11 +228,6 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
     // Helpers
     // ---------------------------------------------------------------
 
-    /// @dev Appends `_word` to the polynomial digest that `StakingTraces.lean` calls `digest`.
-    function _add(uint256 _digest, uint256 _word) private pure returns (uint256) {
-        return addmod(_digest * 1_000_003, _word, 2 ** 32 - 5);
-    }
-
     /// @dev Returns one more than `_value`, or 0 if it is absent. The contract must then return 0 for
     /// it (STAKE-4.1-14d).
     function _orZero(bool _found, uint256 _value) private pure returns (uint256) {
@@ -271,12 +261,5 @@ contract EtnaStakingReplayTest is EtnaStakingTestBase, EtnaConformanceReader {
     /// @dev Returns the hash that a run gives as one more than its value, with 0 for no hash.
     function _hash(uint256 _word) private pure returns (bytes memory) {
         return _word == 0 ? bytes("") : abi.encode(_word - 1);
-    }
-
-    /// @dev Reads the next `_width` bytes as a big-endian number.
-    function _read(Reader memory _r, uint256 _width) private pure returns (uint256 value_) {
-        for (uint256 end = _r.next + _width; _r.next < end; ++_r.next) {
-            value_ = value_ << 8 | uint8(_r.data[_r.next]);
-        }
     }
 }

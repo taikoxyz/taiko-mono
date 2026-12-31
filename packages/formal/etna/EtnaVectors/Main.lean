@@ -1,10 +1,11 @@
+import EtnaVectors.InboxTraces
 import EtnaVectors.SharedVectors
 import EtnaVectors.SnapshotSeats
 import EtnaVectors.StakingTraces
 
-/-! `lake exe etna-vectors --write <dir>` writes the conformance vectors `snapshot_seats.json` and
-`staking_traces.json`. The generator checks the model output before writing. `--check <file>`
-compares the model with the shared vectors in that file. -/
+/-! `lake exe etna-vectors --write <dir>` writes the conformance vectors `snapshot_seats.json`,
+`staking_traces.json` and `inbox_traces.json`. The generator checks the model output before writing.
+`--check <file>` compares the model with the shared vectors in that file. -/
 namespace Etna.Vectors
 
 def usage : String := "usage: etna-vectors --write <dir> | --check <vectors.json>"
@@ -13,7 +14,8 @@ def usage : String := "usage: etna-vectors --write <dir> | --check <vectors.json
 def outputs : Except String (List (String × String)) := do
   pure [
     ("snapshot_seats.json", ← SnapshotSeats.file),
-    ("staking_traces.json", ← StakingTraces.file)]
+    ("staking_traces.json", ← StakingTraces.file),
+    ("inbox_traces.json", ← InboxTraces.file)]
 
 def run : List String → IO UInt32
   | ["--check", file] => do

@@ -1,12 +1,11 @@
 import EtnaModel.L2StakingProtocol
-import EtnaVectors.Json
+import EtnaVectors.Traces
 
 /-! `staking_traces.json`: random runs of the staking ledger, rejected calls included. After each
 call the file says whether the model accepts it and gives a digest of each part of the ledger, so a
-contract that replays the run must match each digest after every call. Seeds are fixed, so two runs
-of the generator write the same bytes. -/
+contract that replays the run must match each digest after every call. -/
 namespace Etna.Vectors.StakingTraces
-open Design Design.L2Staking
+open Design Design.L2Staking Traces
 open Encoding (bytesBE)
 
 private def runs : Nat := 24
@@ -35,34 +34,12 @@ private def adapters : Adapters where
     | .receive payer _ => payer != penniless
     | .pay recipient _ => recipient != 0
 
-/-- SplitMix64. -/
-private abbrev Random := StateM UInt64
-
-private def below (n : Nat) : Random Nat := do
-  let seed := (← get) + 0x9e3779b97f4a7c15
-  set seed
-  let z := (seed ^^^ (seed >>> 30)) * 0xbf58476d1ce4e5b9
-  let z := (z ^^^ (z >>> 27)) * 0x94d049bb133111eb
-  return (z ^^^ (z >>> 31)).toNat % n
-
-private def pick (values : List Nat) : Random Nat := do
-  return values.getD (← below values.length) 0
-
-private def oneIn (n : Nat) : Random Bool := do return (← below n) = 0
-
-/-- `usual`, but one time in `n` a value of `other`. -/
-private def mostly (n usual : Nat) (other : Random Nat) : Random Nat := do
-  if ← oneIn n then other else return usual
-
 /-- A call for the model, and the bytes that the file gives after its height: the operation, the
 caller and the arguments. -/
 private structure Step where
   height : Nat
   call : Call
   bytes : List UInt8
-
-private def encode (fields : List (Nat × Nat)) : List UInt8 :=
-  fields.flatMap fun (width, value) ↦ bytesBE width value
 
 private def timestamp (height : Nat) : Nat := 1000 + 2 * height
 
@@ -201,11 +178,6 @@ private def blockStart (s : State) (height absent : Nat) : Random Step := do
   return ⟨height, .blockStart generation bitmap true,
     encode [(1, 9), (1, 0), (1, generation), (1, bitmap)]⟩
 
-/-- A polynomial in the words modulo the prime 2^32 − 5, so a change of one word alone shows unless
-it is a multiple of that prime. -/
-private def digest (words : List Nat) : Nat :=
-  words.foldl (fun sum word ↦ (sum * 1000003 + word) % (2^32 - 5)) 0
-
 /-- One more than the value, and 0 for none. -/
 private def orZero (value : Option Nat) : Nat := value.elim 0 (· + 1)
 
@@ -281,16 +253,8 @@ private def run (name : Nat) : Random (JVal × List (Nat × Bool)) := do
       field "registrar" config.registrar]),
     ("calls", jHex bytes.reverse.flatten)], outcomes)
 
-def file : Except String String := do
-  let results := (List.range runs).map fun name ↦
+def file : Except String String :=
+  Traces.file "staking-traces" ((List.range 9).map (· + 1)) <| (List.range runs).map fun name ↦
     ((run name).run (UInt64.ofNat (7919 * name + 12345))).1
-  let outcomes := results.flatMap Prod.snd
-  for operation in List.range 9 do
-    for accepted in [true, false] do
-      ensure (outcomes.contains (operation + 1, accepted))
-        ("staking_traces: no call of operation " ++ Nat.repr (operation + 1) ++ " is " ++
-          if accepted then "accepted" else "rejected")
-  pure (jObj [("schema", jStr "etna-current-staking-traces-1"),
-    ("runs", jArr (results.map Prod.fst))] 0 ++ "\n")
 
 end Etna.Vectors.StakingTraces
