@@ -127,7 +127,7 @@ pub(crate) mod tests {
     use super::*;
 
     /// A Taiko Mainnet block after Unzen.
-    fn mainnet_block() -> alloy_rpc_types::Block {
+    pub(crate) fn mainnet_block() -> alloy_rpc_types::Block {
         serde_json::from_str(include_str!("../testdata/mainnet_unzen_block.json")).unwrap()
     }
 

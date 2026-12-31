@@ -270,7 +270,8 @@ impl WhitelistPreconfirmationImporter {
             return Ok(None);
         };
 
-        if l1_origin.signature == [0u8; 65] {
+        // The L1 origin is stored by height, so after a reorg it can belong to another block.
+        if l1_origin.l2_block_hash != hash || l1_origin.signature == [0u8; 65] {
             return Ok(None);
         }
 
