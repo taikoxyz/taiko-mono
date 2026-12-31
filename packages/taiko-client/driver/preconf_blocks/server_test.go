@@ -173,56 +173,20 @@ func newPreconfResponse(t *testing.T) *eth.ExecutionPayloadEnvelope {
 	return response
 }
 
-func TestOnUnsafeL2ResponseKeepsResponseThatMatchesItsHash(t *testing.T) {
-	s := newResponseTestServer(t)
-	block := newPreconfResponse(t).ExecutionPayload
-	altered := newPreconfResponse(t)
-	altered.ExecutionPayload.ParentHash = common.Hash{8}
+func TestOnUnsafeL2ResponseCachesOnlyUnconfirmedBlocks(t *testing.T) {
+	inserted := &types.Header{Number: big.NewInt(5), Difficulty: big.NewInt(4), Extra: []byte{}}
+	response := newPreconfResponse(t)
+	response.ExecutionPayload.BlockHash = inserted.Hash()
 
-	require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", altered))
-	require.True(t, s.envelopesCache.hasExact(uint64(block.BlockNumber), block.BlockHash))
-	require.False(t, s.responseSeenCache.Contains(block.BlockHash))
+	for headL1Origin, cached := range map[uint64]bool{4: true, 5: false} {
+		s := newResponseTestServer(t)
+		s.syncReady, s.rpc = true, &rpc.Client{}
+		useStatusTestEL(t, s, headL1Origin, inserted)
 
-	for _, response := range []*eth.ExecutionPayloadEnvelope{newPreconfResponse(t), altered} {
 		require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", response))
-		require.Equal(t, block, s.envelopesCache.get(uint64(block.BlockNumber), block.BlockHash).Payload)
-		require.True(t, s.responseSeenCache.Contains(block.BlockHash))
+		require.Equal(t, cached, s.envelopesCache.hasExact(5, inserted.Hash()), "headL1Origin=%d", headL1Origin)
+		require.True(t, s.responseSeenCache.Contains(inserted.Hash()))
 	}
-}
-
-func TestOnUnsafeL2ResponseKeepsThePositionOfAReplacedEnvelope(t *testing.T) {
-	s := newResponseTestServer(t)
-	altered := newPreconfResponse(t)
-	altered.ExecutionPayload.ParentHash = common.Hash{8}
-	next := newPreconfResponse(t)
-	next.ExecutionPayload.BlockNumber++
-
-	for _, response := range []*eth.ExecutionPayloadEnvelope{altered, next, newPreconfResponse(t)} {
-		require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", response))
-	}
-	require.Equal(t, next.ExecutionPayload, s.envelopesCache.getLatestEnvelope().Payload)
-}
-
-func TestOnUnsafeL2ResponseKeepsResponseWhenTheL2NodeFails(t *testing.T) {
-	s := newResponseTestServer(t)
-	block := newPreconfResponse(t).ExecutionPayload
-	altered := newPreconfResponse(t)
-	altered.ExecutionPayload.ParentHash = common.Hash{8}
-	require.NoError(t, s.OnUnsafeL2Response(t.Context(), "", altered))
-
-	el := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, err := fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":"0x1"}`)
-		require.NoError(t, err)
-	}))
-	l2, err := rpc.NewEthClient(t.Context(), el.URL, 0)
-	require.NoError(t, err)
-	el.Close()
-	s.syncReady, s.rpc = true, &rpc.Client{L2: l2}
-
-	require.ErrorContains(
-		t, s.OnUnsafeL2Response(t.Context(), "", newPreconfResponse(t)), "failed to fetch header by hash",
-	)
-	require.Equal(t, block, s.envelopesCache.get(uint64(block.BlockNumber), block.BlockHash).Payload)
 }
 
 func TestImportPendingBlocksFromCacheWaitsForMessageHandlers(t *testing.T) {

@@ -63,57 +63,24 @@ fn envelope_with_parent(
 async fn response_preserves_cached_payload_and_stays_pending_only() {
     let mut cache = EnvelopeCache::with_capacity(4);
     let state = SharedPreconfState::new(0);
-    let cached_hash = B256::from([0xa1u8; 32]);
-    let payload_parent = B256::from([0xb1u8; 32]);
+    let payload = Arc::new(crate::payload::tests::mainnet_response());
+    let hash = payload.execution_payload.block_hash;
 
-    let payload = envelope_with_parent(cached_hash, payload_parent, false);
-    store_admitted_envelope(&mut cache, &state, payload, IngressSource::Payload, None).await;
-    let response = envelope_with_parent(cached_hash, B256::from([0xb2u8; 32]), true);
+    store_admitted_envelope(&mut cache, &state, payload.clone(), IngressSource::Payload, None)
+        .await;
+    let response = envelope_with_parent(hash, B256::from([0xb2u8; 32]), true);
     store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, Some(9)).await;
 
-    assert_eq!(cache.get(&cached_hash).unwrap().execution_payload.parent_hash, payload_parent);
-    let recent = state.get_recent(&cached_hash).await.unwrap();
-    assert_eq!(recent.execution_payload.parent_hash, payload_parent);
+    assert_eq!(cache.get(&hash), Some(&payload));
+    assert_eq!(state.get_servable(&hash).await, Some(payload.clone()));
     assert_eq!(state.end_of_sequencing_for_epoch(9).await, None);
 
-    let new_hash = B256::from([0xa2u8; 32]);
-    let response = envelope_with_parent(new_hash, payload_parent, false);
-    store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
-
-    assert!(cache.get(&new_hash).is_some());
-    assert!(state.get_recent(&new_hash).await.is_none());
-}
-
-#[tokio::test]
-async fn later_response_replaces_pending_response_with_wrong_parent() {
     let mut cache = EnvelopeCache::with_capacity(4);
     let state = SharedPreconfState::new(0);
-    let hash = B256::from([0xa4u8; 32]);
-    let parent = B256::from([0xb5u8; 32]);
+    store_admitted_envelope(&mut cache, &state, payload, IngressSource::Response, None).await;
 
-    let first = envelope_with_parent(hash, B256::from([0xb6u8; 32]), false);
-    store_admitted_envelope(&mut cache, &state, first, IngressSource::Response, None).await;
-    let corrected = envelope_with_parent(hash, parent, true);
-    store_admitted_envelope(&mut cache, &state, corrected, IngressSource::Response, Some(9)).await;
-
-    assert_eq!(cache.get(&hash).unwrap().execution_payload.parent_hash, parent);
-    assert!(state.get_recent(&hash).await.is_none());
-    assert_eq!(state.end_of_sequencing_for_epoch(9).await, None);
-}
-
-#[tokio::test]
-async fn later_response_does_not_replace_a_response_that_matches_its_hash() {
-    let mut cache = EnvelopeCache::with_capacity(4);
-    let state = SharedPreconfState::new(0);
-    let block = Arc::new(crate::payload::tests::mainnet_response());
-    let mut altered = (*block).clone();
-    altered.execution_payload.gas_limit += 1;
-
-    for response in [Arc::new(altered.clone()), block.clone(), Arc::new(altered)] {
-        store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
-    }
-
-    assert_eq!(cache.get(&block.execution_payload.block_hash), Some(&block));
+    assert!(cache.get(&hash).is_some());
+    assert!(state.get_servable(&hash).await.is_none());
 }
 
 #[tokio::test]
@@ -144,19 +111,18 @@ async fn only_a_payload_sets_the_forced_inclusion_flag() {
 async fn payload_replaces_cached_response_and_marks_end_of_sequencing() {
     let mut cache = EnvelopeCache::with_capacity(4);
     let state = SharedPreconfState::new(0);
-    let hash = B256::from([0xa3u8; 32]);
-    let payload_parent = B256::from([0xb3u8; 32]);
+    let payload = Arc::new(crate::payload::tests::mainnet_response());
+    let hash = payload.execution_payload.block_hash;
 
     let response = envelope_with_parent(hash, B256::from([0xb4u8; 32]), false);
     store_admitted_envelope(&mut cache, &state, response, IngressSource::Response, None).await;
-    let payload = envelope_with_parent(hash, payload_parent, true);
-    store_admitted_envelope(&mut cache, &state, payload, IngressSource::Payload, Some(9)).await;
+    store_admitted_envelope(&mut cache, &state, payload.clone(), IngressSource::Payload, Some(9))
+        .await;
     let later = envelope_with_parent(hash, B256::from([0xb7u8; 32]), false);
     store_admitted_envelope(&mut cache, &state, later, IngressSource::Response, None).await;
 
-    assert_eq!(cache.get(&hash).unwrap().execution_payload.parent_hash, payload_parent);
-    let recent = state.get_recent(&hash).await.unwrap();
-    assert_eq!(recent.execution_payload.parent_hash, payload_parent);
+    assert_eq!(cache.get(&hash), Some(&payload));
+    assert_eq!(state.get_servable(&hash).await, Some(payload));
     assert_eq!(state.end_of_sequencing_for_epoch(9).await, Some(hash));
     assert_eq!(state.end_of_sequencing_for_epoch(10).await, None);
 }

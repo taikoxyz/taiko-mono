@@ -48,8 +48,9 @@ pub(super) fn is_stale_at_confirmed_tip(block_number: u64, confirmed_tip: Option
     confirmed_tip.is_some_and(|tip| block_number <= tip)
 }
 
-/// A response is signed only over its block hash, so it cannot replace a payload, mark EOS or set
-/// the forced inclusion flag.
+/// The block hash that a response is signed over does not cover the EOS mark and the forced
+/// inclusion flag, so only a payload can set them. A response does not replace an envelope of its
+/// block.
 pub(super) async fn store_admitted_envelope(
     cache: &mut EnvelopeCache,
     state: &SharedPreconfState,
@@ -68,9 +69,11 @@ pub(super) async fn store_admitted_envelope(
             }
         }
         IngressSource::Response => {
-            let mut envelope = Arc::unwrap_or_clone(envelope);
-            envelope.is_forced_inclusion = None;
-            cache.insert_response(Arc::new(envelope));
+            if cache.get(&envelope.execution_payload.block_hash).is_none() {
+                let mut envelope = Arc::unwrap_or_clone(envelope);
+                envelope.is_forced_inclusion = None;
+                cache.insert(Arc::new(envelope));
+            }
         }
     }
 }
@@ -201,7 +204,7 @@ impl WhitelistPreconfirmationImporter {
         hash: B256,
         mark_end_of_sequencing: bool,
     ) -> Result<Option<&'static str>> {
-        let (envelope, source) = if let Some(envelope) = self.state.get_recent(&hash).await {
+        let (envelope, source) = if let Some(envelope) = self.state.get_servable(&hash).await {
             (envelope, "cache_hit")
         } else if let Some(mut envelope) = self.build_response_envelope_from_l2(hash).await? {
             if mark_end_of_sequencing {
