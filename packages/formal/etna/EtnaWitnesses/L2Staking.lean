@@ -282,10 +282,15 @@ example : cycled = releasedTopUp := by decide +kernel
 example : (seatOfBond cycled 1, misses cycled 0, misses cycled 1) = (some 0, some 0, none) :=
   by decide +kernel
 
--- Block 21 records bond 0's second miss and takes 3 of its 11.
+-- Block 21 records the second miss of both bonds. It takes 3 of bond 0's 11 and pays both
+-- penalties to `slashSink`.
 example : PrincipalLoss auth (runCalls auth vacant (cycle.take 3)) 0
-    { owner := 1, key := keyA, effStake := 11, seat := some 0 } (21, .blockStart 2 3 true) 8 :=
-  principal_loss_has_cause ⟨config, cycle.take 3, rfl⟩ _
+    { owner := 1, key := keyA, effStake := 11, seat := some 0 } (21, .blockStart 2 3 true) 8
+    [.pay 99 3, .pay 99 6] := by
+  have paid : (callResult auth (runCalls auth vacant (cycle.take 3))
+      (21, .blockStart 2 3 true)).transfers = [.pay 99 3, .pay 99 6] := by decide +kernel
+  rw [← paid]
+  exact principal_loss_has_cause ⟨config, cycle.take 3, rfl⟩ _
     (new := { owner := 1, key := keyA, effStake := 8 }) (by decide +kernel) (by decide +kernel)
     (by decide)
 

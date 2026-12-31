@@ -470,33 +470,45 @@ def paidOut : List Transfer → Nat
 /-- The principal of every issued bond. -/
 def principal (s : State) : Nat := (s.bonds.toList.map Bond.effStake).sum
 
-/-- The ways one call takes principal from bond `id`, which stands as `bond` in `s`, and the
-balance each leaves. -/
+/-- The ways one call takes principal from bond `id`, which stands as `bond` in `s`, with the
+balance each leaves and the transfers that the call makes. -/
 inductive PrincipalLoss (adapters : Adapters) (s : State) (id : Nat) (bond : Bond) :
-    Nat × Call → Nat → Prop
+    Nat × Call → Nat → List Transfer → Prop
   /-- The bond's seat missed another signature, and its miss count reached a multiple of
-  `missLimit` (STAKE-4.2-5, STAKE-4.2-6). -/
-  | missed {height generation missBitmap seat : Nat} {live : LiveSeat} :
+  `missLimit` (STAKE-4.2-5, STAKE-4.2-6). The block start pays the penalty to `slashSink`, and
+  pays nobody else. -/
+  | missed {height generation missBitmap seat : Nat} {live : LiveSeat} {transfers : List Transfer} :
       liveSeat s seat = some live → live.bondId = id → missBitmap.testBit seat = true →
       (live.misses + 1) % s.config.missLimit = 0 →
+      .pay s.config.slashSink (roundedPenalty bond.effStake s.config.missSlashBps) ∈ transfers →
+      (∀ moved ∈ transfers, ∃ amount, moved = .pay s.config.slashSink amount) →
       PrincipalLoss adapters s id bond (height, .blockStart generation missBitmap true)
-        (bond.effStake - roundedPenalty bond.effStake s.config.missSlashBps)
-  /-- The owner withdrew it after the delay (STAKE-4.1-27). -/
+        (bond.effStake - roundedPenalty bond.effStake s.config.missSlashBps) transfers
+  /-- The owner withdrew it after the delay, and all of it goes to the recipient that the owner
+  named (STAKE-4.1-27). -/
   | withdrawn {height timestamp recipient : Nat} :
       bond.exitHeight ≠ noExit → bond.exitHeight + s.config.withdrawalDelay ≤ height →
       PrincipalLoss adapters s id bond
         (height, .transaction timestamp bond.owner (.withdraw id recipient)) 0
+        [.pay recipient bond.effStake]
   /-- Its key signed two votes of one type, height and round with different block ids, one of which
-  can be nil (STAKE-4.1-32). -/
+  can be nil (STAKE-4.1-32). The caller gets `slashBountyBps` of the principal, rounded down, and
+  `slashSink` the rest (STAKE-4.1-34). A bounty of zero is not paid. -/
   | doubleSigned {height timestamp caller generation : Nat} {a b : Vote} {sigA sigB : Hash} :
       doubleSign s adapters generation a b sigA sigB = some id →
       PrincipalLoss adapters s id bond
         (height, .transaction timestamp caller (.slashDoubleSign generation a b sigA sigB)) 0
-  /-- The DAO's one forfeiture of the bond (FORF-4.4-9). -/
+        ((if bond.effStake * s.config.slashBountyBps / 10000 = 0 then []
+          else [.pay caller (bond.effStake * s.config.slashBountyBps / 10000)]) ++
+          [.pay s.config.slashSink
+            (bond.effStake - bond.effStake * s.config.slashBountyBps / 10000)])
+  /-- The DAO's one forfeiture of the bond, whose whole penalty goes to `slashSink`
+  (FORF-4.4-9). -/
   | forfeited {height timestamp validUntil : Nat} {incidentId : Hash} :
       bond.forfeited = false → timestamp ≤ validUntil →
       PrincipalLoss adapters s id bond
         (height, .transaction timestamp s.config.dao (.forfeit id incidentId validUntil))
         (bond.effStake - roundedPenalty bond.effStake s.config.forfeitBps)
+        [.pay s.config.slashSink (roundedPenalty bond.effStake s.config.forfeitBps)]
 
 end Etna.Design.L2Staking

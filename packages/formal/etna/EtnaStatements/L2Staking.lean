@@ -91,8 +91,11 @@ def SetMinStakeReleaseIff : Prop :=
 /-- Principal leaves a bond only for a stated cause. When one call on a reachable ledger lowers a
 bond's stake, it is the block start that counts the bond's seat a further missed signature at a
 multiple of `missLimit`, the owner's withdrawal after the delay, a double sign by the bond's key, or
-the DAO's one forfeiture, and `PrincipalLoss` gives the balance left. So principal that is neither
-withdrawn nor forfeited falls only after a counted miss or a double sign. -/
+the DAO's one forfeiture. So principal that is neither withdrawn nor forfeited falls only after a
+counted miss or a double sign. `PrincipalLoss` gives the balance left and the call's transfers. A
+withdrawal pays the whole principal to the recipient that the owner named. A slash pays the caller
+the bounty, rounded down, and `slashSink` the rest. A forfeiture pays `slashSink` its penalty and
+nothing else, and a block start pays `slashSink` the bond's penalty and pays no other address. -/
 def PrincipalLossHasCause : Prop :=
   ∀ {adapters : Adapters} {s : State} {id : Nat} {old new : Bond},
     Reachable adapters s →
@@ -100,6 +103,6 @@ def PrincipalLossHasCause : Prop :=
     bondAt s id = some old →
     bondAt (applyCall adapters s call) id = some new →
     new.effStake < old.effStake →
-    PrincipalLoss adapters s id old call new.effStake
+    PrincipalLoss adapters s id old call new.effStake (callResult adapters s call).transfers
 
 end Etna.Design.Statements

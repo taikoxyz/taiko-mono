@@ -1575,7 +1575,7 @@ private theorem transact_loss {adapters : Adapters} {s : State} {height timestam
     (before : s.bonds[id]? = some old) (after : result.state.bonds[id]? = some new)
     (lost : new.effStake < old.effStake) :
     PrincipalLoss adapters s id old (height, .transaction timestamp caller action)
-      new.effStake := by
+      new.effStake result.transfers := by
   cases action with
   | setKeyAllowed ckAddr allowed =>
     simp only [transact] at done
@@ -1635,6 +1635,8 @@ private theorem transact_loss {adapters : Adapters} {s : State} {height timestam
       obtain ⟨-, exited, late, owner⟩ := checks
       have owner : caller = old.owner := owner.resolve_left (Nat.ne_of_gt lost)
       subst owner
+      dsimp only
+      rw [ite_eq_right (by omega)]
       exact .withdrawn exited late
     · cases rest
   | slashDoubleSign generation a b sigA sigB =>
@@ -1690,18 +1692,40 @@ private theorem counted_seats (bitmap : Nat) (s : State) : ∀ n seat,
       · rw [ite_eq_left below, ite_eq_left (by omega)]
       · rw [ite_eq_right below, ite_eq_right (by omega)]
 
+/-- A penalty keeps the configuration and the earlier transfers, and pays only `slashSink`. -/
+private theorem penalize_pays (prior : State × List Transfer) (seat : Nat) :
+    (penalize prior seat).1.config = prior.1.config ∧
+      ((penalize prior seat).2 = prior.2 ∨ ∃ amount,
+        (penalize prior seat).2 = .pay prior.1.config.slashSink amount :: prior.2) := by
+  obtain ⟨s, transfers⟩ := prior
+  unfold penalize
+  dsimp only
+  split
+  · exact ⟨rfl, .inl rfl⟩
+  · split
+    · exact ⟨rfl, .inl rfl⟩
+    · split
+      · exact ⟨rfl, .inl rfl⟩
+      · refine ⟨?_, .inr ⟨_, rfl⟩⟩
+        dsimp only
+        split
+        · rfl
+        · exact (releaseSeat_frame _ _ _).2.2.1
+
 /-- Penalizing the first `n` seats of a sound ledger lowers a bond's stake only by one miss penalty,
-for the seat it holds. Later seats and the bonds that hold none of the first `n` seats stay. -/
+for the seat it holds, and pays that penalty to `slashSink`. Later seats and the bonds that hold
+none of the first `n` seats stay. -/
 private theorem penalized_bonds {adapters : Adapters} {s : State} (core : Core adapters s)
     (transfers : List Transfer) : ∀ n,
-    let t := ((List.range n).foldl penalize (s, transfers)).1
+    let (t, moved) := (List.range n).foldl penalize (s, transfers)
     t.config = s.config ∧ (∀ seat, n ≤ seat → liveSeat t seat = liveSeat s seat) ∧
       ∀ (id : Nat) old, s.bonds[id]? = some old →
         (∀ seat < n, old.seat ≠ some seat) ∧ t.bonds[id]? = some old ∨
         ∃ seat live new, seat < n ∧ liveSeat s seat = some live ∧ live.bondId = id ∧
           t.bonds[id]? = some new ∧ (new.effStake = old.effStake ∨
             live.misses ≠ 0 ∧ live.misses % s.config.missLimit = 0 ∧
-              new.effStake = old.effStake - roundedPenalty old.effStake s.config.missSlashBps)
+              new.effStake = old.effStake - roundedPenalty old.effStake s.config.missSlashBps ∧
+              .pay s.config.slashSink (roundedPenalty old.effStake s.config.missSlashBps) ∈ moved)
   | 0 => ⟨rfl, fun _ _ ↦ rfl, fun _ old found ↦ .inl ⟨fun _ below ↦ absurd below (by omega), found⟩⟩
   | n + 1 => by
     obtain ⟨config, seats, bonds⟩ := penalized_bonds core transfers n
@@ -1729,7 +1753,9 @@ private theorem penalized_bonds {adapters : Adapters} {s : State} (core : Core a
     have free : (∀ live, liveSeat s n = some live → ∀ old, s.bonds[live.bondId]? = some old →
         ∃ new, (penalize (t, moved) n).1.bonds[live.bondId]? = some new ∧
           (new.effStake = old.effStake ∨ live.misses ≠ 0 ∧ live.misses % s.config.missLimit = 0 ∧
-            new.effStake = old.effStake - roundedPenalty old.effStake s.config.missSlashBps)) →
+            new.effStake = old.effStake - roundedPenalty old.effStake s.config.missSlashBps ∧
+            .pay s.config.slashSink (roundedPenalty old.effStake s.config.missSlashBps) ∈
+              (penalize (t, moved) n).2)) →
         (∀ (id : Nat), (∀ live, liveSeat s n = some live → live.bondId ≠ id) →
           (penalize (t, moved) n).1.bonds[id]? = t.bonds[id]?) →
         ∀ (id : Nat) old, s.bonds[id]? = some old →
@@ -1738,7 +1764,9 @@ private theorem penalized_bonds {adapters : Adapters} {s : State} (core : Core a
           ∃ seat live new, seat < n + 1 ∧ liveSeat s seat = some live ∧ live.bondId = id ∧
             (penalize (t, moved) n).1.bonds[id]? = some new ∧ (new.effStake = old.effStake ∨
               live.misses ≠ 0 ∧ live.misses % s.config.missLimit = 0 ∧
-                new.effStake = old.effStake - roundedPenalty old.effStake s.config.missSlashBps) := by
+                new.effStake = old.effStake - roundedPenalty old.effStake s.config.missSlashBps ∧
+                .pay s.config.slashSink (roundedPenalty old.effStake s.config.missSlashBps) ∈
+                  (penalize (t, moved) n).2) := by
       intro here elsewhere id old found
       by_cases holds : old.seat = some n
       · obtain ⟨live, liveAt, rfl⟩ := core.recorded id old n found holds
@@ -1750,12 +1778,18 @@ private theorem penalized_bonds {adapters : Adapters} {s : State} (core : Core a
           cases bondAt
           exact holds held
         rw [same]
-        rcases bonds id old found with ⟨unseated, kept⟩ | ⟨seat, live, new, below, rest⟩
+        rcases bonds id old found with ⟨unseated, kept⟩ | ⟨seat, live, new, below, liveAt, own, newAt, change⟩
         · refine .inl ⟨fun seat below held ↦ ?_, kept⟩
           rcases Nat.lt_succ_iff_lt_or_eq.mp below with lower | rfl
           · exact unseated seat lower held
           · exact holds held
-        · exact .inr ⟨seat, live, new, by omega, rest⟩
+        · refine .inr ⟨seat, live, new, by omega, liveAt, own, newAt, change.imp_right
+            fun ⟨missed, multiple, left, paid⟩ ↦ ⟨missed, multiple, left, ?_⟩⟩
+          rcases (penalize_pays (t, moved) n).2 with same | ⟨_, more⟩
+          · rw [same]
+            exact paid
+          · rw [more]
+            exact .tail _ paid
     unfold penalize at free ⊢
     dsimp only at free ⊢
     rw [own] at free ⊢
@@ -1795,7 +1829,7 @@ private theorem penalized_bonds {adapters : Adapters} {s : State} (core : Core a
           obtain rfl := only other same
           rw [oldAt] at found
           cases found
-          exact ⟨_, set_self inside, .inr ⟨due.1, due.2, by rw [config]⟩⟩
+          exact ⟨_, set_self inside, .inr ⟨due.1, due.2, by rw [config], by rw [config]; exact .head _⟩⟩
         next poor =>
           rw [ite_eq_right poor] at free
           obtain ⟨written, -, sameConfig, -⟩ := releaseSeat_frame t live.bondId
@@ -1809,7 +1843,7 @@ private theorem penalized_bonds {adapters : Adapters} {s : State} (core : Core a
             rw [oldAt] at found
             cases found
             rw [written]
-            exact ⟨_, set_self inside, .inr ⟨due.1, due.2, by rw [config]⟩⟩
+            exact ⟨_, set_self inside, .inr ⟨due.1, due.2, by rw [config], by rw [config]; exact .head _⟩⟩
           · rw [written]
             exact set_other (differs live rfl)
 
@@ -1825,7 +1859,7 @@ theorem principal_loss_has_cause : Statements.PrincipalLossHasCause := by
   obtain ⟨height, call⟩ := call
   cases call with
   | transaction timestamp caller action =>
-    simp only [applyCall, callResult] at after
+    simp only [applyCall, callResult] at after ⊢
     cases done : execute s adapters ⟨height, timestamp, caller, false⟩ action with
     | none =>
       rw [done] at after
@@ -1836,10 +1870,11 @@ theorem principal_loss_has_cause : Statements.PrincipalLossHasCause := by
       obtain ⟨inner, transacted, done⟩ := Option.bind_eq_some_iff.mp done
       split at done
       · cases done
-        exact transact_loss transacted before after lost
+        have loss := transact_loss transacted before after lost
+        exact loss
       · cases done
   | blockStart generation bitmap ok =>
-    simp only [applyCall, callResult] at after
+    simp only [applyCall, callResult] at after ⊢
     cases started : blockStartTransition s height systemCaller generation bitmap ok with
     | none =>
       rw [started] at after
@@ -1864,6 +1899,19 @@ theorem principal_loss_has_cause : Statements.PrincipalLossHasCause := by
           have seats := counted_seats bitmap { s with generation } s.config.nMax
           obtain ⟨-, -, penalized⟩ := penalized_bonds counted.1 [] s.config.nMax
           obtain ⟨-, countedBonds, countedConfig⟩ := counted
+          -- Every penalty goes to the sink.
+          have sunk := (foldl_invariant penalize
+            (fun prior ↦ prior.1.config = s.config ∧
+              ∀ moved ∈ prior.2, ∃ amount, moved = .pay s.config.slashSink amount)
+            (fun prior seat held ↦ by
+              obtain ⟨config, same | ⟨amount, more⟩⟩ := penalize_pays prior seat
+              · exact ⟨config.trans held.1, by rw [same]; exact held.2⟩
+              · refine ⟨config.trans held.1, fun moved paid ↦ ?_⟩
+                rw [more, held.1] at paid
+                rcases List.mem_cons.mp paid with rfl | earlier
+                · exact ⟨amount, rfl⟩
+                · exact held.2 moved earlier)
+            (List.range s.config.nMax) (_, []) ⟨countedConfig, fun _ none ↦ nomatch none⟩).2
           -- A release keeps every stake.
           have released := foldl_invariant releaseMissedSeat
             (fun t ↦ (t.bonds[id]?).map Bond.effStake = some new.effStake →
@@ -1901,16 +1949,17 @@ theorem principal_loss_has_cause : Statements.PrincipalLossHasCause := by
             omega
           · rw [paidAt] at otherAt
             cases otherAt
-            rcases change with same | ⟨positive, multiple, left⟩
+            rcases change with same | ⟨positive, multiple, left, taken⟩
             · omega
             · rw [seats seat, ite_eq_left below] at liveAt
               obtain ⟨parent, parentAt, rfl⟩ := Option.map_eq_some_iff.mp liveAt
-              rw [countedConfig] at multiple left
+              rw [countedConfig] at multiple left taken
               dsimp only at positive multiple own
               by_cases hit : bitmap.testBit seat = true
               · rw [ite_eq_left hit] at multiple
                 rw [← paidStake, left]
-                exact .missed parentAt own hit multiple
+                exact .missed parentAt own hit multiple (List.mem_reverse.mpr taken)
+                  fun moved paid ↦ sunk moved (List.mem_reverse.mp paid)
               · rw [ite_eq_right hit] at positive
                 exact absurd rfl positive
         · cases started

@@ -109,8 +109,11 @@ See [the launch and recovery checklist](../../protocol/docs/etna/ACCEPTANCE.md).
   - `run_conserves_principal`: under `Config.valid` the transfers in equal the transfers out
     plus the principal of all bonds, and a withdrawn bond holds none.
   - `principal_loss_has_cause`: a call that lowers a bond's principal is a counted miss at a
-    multiple of `missLimit`, the owner's withdrawal after the delay, a double sign by the bond's
-    key or the DAO's one forfeiture. `PrincipalLoss` gives the balance each leaves.
+    multiple of `missLimit`, the owner's withdrawal after the delay, a double sign by the bond's key
+    or the DAO's one forfeiture. `PrincipalLoss` gives the balance each leaves and the call's
+    transfers: a withdrawal pays the whole principal to the recipient that the owner named, a slash
+    pays the caller the bounty, rounded down, and `slashSink` the rest, and forfeitures and block
+    starts pay only `slashSink`. What `slashSink` does with the tokens is outside the model.
 
   That `snapshotTotalStake` fits a uint256 is not shown. Regressions run one trace through misses,
   release and reseat, count its transfers, forfeit and top up at both heights, and fail a block
