@@ -62,12 +62,21 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Alignment {
     }
 }
 
+async fn closed(i: usize, port: u16) -> Result<()> {
+    match timeout(Duration::from_secs(2), TcpStream::connect((Ipv4Addr::LOCALHOST, port))).await? {
+        Err(e) if e.kind() == ErrorKind::ConnectionRefused => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(_) => bail!("app {i} already accepting ABCI before peer connection"),
+    }
+}
+
 pub(super) async fn start_isolated(
     i: usize,
     port: u16,
     el: &StandaloneReth,
     donor: &StandaloneReth,
     start: impl Future<Output = Result<AppNode>>,
+    before_connect: impl AsyncFnOnce(u64) -> Result<()>,
 ) -> Result<(AppNode, u64)> {
     // AppNode owns a separate thread. Install the process's single observer
     // before polling start, then close the receiver once both checks finish.
@@ -83,15 +92,11 @@ pub(super) async fn start_isolated(
                 .context("alignment observer closed")?;
             ensure!(h > 0 && (observed == 0 || observed == h), "inconsistent retry height {h}");
             observed = h;
-            match timeout(Duration::from_secs(2), TcpStream::connect((Ipv4Addr::LOCALHOST, port)))
-                .await?
-            {
-                Err(e) if e.kind() == ErrorKind::ConnectionRefused => {}
-                Err(e) => return Err(e.into()),
-                Ok(_) => bail!("app {i} already accepting ABCI at retry height {h}"),
-            }
+            closed(i, port).await?;
         }
         drop(rx);
+        before_connect(observed).await?;
+        closed(i, port).await?;
         el.connect_to(donor).await?;
         Ok(observed)
     };

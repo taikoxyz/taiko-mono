@@ -2,6 +2,7 @@
 
 import shutil
 from collections import namedtuple
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -37,17 +38,18 @@ def inputs(logs, max_lag):
     return sorted(key[1:] for key in logs if key[0] == max_lag)
 
 
-def controls(logs):
+def controls(logs, outputs=Row._fields[4:]):
     for rows in logs.values():
         for i, row in enumerate(rows):
             yield rows[:i] + rows[i+1:]
-            for field in Row._fields[4:]:
+            for field in outputs:
                 changed = row._replace(**{field: getattr(row, field) ^ 1})
                 yield rows[:i] + (changed,) + rows[i+1:]
 
 
 FIXTURES = {
     "recovery_joint.rs": "lander/tests/formal_joint.rs",
+    "recovery_catchup.rs": "lander/tests/support/formal_catchup.rs",
     "recovery_bootstrap.rs": "lander/tests/support/formal_bootstrap.rs",
     "recovery_el.rs": "lander/tests/support/formal_el.rs",
     "commit.rs": "lander/tests/support/formal_commit.rs",
@@ -112,11 +114,8 @@ def observe(client, executable, pins, lag, model=None):
     return logs
 
 
-def main():
-    jar, revision, traces = options(__doc__)
-    print(f"Etna joint G1 restart at {revision}", flush=True)
-    start = sources()
-    model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
+@contextmanager
+def network(revision):
     with TemporaryDirectory() as temp:
         client = stage(Path(temp), revision)
         pins = images(client, anvil="LANDER_ANVIL_IMAGE")
@@ -124,6 +123,15 @@ def main():
         install(client)
         build_comet(client)
         executable = build_test(client, "lander", "formal_joint")
+        yield client, executable, pins
+
+
+def main():
+    jar, revision, traces = options(__doc__)
+    print(f"Etna joint G1 restart at {revision}", flush=True)
+    start = sources()
+    model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
+    with network(revision) as (client, executable, pins):
         print("Two fresh networks per direction, four peer histories per network", flush=True)
 
         def pair(schedules=None):

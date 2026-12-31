@@ -33,15 +33,27 @@ pub(super) struct Generations {
 // Each requested head is exactly at the unsettled limit. Wait for the
 // local app and EL on every peer, including a follower still catching up.
 pub(super) async fn depth(f: &ContractFixture, nodes: &ContractConsensus, head: u64) -> Result<()> {
+    depth_except(f, nodes, head, None).await
+}
+
+async fn depth_except(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    head: u64,
+    away: Option<usize>,
+) -> Result<()> {
     ensure!(nodes.peers.len() == 4, "expected four validators");
     nodes.wait_for_height(head).await?;
     wait_until(
-        "four committed heads",
+        "online committed heads",
         Duration::from_secs(60),
         Duration::from_millis(150),
         || async {
             nodes.check_apps()?;
             for (i, peer) in nodes.peers.iter().enumerate() {
+                if away == Some(i) {
+                    continue;
+                }
                 let el = &nodes.formal_el(&f.l2, i).provider;
                 if peer.latest_height().await? != head ||
                     peer.abci_status().await?.head != head ||
@@ -61,7 +73,16 @@ pub(super) async fn advance(
     nodes: &ContractConsensus,
     end: u64,
 ) -> Result<()> {
-    depth(f, nodes, end + 3).await?;
+    advance_except(f, nodes, end, None).await
+}
+
+pub(super) async fn advance_except(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    end: u64,
+    away: Option<usize>,
+) -> Result<()> {
+    depth_except(f, nodes, end + 3, away).await?;
     let p = &f.anvil.provider;
     let comet = Arc::new(HttpCometSource::new(nodes.cmt.url(), Duration::from_secs(10))?);
     let l1 = Arc::new(RpcLandingSource::new(p.clone(), f.params.clone()));
@@ -81,7 +102,7 @@ pub(super) async fn advance(
     f.expect_statement(batch.statement_hash).await?;
     let receipt = land(p, &batch).await?;
     ensure!(receipt.status() && f.checkpoint().await? == (end, hash), "landing {end}");
-    depth(f, nodes, end + 4).await?;
+    depth_except(f, nodes, end + 4, away).await?;
     let landed = l1.snapshot().await?;
     ensure!(
         landed.generation == batch.snapshot.generation &&

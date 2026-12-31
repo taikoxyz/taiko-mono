@@ -2815,6 +2815,60 @@ file would win if the app saw a partially synced prefix. All three
 stops are coordinated. The test uses a statement verifier fixture and
 a single local L1 history. It does not simulate a torn write or an L1 reorg.
 
+#### Who signed while A was catching up?
+
+Keep three validators running while A restarts with files 4–8 and an
+EL at 3. The [fixture](alignment/recovery_catchup.rs) uses the same G1
+bootstrap as above. Run the [comparison](alignment/recovery_catchup.py)
+with the same prerequisites.
+
+```sh
+python3 alignment/recovery_catchup.py "$TLA2TOOLS_JAR" --traces
+```
+
+The only input, `release`, is the L1 checkpoint at which A's EL may
+connect to its peer. Follow `release = 6` through
+[the model](alignment/RecoveryCatchupTrace.tla). The last column
+starts at the first block decided in A's absence, once its successor
+is available.
+
+| Step | Network tip | Landing | A's file and its checkpoint | A's EL tags | A's trusted height | A's Comet height | Confirmed voters |
+| ---: | ----------: | ------: | --------------------------- | ----------- | -----------------: | ---------------: | ---------------- |
+|    0 |           8 |       4 | 8, 4                        | 8, 8, 4     |                  4 |                8 | —                |
+|    1 |           8 |       4 | 8, 4                        | 3, 3, 1     |                  — |                — | —                |
+|    2 |           9 |       5 | 8, 4                        | 3, 3, 1     |                  — |                — | —                |
+|    3 |          10 |       6 | 8, 4                        | 3, 3, 1     |                  — |                — | 9 by BCD         |
+|    4 |          10 |       6 | 8, 4                        | 8, 3, 1     |                  6 |                — | 9 by BCD         |
+|    5 |          10 |       6 | 10, 6                       | 10, 10, 6   |                  6 |               10 | 9 by BCD         |
+|    6 |          11 |       7 | 11, 7                       | 11, 11, 7   |                  7 |               11 | 10 by BCD        |
+|    7 |          12 |       8 | 12, 8                       | 12, 12, 8   |                  8 |               12 | 11 by ACD        |
+
+1. **Steps 1–3.** Two startup retries identify block 8 as the missing
+   target. The waiting rows carry that same observation in `waited`.
+   After advancing L1, the fixture checks the port again before peering.
+2. **Step 4.** Read `Info` and wait for a ready
+   [`/status` reply](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L151-L159)
+   directly from the ABCI port. The saved head is 8. Its anchor still
+   names 4, but the saved history already contains both
+   [hashes for 6](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L147-L187).
+   The test reads the EL tags after that reply and starts CometBFT last.
+3. **Steps 5–7.** A catches up from the network. Stop B only after A
+   reaches 10. With four equal votes the three remaining validators
+   must all sign to commit. `Decide` records the voters at each height.
+   `Sample` reads the preceding set, just as the
+   [commit check](alignment/recovery_bootstrap.rs) reads the successor.
+   Bits 0–3 identify A, B, C and D. Mask 14 at step 6 still refers to
+   block 10. Only mask 13 at step 7 demonstrates A's vote for 11.
+
+With `release = 5`, A trusts 5 before Comet starts and needs one block
+to catch up. The commit in 11 then demonstrates A's vote for 10.
+On later landings, `Poll` can run before the decision, between that
+decision and its application, or after application. The live sample
+waits for the refresh.
+These runs check the state before Comet starts and at quiet boundaries
+afterward. They do not time the later trust refreshes against individual
+votes or exercise the launcher's key admission policy.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

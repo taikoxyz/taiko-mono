@@ -40,6 +40,7 @@ import recovery_rounds
 import recovery_rollover
 import recovery_store
 import recovery_engine
+import recovery_catchup
 import recovery_joint
 import recovery_vote
 import peer_pool
@@ -140,6 +141,7 @@ def reference_baseline(histories):
 
 
 BASELINES = {
+    "RecoveryCatchupTrace": (recovery_catchup.Row, recovery_catchup.index),
     "RecoveryJointTrace": (recovery_joint.Row, recovery_joint.index),
     "RecoveryEngineTrace": (recovery_engine.Row, recovery_engine.index),
     "RecoveryQuorumTrace": (recovery_quorum.Row, recovery_quorum.index),
@@ -201,6 +203,31 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryCatchupTrace": ("RecoveryCatchup", "CatchupOrder", (
+        ("stop B instead of A before the first landing", r"online \ {A}", r"online \ {B}"),
+        ("stop A again instead of B", r"online \ {B}", r"online \ {A}"),
+        ("count the offline validator", "Append(votes,online)", "Append(votes,Peers)"),
+        ("use the current roster as confirmed voters", "Mask(votes[Len(votes)-1],1)", "Mask(online,1)"),
+        ("read the newest decision as confirmation", "votes[Len(votes)-1]", "votes[Len(votes)]"),
+        ("confirm the tip", "<<Tip-1,Mask", "<<Tip,Mask"),
+        ("target the saved anchor instead of the tip", "waited' = Last(files)", "waited' = anchor"),
+        ("advance trust while waiting", "UNCHANGED trusted", "trusted' = landing'"),
+        ("sync beyond the requested prefix", "![1] = waited]", "![1] = Tip]"),
+        ("miss the lowest saved state during sync", "(tags[1]+1)..waited", "(tags[1]+2)..waited"),
+        ("promote safe before replay", "![1] = waited]", "![1] = waited, ![2] = waited]"),
+        ("promote finalized before replay", "![1] = waited]", "![1] = waited, ![3] = landing]"),
+        ("return network height in Info", r"Last(files \cap held)", "Tip"),
+        ("reuse disk trust on reopen", "trusted' = landing",
+         """trusted' = IF phase = "refresh" THEN anchor ELSE landing"""),
+        ("skip the first catch-up block", "h == comet + 1", "h == Tip"),
+        ("roll back refreshed trust during replay", r"UNCHANGED <<landing,waited,info,trusted,online",
+         r"trusted' = anchor' /\ UNCHANGED <<landing,waited,info,online"),
+        ("retain stale trust after takeover", "Poll \\/ (trusted = landing", "Poll \\/ (TRUE"),
+        *((f"overshoot trust at {phase}", "trusted' = landing",
+           f"""trusted' = IF phase = "{phase}" THEN landing+1 ELSE landing""")
+          for phase in ("decide", "apply", "live")),
+        ("prune the next checkpoint too soon", r"(files \ {anchor})", r"(files \ {anchor+1})"),
+    )),
     "RecoveryJointTrace": ("RecoveryJoint", "JointOrder", (
         ("ignore the second interruption", "tip - Plans[i][tip-5]))]", "tip - Plans[i][1]))]"),
         ("discard the newest file with a lagging EL", "tip = 8 THEN files",
@@ -1112,6 +1139,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryCatchupTrace": "WF_vars(Next)",
     "RecoveryJointTrace": "WF_vars(Next)",
     "RecoveryQuorumTrace": "WF_vars(Next)",
     "RecoveryRoundsTrace": "WF_vars(Next)",
@@ -1148,6 +1176,15 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryCatchupTrace":
+        for phase, action in (("second", 'Retry("land")'), ("sync", "Sync"), ("open", "Open"),
+                              ("refresh", 'Refresh("info")'), ("join", "Join"), ("swap", "Swap")):
+            yield f"stop at {phase}", f'"{phase}" -> {action}', f'"{phase}" -> FALSE'
+        yield "stall on the second landing", "landing < release + 2 /\\", "landing < 5 /\\"
+        yield "require all validators", "3 * Cardinality(online) > 2 * Cardinality(Peers)", "online = Peers"
+        yield "leave the newest decision unapplied", "h <= Tip", "h < Tip"
+        yield "stall trust after apply", "trusted < landing", r'trusted < landing /\ phase # "live"'
+        yield "require B after takeover", "Tip + 1 <= landing + 4", r"B \in online /\ Tip + 1 <= landing + 4"
     if module == "RecoveryJointTrace":
         for phase, action in (("land", "Land"), ("stop", "Stop"), ("restart", "Restart"),
                               ("open", "IF Missing = {} THEN Open ELSE WaitForPeer"),

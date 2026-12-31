@@ -101,7 +101,7 @@ under a future ruleset.
 | §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [3 submitters](alignment/three_landers.py), [one L1 block](alignment/same_block.py) and [two L1 pools](alignment/resubmit.py) | Follow a landing across a real L1 network                      |
 | §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Refusals](alignment/proof_service.py), [worker](alignment/proof_success.py) and [host restarts](alignment/host_restart.py)   | Restart with SGX and SP1 pending once the host accepts both    |
 | §8 Halt, recovery authority and generation switch   |     3 |    3 | [Retirement](alignment/retired.py), [interruptions](alignment/interrupted.py) and [cutover](alignment/cutover.py)             | Change the authority during installation                       |
-| §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Join with a pruned peer](alignment/pruned_join.py) and [pool with a gap](alignment/peer_gap.py)                              | Observe the full reactor handoff while sources lack a body     |
+| §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Pruned peer](alignment/pruned_join.py), [pool gap](alignment/peer_gap.py) and [G1 return](alignment/recovery_catchup.py)     | Observe the full reactor handoff while sources lack a body     |
 | §9.1 Consensus history, WAL and app restart         |     3 |    3 | [Store and block pool](alignment/pruned_peer.py), [CommitStorage](alignment/storage.py) and [WAL](alignment/restart.py)       | Exercise an evidence request while the retained range advances |
 | §10 Initial startup                                 |     3 |    3 | [Fresh start](alignment/startup.py), [signing gate](alignment/unzen_start.py) and [first landing](alignment/live_switch.py)   | Switch a quorum after an Unzen proof and L2 upgrade            |
 | §10.1 Protocol upgrade                              |     3 |    3 | [Inbox schedule and ABCI](alignment/upgrade.py) and [two binaries on one home](alignment/rollout.py)                          | Cross a supported ruleset change under a mixed-version quorum  |
@@ -765,6 +765,31 @@ an archived test harness. The experiment uses equal fallback power and
 a stable L1 branch. It checks one complete peer delivery after two
 observed retries. It leaves partial delivery and peer absence open.
 
+### Rejoining while the other three validators advance
+
+The [catch-up comparison](TLA.md#who-signed-while-a-was-catching-up)
+runs two more four-validator networks per direction on each of the
+same revisions. The returning validator A starts at 8 with an EL at 3.
+After two observed retries the other three validators advance the
+checkpoint once or twice. The test connects A's EL to a peer and reads
+the app directly before starting its Comet process.
+
+| Release checkpoint | Network tip | A's ABCI height | Checkpoint in A's file | A's trusted checkpoint | First commit requiring A | Confirmed in |
+| -----------------: | ----------: | --------------: | ---------------------: | ---------------------: | -----------------------: | -----------: |
+|                  5 |           9 |               8 |                      4 |                      5 |                       10 |           11 |
+|                  6 |          10 |               8 |                      4 |                      6 |                       11 |           12 |
+
+The native and driven runs swap the physical validators playing A and
+B. Once A has caught up, B stops. The fixture checks each recorded
+commit against the successor on a continuously running peer and
+compares it with A's copy when A is online. The model and client each
+supply 15 observations. TLC rejects 240 histories with one missing
+observation or one changed output.
+
+The two groups use a test verifier and one local L1 branch. A's saved
+history already covers the newer landing. These schedules leave open
+what happens when the new checkpoint exceeds A's last saved height.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -879,8 +904,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 56 exports exercise 2,670 history deletions, 25,843 row deletions and
-17,807 renumbered deletions. These checks reuse the same TLC output.
+The 57 exports exercise 2,672 history deletions, 25,858 row deletions and
+17,820 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -923,6 +948,7 @@ or a different violation fails the check.
 | RecoveryFinalityTrace |      30 | Skip a mixed prevote timeout                 | `FinalityOrder`    |
 | RecoveryEngineTrace   |      23 | Clear the safe tag on an unknown hash        | `EngineOrder`      |
 | RecoveryJointTrace    |      20 | Promote safe during peer sync                | `JointOrder`       |
+| RecoveryCatchupTrace  |      21 | Count current peers for the preceding commit | `CatchupOrder`     |
 | RecoveryStoreTrace    |      44 | Reuse a saved response before the app save   | `StoreOrder`       |
 | PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
 | PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
@@ -946,14 +972,14 @@ or a different violation fails the check.
 | LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
 | UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
 
-These 675 changes exercise 54 projections. The 56 baseline runs include
+These 696 changes exercise 55 projections. The 57 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 174 additional progress checks. Thirty-three remove weak fairness
-across 31 trace modules, including both replay policies. The other 141 keep
+There are 186 additional progress checks. Thirty-four remove weak fairness
+across 32 trace modules, including both replay policies. The other 152 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -1007,6 +1033,10 @@ request, the tag update or the RPC read.
 Nine joint probes prevent a landing, shutdown, EL restart, app restart,
 peer delivery, opening after sync, Info observation, final replay step
 or completion of the third handshake.
+Eleven catch-up probes prevent the second retry, peer delivery, opening,
+initial trust refresh, Comet restart, second stop, another landing,
+three-vote decision, application of the tip, refresh after application
+or progress with B offline.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

@@ -214,6 +214,13 @@ to sync from a peer. In this run ABCI then reports 8. The app trusts
 checkpoint 4 while the EL still reports 1 as finalized. Block 9 moves
 that tag to 5.
 
+**How do we know the returning validator actually voted?**
+[Watch two quorums in succession](TLA.md#who-signed-while-a-was-catching-up).
+While A waits for its EL, B, C and D commit blocks 9 and 10. Before
+CometBFT restarts, A's app already trusts checkpoint 6. Let A catch
+up to 10 and stop B. Block 11 still carries B's signature for 10.
+Block 12 carries A's signature for 11.
+
 **Do all three nodes save the same signatures?** [Compare six delivery
 orders](TLA.md#which-signatures-does-each-node-save-at-45). Each node
 commits the same block. B and C can finish with their own two votes

@@ -1,6 +1,8 @@
 //! Three joint application and execution restarts on one live G1 network.
 #[path = "support/formal_bootstrap.rs"]
 mod bootstrap;
+#[path = "support/formal_catchup.rs"]
+mod catchup;
 #[path = "support/formal_commit.rs"]
 mod commit;
 #[path = "support/formal_el.rs"]
@@ -43,20 +45,10 @@ fn app_dir(nodes: &ContractConsensus, i: usize) -> PathBuf {
 // Ask the reopened app directly, before starting CometBFT. A later status
 // call cannot tell whether the handshake had to replay any blocks.
 fn info(port: u16, states: &[AppState]) -> Result<u64> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let timeout = Duration::from_secs(10);
-    let mut socket = TcpStream::connect_timeout(&addr, timeout)?;
-    socket.set_write_timeout(Some(timeout))?;
-    socket.set_read_timeout(Some(timeout))?;
-    // Single-byte length prefix followed by field 3 (empty RequestInfo).
+    // One-byte length followed by field 3 (empty RequestInfo).
     let request = [2, 0x1a, 0];
     ensure!(matches!(Request::decode(&request[1..])?, Request::Info(_)), "Info request");
-    socket.write_all(&request)?;
-    let mut len = [0];
-    socket.read_exact(&mut len)?;
-    ensure!(len[0] < 128, "unexpected Info frame length");
-    let mut bytes = vec![0; len[0] as usize];
-    socket.read_exact(&mut bytes)?;
+    let bytes = exchange(port, &request)?;
     for state in states {
         let expected = Response::Info(response::Info {
             data: APP_NAME.into(),
@@ -71,6 +63,32 @@ fn info(port: u16, states: &[AppState]) -> Result<u64> {
         }
     }
     anyhow::bail!("Info does not identify any saved height and hash")
+}
+
+// One request per connection. A two-byte unsigned varint covers the
+// bounded Info and status responses from this four-validator fixture.
+fn exchange(port: u16, request: &[u8]) -> Result<Vec<u8>> {
+    ensure!(
+        !request.is_empty() && request.len() == usize::from(request[0]) + 1,
+        "ABCI request length"
+    );
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let timeout = Duration::from_secs(10);
+    let mut socket = TcpStream::connect_timeout(&addr, timeout)?;
+    socket.set_write_timeout(Some(timeout))?;
+    socket.set_read_timeout(Some(timeout))?;
+    socket.write_all(request)?;
+    let mut byte = [0];
+    socket.read_exact(&mut byte)?;
+    let mut n = usize::from(byte[0] & 127);
+    if byte[0] >= 128 {
+        socket.read_exact(&mut byte)?;
+        ensure!(byte[0] < 128, "ABCI response too large");
+        n += usize::from(byte[0]) * 128;
+    }
+    let mut bytes = vec![0; n];
+    socket.read_exact(&mut bytes)?;
+    Ok(bytes)
 }
 
 // Freeze the five retained files from peer zero before withholding anything.
@@ -353,7 +371,7 @@ impl Trace {
                 (head == 8 && lag != 0).then(|| (f.anvil.http.clone(), f.params.clone()));
             // Keep the short replica isolated until the app actually waits for its EL.
             let donor = (head == 8 && lag == 5).then_some(&f.l2);
-            *result = nodes.formal_open_app(i, replacement, donor).await?;
+            *result = nodes.formal_open_app(i, replacement, donor, async |_, _| Ok(())).await?;
         }
         self.record(f, nodes, window, Phase::Open(opened)).await?;
         for (i, bytes) in saved.iter().enumerate() {
@@ -370,13 +388,20 @@ impl Trace {
 
 async fn ready(f: &ContractFixture, nodes: &ContractConsensus, h: u64) -> Result<()> {
     bootstrap::depth(f, nodes, h).await?;
+    trust_at(nodes, h, None).await
+}
+
+async fn trust_at(nodes: &ContractConsensus, h: u64, away: Option<usize>) -> Result<()> {
     wait_until(
         "G1 checkpoint trust",
         Duration::from_secs(30),
         Duration::from_millis(150),
         || async {
             nodes.check_apps()?;
-            for peer in &nodes.peers {
+            for (i, peer) in nodes.peers.iter().enumerate() {
+                if Some(i) == away {
+                    continue;
+                }
                 let s = peer.abci_status().await?;
                 if s.trust_phase != TrustPhase::Ready ||
                     s.trust_target.map(|t| t.height) != Some(h - 4)
@@ -416,18 +441,15 @@ async fn observe(
     Ok(trace.logs)
 }
 
-async fn run(cases: [Loss; 4]) -> Result<()> {
+async fn with_recovery<T>(
+    test: impl AsyncFnOnce(&ContractFixture, &mut Generations) -> Result<T>,
+) -> Result<T> {
     println!("\nETNA-WORKSPACE {}", env!("CARGO_MANIFEST_DIR"));
-    ensure!(
-        [4, 5].into_iter().any(|lag| BTreeSet::from(cases) == BTreeSet::from(plans(lag))) &&
-            cases[0][2] == 0,
-        "invalid restart inputs"
-    );
     let f = ContractFixture::deploy_config(4, 4).await?;
     let result: Result<_> = async {
         set_interval_mining(&f.anvil.provider, 1).await?;
         let mut g = bootstrap::recover(&f).await?;
-        let result = observe(&f, &mut g, cases).await;
+        let result = test(&f, &mut g).await;
         let current = g.current.stop().await;
         let old = g.old.stop().await;
         let rows = result?;
@@ -441,6 +463,16 @@ async fn run(cases: [Loss; 4]) -> Result<()> {
     let rows = result?;
     el?;
     l1?;
+    Ok(rows)
+}
+
+async fn run(cases: [Loss; 4]) -> Result<()> {
+    ensure!(
+        [4, 5].into_iter().any(|lag| BTreeSet::from(cases) == BTreeSet::from(plans(lag))) &&
+            cases[0][2] == 0,
+        "invalid restart inputs"
+    );
+    let rows = with_recovery(async |f, g| observe(f, g, cases).await).await?;
     for log in rows {
         println!("ETNA {}", serde_json::to_string(&log)?);
     }

@@ -87,6 +87,7 @@ impl ContractConsensus {
         i: usize,
         replace: Option<(Url, ChainParams)>,
         donor: Option<&StandaloneReth>,
+        before_connect: impl AsyncFnOnce(&Self, u64) -> Result<()>,
     ) -> Result<(u16, u64)> {
         let retry = if let Some((l1_http, params)) = replace {
             ensure!(i > 0 && i < self.apps.len(), "expected a follower");
@@ -98,7 +99,10 @@ impl ContractConsensus {
             let el = &self.extra_el[i - 1];
             let start = app_at(i, el, l1_http, params, &self.tmp, port);
             let (app, height) = if let Some(donor) = donor {
-                peer::start_isolated(i, port, el, donor, start).await?
+                peer::start_isolated(i, port, el, donor, start, async |height| {
+                    before_connect(self, height).await
+                })
+                .await?
             } else {
                 (start.await?, 0)
             };
