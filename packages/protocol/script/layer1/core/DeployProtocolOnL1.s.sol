@@ -59,8 +59,6 @@ contract DeployProtocolOnL1 is DeployCapability {
         address automataDcap;
         bool useDummyVerifiers;
         bool pauseBridge;
-        // When true, deploy the lenient InsecureSgxVerifier; otherwise deploy the strict
-        // SgxVerifier. The secure default (false) selects the strict mainnet policy.
         bool useInsecureSgxPolicy;
     }
 
@@ -115,15 +113,12 @@ contract DeployProtocolOnL1 is DeployCapability {
         config.taikoToken = vm.envAddress("TAIKO_TOKEN");
         config.taikoTokenPremintRecipient = vm.envAddress("TAIKO_TOKEN_PREMINT_RECIPIENT");
         config.proposerAddress = vm.envAddress("PROPOSER_ADDRESS");
-        config.preconfWhitelist = vm.envOr("PRECONF_WHITELIST", address(0));
         // Taiko-owned Automata DCAP attestation entrypoint for the SGX verifiers. Deploy it first
         // with DeployAutomataDcapAttestation (under FOUNDRY_PROFILE=layer1o) and pass its address
         // here. Optional for dummy-verifier deployments, which don't exercise real attestation.
         config.automataDcap = vm.envOr("DCAP_ATTESTATION", address(0));
         config.useDummyVerifiers = vm.envBool("DUMMY_VERIFIERS");
         config.pauseBridge = vm.envBool("PAUSE_BRIDGE");
-        // Secure default: when INSECURE_SGX_VERIFIER is unset or false, deploy the strict
-        // SgxVerifier. Only an explicit true selects the lenient InsecureSgxVerifier.
         config.useInsecureSgxPolicy = vm.envOr("INSECURE_SGX_VERIFIER", false);
 
         require(config.contractOwner != address(0), "CONTRACT_OWNER not set");
@@ -313,8 +308,6 @@ contract DeployProtocolOnL1 is DeployCapability {
         internal
         returns (address sharedResolver)
     {
-        require(config.contractOwner != address(0), "Invalid owner address");
-
         // Deploy or reuse resolver
         sharedResolver = config.sharedResolver;
         if (sharedResolver == address(0)) {
