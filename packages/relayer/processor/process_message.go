@@ -157,9 +157,13 @@ func (p *Processor) processMessage(
 		return false, msgBody.TimesRetried, nil
 	}
 
-	if err := p.waitForConfirmations(ctx, msgBody.Event.Raw.TxHash); err != nil {
+	receipt, err := p.waitForConfirmations(ctx, msgBody.Event.Raw.TxHash)
+	if err != nil {
 		return false, msgBody.TimesRetried, err
 	}
+
+	// A reorg or a recovery can move the transaction to another block after the message was queued.
+	msgBody.Event.Raw.BlockNumber = receipt.BlockNumber.Uint64()
 
 	// check paused status
 	paused, err := p.destBridge.Paused(&bind.CallOpts{

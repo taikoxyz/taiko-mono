@@ -988,6 +988,47 @@ func TestProcessMessageParksAClaimUntilTheBridgeIsUnpaused(t *testing.T) {
 	})
 }
 
+// A reorg or a recovery can move the source transaction to another block after its message was queued.
+func TestProcessMessageProvesTheBlockThatHoldsTheTransactionNow(t *testing.T) {
+	const current = 9 // the block of the mock receipt
+
+	for _, queued := range []uint64{current - 4, current, current + 141} {
+		t.Run(fmt.Sprintf("queued at block %d", queued), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				p := newTestProcessor(false)
+				p.eventRepo = &mock.EventRepository{CheckpointSyncedEventByBlockNumberOrGreaterFunc: func(
+					_ context.Context, _, _, block uint64,
+				) (*relayer.Event, error) {
+					synced := uint64(current - 1)
+					if time.Since(start) >= 30*time.Second {
+						synced = current
+					}
+
+					if synced < block {
+						return nil, nil
+					}
+
+					return &relayer.Event{BlockID: synced}, nil
+				}}
+				txManager := &candidateTxManager{}
+				p.txmgr = txManager
+
+				event := newProcessMessageEvent(1)
+				event.Raw.BlockNumber = queued
+
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
+
+				_, _, err := p.processMessage(ctx, queuedCopy(t, event))
+				require.NoError(t, err)
+				assert.NotNil(t, txManager.candidate)
+				assert.Equal(t, 30*time.Second, time.Since(start))
+			})
+		})
+	}
+}
+
 func TestProcessMessageAcksAClaimAboveTheFullQuota(t *testing.T) {
 	p := newTestProcessor(false)
 	p.destQuotaManager = &stubQuotaManager{

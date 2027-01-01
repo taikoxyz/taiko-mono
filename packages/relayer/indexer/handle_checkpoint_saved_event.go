@@ -33,7 +33,7 @@ func (i *Indexer) handleCheckpointSavedEvent(
 	defer confCtxCancel()
 
 	if waitForConfirmations {
-		if err := relayer.WaitConfirmations(
+		if _, err := relayer.WaitConfirmations(
 			confCtx,
 			i.srcEthClient,
 			i.confirmations,
