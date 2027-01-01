@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"os"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -29,7 +28,6 @@ import (
 )
 
 var (
-	// errSyncing is returned when the L2 execution engine is syncing.
 	errSyncing         = errors.New("syncing")
 	rpcPollingInterval = 3 * time.Second
 	defaultWaitTimeout = 3 * time.Minute
@@ -46,7 +44,6 @@ func prepCallOpts(opts *bind.CallOpts) (*bind.CallOpts, context.CancelFunc) {
 	return opts, cancel
 }
 
-// GetProtocolConfigs gets the protocol configs from the inbox contract.
 func (c *Client) GetProtocolConfigs(opts *bind.CallOpts) (*shastaBindings.IInboxConfig, error) {
 	opts, cancel := prepCallOpts(opts)
 	defer cancel()
@@ -59,16 +56,13 @@ func (c *Client) GetProtocolConfigs(opts *bind.CallOpts) (*shastaBindings.IInbox
 	return &configs, nil
 }
 
-// WaitTillL2ExecutionEngineSynced keeps waiting until the L2 execution engine is fully synced.
+// WaitTillL2ExecutionEngineSynced waits until the L2 execution engine is synced, and gives up after 15 minutes.
 func (c *Client) WaitTillL2ExecutionEngineSynced(ctx context.Context) error {
 	start := time.Now()
 
 	return backoff.Retry(
 		func() error {
-			newCtx, cancel := context.WithTimeout(ctx, DefaultRpcTimeout)
-			defer cancel()
-
-			progress, err := c.L2ExecutionEngineSyncProgress(newCtx)
+			progress, err := c.L2ExecutionEngineSyncProgress(ctx)
 			if err != nil {
 				log.Error("Fetch L2 execution engine sync progress error", "error", encoding.TryParsingCustomError(err))
 				return err
@@ -91,8 +85,8 @@ func (c *Client) WaitTillL2ExecutionEngineSynced(ctx context.Context) error {
 	)
 }
 
-// LatestL2KnownL1Header fetches the L2 execution engine's latest known L1 header,
-// if we can't find the L1Origin data, we will use the L1 genesis header instead.
+// LatestL2KnownL1Header fetches the L2 execution engine's latest known L1 header. If there is no L1Origin data, it
+// returns the header of the inbox activation block instead.
 func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, error) {
 	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
 	defer cancel()
@@ -129,7 +123,7 @@ func (c *Client) LatestL2KnownL1Header(ctx context.Context) (*types.Header, erro
 	return header, nil
 }
 
-// GetGenesisL1Header fetches the L1 header that including L2 genesis block.
+// GetGenesisL1Header fetches the L1 header of the inbox activation block.
 func (c *Client) GetGenesisL1Header(ctx context.Context) (*types.Header, error) {
 	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
 	defer cancel()
@@ -142,110 +136,38 @@ func (c *Client) GetGenesisL1Header(ctx context.Context) (*types.Header, error) 
 	return c.L1.HeaderByNumber(ctxWithTimeout, genesisHeight)
 }
 
-// L2ParentByCurrentBlockID fetches the block header from L2 execution engine with the largest block id that
-// smaller than the given `blockId`.
-func (c *Client) L2ParentByCurrentBlockID(ctx context.Context, blockID *big.Int) (*types.Header, error) {
-	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
-	defer cancel()
-
-	var (
-		parentHash    common.Hash
-		parentBlockID = new(big.Int).Sub(blockID, common.Big1)
-	)
-
-	log.Debug("Get parent block by block ID", "parentBlockID", parentBlockID)
-
-	if parentBlockID.Cmp(common.Big0) == 0 {
-		return c.L2.HeaderByNumber(ctxWithTimeout, common.Big0)
-	}
-
-	l1Origin, err := c.L2.L1OriginByID(ctxWithTimeout, parentBlockID)
-	if err != nil {
-		if err.Error() != ethereum.NotFound.Error() {
-			return nil, err
-		}
-
-		// In some cases, the L1Origin data is not found in the L2 execution engine, we will try to fetch the parent
-		// by the parent block ID.
-		log.Warn("L1Origin not found, try to fetch parent by ID", "blockID", parentBlockID)
-
-		parent, err := c.L2.BlockByNumber(ctxWithTimeout, parentBlockID)
-		if err != nil {
-			return nil, err
-		}
-
-		parentHash = parent.Hash()
-	} else {
-		parentHash = l1Origin.L2BlockHash
-	}
-
-	log.Debug("Parent block L1 origin", "l1Origin", l1Origin, "parentBlockID", parentBlockID)
-
-	return c.L2.HeaderByHash(ctxWithTimeout, parentHash)
-}
-
-// WaitL1Header keeps waiting for the L1 block header of the given block ID.
 func (c *Client) WaitL1Header(ctx context.Context, blockID *big.Int) (*types.Header, error) {
-	// In test environment, we will keep mining blocks until the block is found.
-	if os.Getenv("RUN_TESTS") == "true" {
-		for {
-			head, err := c.L1.HeaderByNumber(ctx, nil)
-			if err != nil {
-				return nil, err
-			}
-			if head.Number.Cmp(blockID) >= 0 {
-				return head, nil
-			}
-
-			if err := c.L1.CallContext(context.Background(), nil, "evm_mine"); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return waitHeader(ctx, c.L1, blockID)
+	return waitForFetchResult(ctx, blockID, c.L1.HeaderByNumber)
 }
 
-// WaitL2Header keeps waiting for the L2 block header of the given block ID.
 func (c *Client) WaitL2Header(ctx context.Context, blockID *big.Int) (*types.Header, error) {
-	return waitHeader(ctx, c.L2, blockID)
+	return waitForFetchResult(ctx, blockID, c.L2.HeaderByNumber)
 }
 
-// WaitL2Block keeps waiting for the L2 block of the given block ID.
 func (c *Client) WaitL2Block(ctx context.Context, blockID *big.Int) (*types.Block, error) {
-	return waitBlock(ctx, c.L2, blockID)
+	return waitForFetchResult(ctx, blockID, c.L2.BlockByNumber)
 }
 
-// waitForFetchResult keeps polling the provided fetch function until a non-nil
-// response is returned or the context times out.
+// waitForFetchResult polls the provided fetch function until it succeeds or the context times out.
 func waitForFetchResult[T any](
 	ctx context.Context,
 	blockID *big.Int,
 	fetchFn func(context.Context, *big.Int) (T, error),
 ) (T, error) {
-	var (
-		ctxWithTimeout = ctx
-		cancel         context.CancelFunc
-		response       T
-		emptyResponse  T
-		err            error
-	)
-
 	ticker := time.NewTicker(rpcPollingInterval)
 	defer ticker.Stop()
 
-	if _, ok := ctx.Deadline(); !ok {
-		ctxWithTimeout, cancel = context.WithTimeout(ctx, defaultWaitTimeout)
-		defer cancel()
-	}
+	ctx, cancel := CtxWithTimeoutOrDefault(ctx, defaultWaitTimeout)
+	defer cancel()
 
 	log.Debug("Start fetching result from execution engine", "blockID", blockID)
 
-	for ; true; <-ticker.C {
-		if ctxWithTimeout.Err() != nil {
-			return emptyResponse, ctxWithTimeout.Err()
+	for ; ; <-ticker.C {
+		if err := ctx.Err(); err != nil {
+			return *new(T), err
 		}
 
-		response, err = fetchFn(ctxWithTimeout, blockID)
+		response, err := fetchFn(ctx, blockID)
 		if err != nil {
 			log.Debug(
 				"Fetch result from execution engine not found, keep retrying",
@@ -257,18 +179,6 @@ func waitForFetchResult[T any](
 
 		return response, nil
 	}
-
-	return emptyResponse, fmt.Errorf("failed to fetch result from L2 execution engine, blockID: %d", blockID)
-}
-
-// waitBlock keeps polling the execution engine for the given block number.
-func waitBlock(ctx context.Context, ethClient *EthClient, blockID *big.Int) (*types.Block, error) {
-	return waitForFetchResult(ctx, blockID, ethClient.BlockByNumber)
-}
-
-// waitHeader keeps polling the execution engine for the given block header.
-func waitHeader(ctx context.Context, ethClient *EthClient, blockID *big.Int) (*types.Header, error) {
-	return waitForFetchResult(ctx, blockID, ethClient.HeaderByNumber)
 }
 
 // evaluateProposalSeal reports whether proposalID's last block is sealed (the whole
@@ -282,8 +192,7 @@ func evaluateProposalSeal(
 ) (bool, error) {
 	// A preconfirmation candidate (L1Origin present with zero/empty L1 block height) means
 	// the driver has not landed the proposal yet; preconfirmation blocks must never be proven.
-	if candidateL1Origin != nil &&
-		(candidateL1Origin.L1BlockHeight == nil || candidateL1Origin.L1BlockHeight.Cmp(common.Big0) == 0) {
+	if candidateL1Origin != nil && candidateL1Origin.IsPreconfBlock() {
 		return false, nil
 	}
 
@@ -299,7 +208,6 @@ func evaluateProposalSeal(
 	return nextProposalID.Cmp(proposalID) > 0, nil
 }
 
-// WaitProposalHeader keeps waiting for the proposal block header of the given proposal ID from the L2 execution engine.
 func (c *Client) WaitProposalHeader(ctx context.Context, proposalID *big.Int) (*types.Header, error) {
 	var (
 		ctxWithTimeout = ctx
@@ -372,8 +280,6 @@ func (c *Client) WaitProposalHeader(ctx context.Context, proposalID *big.Int) (*
 	return nil, fmt.Errorf("failed to fetch block header from L2 execution engine, proposalID: %d", proposalID)
 }
 
-// GetPoolContent fetches the transactions list from L2 execution engine's transactions pool with given
-// upper limit.
 func (c *Client) GetPoolContent(
 	ctx context.Context,
 	beneficiary common.Address,
@@ -405,7 +311,7 @@ func (c *Client) GetPoolContent(
 	)
 }
 
-// L2AccountNonce fetches the nonce of the given L2 account at a specified height.
+// L2AccountNonce fetches the nonce of the given L2 account at the given block hash.
 func (c *Client) L2AccountNonce(
 	ctx context.Context,
 	account common.Address,
@@ -424,15 +330,14 @@ func (c *Client) L2AccountNonce(
 	)
 }
 
-// L2SyncProgress represents the sync progress of a L2 execution engine. `ethereum.SyncProgress` is used to check
-// the sync progress of verified proposals, and block IDs are used to check the sync progress of pending proposals.
+// L2SyncProgress represents the sync progress of a L2 execution engine. `ethereum.SyncProgress` is the engine's own P2P
+// sync state, and the block IDs compare the head L1Origin with the last block of the latest proposal.
 type L2SyncProgress struct {
 	*ethereum.SyncProgress
 	CurrentBlockID       *big.Int
 	HighestOriginBlockID *big.Int
 }
 
-// IsSyncing returns true if the L2 execution engine is syncing with L1.
 func (p *L2SyncProgress) IsSyncing() bool {
 	if p.SyncProgress == nil {
 		return false
@@ -445,7 +350,6 @@ func (p *L2SyncProgress) IsSyncing() bool {
 	return p.CurrentBlockID.Cmp(p.HighestOriginBlockID) < 0
 }
 
-// L2ExecutionEngineSyncProgress fetches the sync progress of the given L2 execution engine.
 func (c *Client) L2ExecutionEngineSyncProgress(ctx context.Context) (*L2SyncProgress, error) {
 	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
 	defer cancel()
@@ -484,7 +388,7 @@ func (c *Client) L2ExecutionEngineSyncProgress(ctx context.Context) (*L2SyncProg
 		// If the L1Origin is not found, it means the L2 execution engine has not synced yet,
 		// we set the highest origin block ID to max uint64.
 		if l1Origin == nil {
-			progress.HighestOriginBlockID = new(big.Int).SetUint64(^uint64(0)) // Max uint64
+			progress.HighestOriginBlockID = new(big.Int).SetUint64(^uint64(0))
 			return nil
 		}
 		progress.HighestOriginBlockID = l1Origin.BlockID
@@ -515,25 +419,17 @@ func (c *Client) L2ExecutionEngineSyncProgress(ctx context.Context) (*L2SyncProg
 	return progress, nil
 }
 
-// ReorgCheckResult represents the information about whether the L1 block has been reorged
-// and how to reset the L1 cursor.
 type ReorgCheckResult struct {
 	IsReorged                    bool
 	L1CurrentToReset             *types.Header
 	LastHandledProposalIDToReset *big.Int
 }
 
-// CheckL1Reorg checks whether the L2 block's corresponding L1 block has been reorged or not.
-// We will skip the reorg check if:
-//  1. When the L2 chain has just finished a P2P sync, so there is no L1Origin information recorded in
-//     its local database, and we assume the last verified L2 block is old enough, so its corresponding
-//     L1 block should have also been finalized.
-//
-// Then we will check:
-// 1. If the L2 block's corresponding L1 block which in L1Origin has been reorged
-// 2. If the L1 information which in the given L2 block's anchor transaction has been reorged
-//
-// And if a reorg is detected, we return a new L1 block cursor which need to reset to.
+// CheckL1Reorg checks whether the L1 origin block of the given proposal, or the L1 block that it is anchored to, was
+// reorged. On a reorg it walks back to earlier proposals until it finds one whose L1 block is still canonical, and
+// returns the L1 block that the L1 cursor must be reset to.
+// If the L2 execution engine has no L1Origin for the given proposal, because it has just finished a P2P sync, no reorg
+// is reported: we assume that the proposal is old enough for its L1 block to be finalized.
 func (c *Client) CheckL1Reorg(ctx context.Context, proposalID *big.Int) (*ReorgCheckResult, error) {
 	var (
 		result                 = new(ReorgCheckResult)
@@ -542,17 +438,8 @@ func (c *Client) CheckL1Reorg(ctx context.Context, proposalID *big.Int) (*ReorgC
 	)
 	defer cancel()
 
-	if proposalID.Cmp(common.Big0) == 0 {
-		result.IsReorged = true
-		if result.L1CurrentToReset, err = c.GetGenesisL1Header(ctxWithTimeout); err != nil {
-			return nil, err
-		}
-		return result, nil
-	}
-
 	for {
-		// If we rollback to the genesis block, then there is no L1Origin information recorded in the L2 execution
-		// engine for that batch, so we will query the protocol to use `GenesisHeight` value to reset the L1 cursor.
+		// Proposal zero has no L1Origin in the L2 execution engine, so reset the L1 cursor to the inbox activation block.
 		if proposalID.Cmp(common.Big0) == 0 {
 			result.IsReorged = true
 			if result.L1CurrentToReset, err = c.GetGenesisL1Header(ctxWithTimeout); err != nil {
@@ -562,15 +449,12 @@ func (c *Client) CheckL1Reorg(ctx context.Context, proposalID *big.Int) (*ReorgC
 			return result, nil
 		}
 
-		// 1. Check whether the last L2 block's corresponding L1 block which in L1Origin has been reorged.
 		l1Origin, err := c.L2Engine.LastL1OriginByBatchID(ctxWithTimeout, proposalID)
 		if err != nil &&
 			err.Error() != ethereum.NotFound.Error() &&
 			err.Error() != eth.ErrProposalLastBlockUncertain.Error() {
 			return nil, err
 		}
-		// If the L2 EE is just synced through P2P, so there is no L1Origin information recorded in
-		// its local database, we skip this check.
 		if l1Origin == nil && !result.IsReorged {
 			log.Info("L1Origin not found, the L2 execution engine has just synced from P2P network", "proposalID", proposalID)
 			return result, nil
@@ -596,7 +480,6 @@ func (c *Client) CheckL1Reorg(ctx context.Context, proposalID *big.Int) (*ReorgC
 			continue
 		}
 
-		// Compare the L1 header hash in the L1Origin with the current L1 header hash in the L1 chain.
 		l1Header, err := c.L1.HeaderByNumber(ctxWithTimeout, l1Origin.L1BlockHeight)
 		if err != nil {
 			// We can not find the L1 header which in the L1Origin, which means that L1 block has been reorged.
@@ -621,7 +504,6 @@ func (c *Client) CheckL1Reorg(ctx context.Context, proposalID *big.Int) (*ReorgC
 			continue
 		}
 
-		// 2. Check whether the L1 information which in the given L2 block's anchor transaction has been reorged.
 		anchorHeader, err := c.canonicalAnchorHeader(ctxWithTimeout, l1Origin.BlockID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to check L1 reorg from anchor transaction: %w", err)
@@ -725,7 +607,7 @@ func (c *Client) GetSyncedL1SnippetFromAnchor(tx *types.Transaction) (common.Has
 	return anchor.Checkpoint.StateRoot, anchor.Checkpoint.BlockNumber.Uint64(), nil
 }
 
-// CalculateBaseFee calculates the base fee after fork from the L2 protocol.
+// CalculateBaseFee calculates the EIP-4396 base fee of the block after l2Head.
 func (c *Client) CalculateBaseFee(ctx context.Context, l2Head *types.Header) (*big.Int, error) {
 	if l2Head.Number.Cmp(common.Big0) == 0 {
 		return new(big.Int).SetUint64(params.ShastaInitialBaseFee), nil
@@ -752,7 +634,6 @@ func (c *Client) CalculateBaseFee(ctx context.Context, l2Head *types.Header) (*b
 	return misc.CalcEIP4396BaseFee(config, l2Head, l2Head.Time-parentBlock.Time), nil
 }
 
-// GetActivationBlockNumber resolves the L1 block number when the inbox was activated.
 func (c *Client) GetActivationBlockNumber(ctx context.Context) (*big.Int, error) {
 	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
 	defer cancel()
@@ -762,7 +643,6 @@ func (c *Client) GetActivationBlockNumber(ctx context.Context) (*big.Int, error)
 		return nil, fmt.Errorf("failed to fetch activation timestamp: %w", err)
 	}
 
-	// If activation timestamp is zero, returns zero block number.
 	if activationTimestamp.Cmp(common.Big0) == 0 {
 		return common.Big0, nil
 	}
@@ -811,38 +691,23 @@ func (c *Client) findExecutionBlockNumberByTimestamp(ctx context.Context, timest
 	return found.Number, nil
 }
 
-// GetPreconfWhiteListOperator resolves the current preconfirmation whitelist operator address.
 func (c *Client) GetPreconfWhiteListOperator(opts *bind.CallOpts) (common.Address, error) {
-	if c.ShastaClients.PreconfWhitelist == nil {
-		return common.Address{}, errors.New("preconfirmations whitelist contract is not set")
-	}
-
-	opts, cancel := prepCallOpts(opts)
-	defer cancel()
-
-	proposer, err := c.ShastaClients.PreconfWhitelist.GetOperatorForCurrentEpoch(opts)
-	if err != nil {
-		return common.Address{}, fmt.Errorf("failed to get preconfirmation whitelist operator: %w", err)
-	}
-
-	opInfo, err := c.ShastaClients.PreconfWhitelist.Operators(opts, proposer)
-	if err != nil {
-		return common.Address{}, fmt.Errorf("failed to get preconfirmation whitelist operator info: %w", err)
-	}
-
-	return opInfo.SequencerAddress, nil
+	return c.preconfOperator(opts, (*shastaBindings.PreconfWhitelist).GetOperatorForCurrentEpoch)
 }
 
-// GetNextPreconfWhiteListOperator resolves the next preconfirmation whitelist operator address.
 func (c *Client) GetNextPreconfWhiteListOperator(opts *bind.CallOpts) (common.Address, error) {
-	if c.ShastaClients.PreconfWhitelist == nil {
-		return common.Address{}, errors.New("preconfirmation whitelist contract is not set")
-	}
+	return c.preconfOperator(opts, (*shastaBindings.PreconfWhitelist).GetOperatorForNextEpoch)
+}
 
+// preconfOperator resolves the sequencer address of the whitelist operator that getOperator returns.
+func (c *Client) preconfOperator(
+	opts *bind.CallOpts,
+	getOperator func(*shastaBindings.PreconfWhitelist, *bind.CallOpts) (common.Address, error),
+) (common.Address, error) {
 	opts, cancel := prepCallOpts(opts)
 	defer cancel()
 
-	proposer, err := c.ShastaClients.PreconfWhitelist.GetOperatorForNextEpoch(opts)
+	proposer, err := getOperator(c.ShastaClients.PreconfWhitelist, opts)
 	if err != nil {
 		return common.Address{}, fmt.Errorf("failed to get preconfirmation whitelist operator: %w", err)
 	}
@@ -855,76 +720,6 @@ func (c *Client) GetNextPreconfWhiteListOperator(opts *bind.CallOpts) (common.Ad
 	return opInfo.SequencerAddress, nil
 }
 
-// GetAllPreconfOperators fetch all possible preconfirmation operators added to the whitelist contract,
-// regardless of whether they are active or not, or eligible for the current or next epoch.
-func (c *Client) GetAllPreconfOperators(opts *bind.CallOpts) ([]common.Address, error) {
-	if c.ShastaClients.PreconfWhitelist == nil {
-		return nil, errors.New("preconfirmation whitelist contract is not set")
-	}
-
-	opts, cancel := prepCallOpts(opts)
-	defer cancel()
-
-	count, err := c.ShastaClients.PreconfWhitelist.OperatorCount(opts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get total preconfirmation whitelist operators: %w", err)
-	}
-
-	var operators []common.Address
-	for i := uint8(0); i < count; i++ {
-		operator, err := c.ShastaClients.PreconfWhitelist.OperatorMapping(opts, big.NewInt(int64(i)))
-		if err != nil {
-			return nil, fmt.Errorf("failed to get preconfirmation whitelist operator by index %d: %w", i, err)
-		}
-		operators = append(operators, operator)
-	}
-
-	return operators, nil
-}
-
-// GetAllActiveOperators fetch all active preconfirmation operators added to the whitelist contract.
-func (c *Client) GetAllActiveOperators(opts *bind.CallOpts) ([]common.Address, error) {
-	if c.ShastaClients.PreconfWhitelist == nil {
-		return nil, errors.New("preconfirmation whitelist contract is not set")
-	}
-
-	opts, cancel := prepCallOpts(opts)
-	defer cancel()
-
-	// offset=0 returns the current epoch's start timestamp.
-	currentEpochTimestamp, err := c.ShastaClients.PreconfWhitelist.EpochStartTimestamp(opts, big.NewInt(0))
-	if err != nil {
-		return nil, fmt.Errorf("failed to get current epoch timestamp: %w", err)
-	}
-
-	count, err := c.ShastaClients.PreconfWhitelist.OperatorCount(opts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get total preconfirmation whitelist operators: %w", err)
-	}
-
-	var operators []common.Address
-	for i := 0; i < int(count); i++ {
-		proposer, err := c.ShastaClients.PreconfWhitelist.OperatorMapping(opts, big.NewInt(int64(i)))
-		if err != nil {
-			return nil, fmt.Errorf("failed to get preconfirmation whitelist proposer by index %d: %w", i, err)
-		}
-		opInfo, err := c.ShastaClients.PreconfWhitelist.Operators(opts, proposer)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get preconfirmation whitelist operator info: %w", err)
-		}
-		isActive, err := c.ShastaClients.PreconfWhitelist.IsOperatorActive(opts, proposer, currentEpochTimestamp)
-		if err != nil {
-			return nil, fmt.Errorf("failed to check if preconfirmation whitelist operator is active: %w", err)
-		}
-		if isActive {
-			operators = append(operators, opInfo.SequencerAddress)
-		}
-	}
-
-	return operators, nil
-}
-
-// GetProposalHash gets the proposal hash from the inbox contract.
 func (c *Client) GetProposalHash(opts *bind.CallOpts, proposalID *big.Int) (common.Hash, error) {
 	opts, cancel := prepCallOpts(opts)
 	defer cancel()
@@ -932,7 +727,6 @@ func (c *Client) GetProposalHash(opts *bind.CallOpts, proposalID *big.Int) (comm
 	return c.ShastaClients.Inbox.GetProposalHash(opts, proposalID)
 }
 
-// GetAnchorState gets the anchor state from Anchor contract.
 func (c *Client) GetAnchorState(opts *bind.CallOpts) (
 	*shastaBindings.AnchorBlockState,
 	error,
@@ -948,20 +742,6 @@ func (c *Client) GetAnchorState(opts *bind.CallOpts) (
 	return &blockState, nil
 }
 
-// GetInboxConfigs gets the inbox contract configurations.
-func (c *Client) GetInboxConfigs(opts *bind.CallOpts) (*shastaBindings.IInboxConfig, error) {
-	opts, cancel := prepCallOpts(opts)
-	defer cancel()
-
-	cfg, err := c.ShastaClients.Inbox.GetConfig(opts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get the inbox config: %w", err)
-	}
-
-	return &cfg, nil
-}
-
-// GetCoreState gets the core state from the inbox contract.
 func (c *Client) GetCoreState(opts *bind.CallOpts) (*shastaBindings.IInboxCoreState, error) {
 	opts, cancel := prepCallOpts(opts)
 	defer cancel()
@@ -974,32 +754,31 @@ func (c *Client) GetCoreState(opts *bind.CallOpts) (*shastaBindings.IInboxCoreSt
 	return &state, nil
 }
 
-// GetProposalByID gets the proposal by ID from the inbox contract.
 func (c *Client) GetProposalByID(
 	ctx context.Context,
 	proposalID *big.Int,
-) (*shastaBindings.ShastaInboxClientProposed, *types.Log, error) {
+) (*shastaBindings.ShastaInboxClientProposed, error) {
 	ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
 	defer cancel()
 
 	blockID, err := c.L2Engine.LastBlockIDByBatchID(ctxWithTimeout, proposalID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get last block ID for proposal %d: %w", proposalID, err)
+		return nil, fmt.Errorf("failed to get last block ID for proposal %d: %w", proposalID, err)
 	}
 
 	block, err := c.L2.BlockByNumber(ctxWithTimeout, blockID.ToInt())
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get L2 block by ID %d: %w", blockID.ToInt(), err)
+		return nil, fmt.Errorf("failed to get L2 block by ID %d: %w", blockID.ToInt(), err)
 	}
 
 	_, anchorNumber, err := c.GetSyncedL1SnippetFromAnchor(block.Transactions()[0])
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get synced L1 snippet from anchor transaction: %w", err)
+		return nil, fmt.Errorf("failed to get synced L1 snippet from anchor transaction: %w", err)
 	}
 
 	head, err := c.L1.BlockNumber(ctxWithTimeout)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get L1 head: %w", err)
+		return nil, fmt.Errorf("failed to get L1 head: %w", err)
 	}
 
 	// geth with `--rpc.rangelimit` refuses every range that ends at `latest`, so each query names its end block.
@@ -1011,21 +790,20 @@ func (c *Client) GetProposalByID(
 			Context: ctxWithTimeout,
 		}, []*big.Int{proposalID}, nil)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to filter proposed events from the inbox: %w", err)
+			return nil, fmt.Errorf("failed to filter proposed events from the inbox: %w", err)
 		}
 		found := iter.Next()
 		if err := errors.Join(iter.Error(), iter.Close()); err != nil {
-			return nil, nil, fmt.Errorf("failed to read proposed events from the inbox: %w", err)
+			return nil, fmt.Errorf("failed to read proposed events from the inbox: %w", err)
 		}
 		if found {
-			return iter.Event, &iter.Event.Raw, nil
+			return iter.Event, nil
 		}
 	}
 
-	return nil, nil, fmt.Errorf("proposal event not found for ID %d", proposalID)
+	return nil, fmt.Errorf("proposal event not found for ID %d", proposalID)
 }
 
-// EncodeProveInput encodes the prove method input using the inbox contract.
 func (c *Client) EncodeProveInput(opts *bind.CallOpts, input *shastaBindings.IInboxProveInput) ([]byte, error) {
 	opts, cancel := prepCallOpts(opts)
 	defer cancel()
@@ -1033,23 +811,9 @@ func (c *Client) EncodeProveInput(opts *bind.CallOpts, input *shastaBindings.IIn
 	return c.ShastaClients.Inbox.EncodeProveInput(opts, *input)
 }
 
-// EncodeProposeInput encodes the propose method input using the inbox contract.
 func (c *Client) EncodeProposeInput(opts *bind.CallOpts, input *shastaBindings.IInboxProposeInput) ([]byte, error) {
 	opts, cancel := prepCallOpts(opts)
 	defer cancel()
 
 	return c.ShastaClients.Inbox.EncodeProposeInput(opts, *input)
-}
-
-// DecodeProposeInput decodes the propose method input using the inbox contract.
-func (c *Client) DecodeProposeInput(opts *bind.CallOpts, data []byte) (*shastaBindings.IInboxProposeInput, error) {
-	opts, cancel := prepCallOpts(opts)
-	defer cancel()
-
-	input, err := c.ShastaClients.Inbox.DecodeProposeInput(opts, data)
-	if err != nil {
-		return nil, err
-	}
-
-	return &input, nil
 }

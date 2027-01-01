@@ -157,11 +157,11 @@ func (p *Prover) initL1Current(startingProposalID *big.Int) error {
 		return nil
 	}
 
-	_, eventLog, err := p.rpc.GetProposalByID(p.ctx, startingProposalID)
+	event, err := p.rpc.GetProposalByID(p.ctx, startingProposalID)
 	if err != nil {
 		return fmt.Errorf("failed to get proposal by ID %d: %w", startingProposalID, err)
 	}
-	l1Current, err := p.rpc.L1.HeaderByHash(p.ctx, eventLog.BlockHash)
+	l1Current, err := p.rpc.L1.HeaderByHash(p.ctx, event.Raw.BlockHash)
 	if err != nil {
 		return err
 	}

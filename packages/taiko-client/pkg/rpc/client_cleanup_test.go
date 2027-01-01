@@ -43,19 +43,6 @@ func serveCleanupTestRPC(t *testing.T, service *cleanupTestRPC) (string, *atomic
 	return "ws" + strings.TrimPrefix(httpServer.URL, "http"), &active
 }
 
-func TestNewEthClientClosesConnectionWhenChainIDFails(t *testing.T) {
-	endpoint, active := serveCleanupTestRPC(t, &cleanupTestRPC{
-		chainID: func() (hexutil.Uint64, error) { return 0, errors.New("chain ID unavailable") },
-	})
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-
-	client, err := NewEthClient(ctx, endpoint, time.Second)
-	require.Nil(t, client)
-	require.ErrorContains(t, err, "chain ID unavailable")
-	require.Eventually(t, func() bool { return active.Load() == 0 }, time.Second, 10*time.Millisecond)
-}
-
 func TestNewClientClosesPartialClientsBetweenRetries(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

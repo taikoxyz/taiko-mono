@@ -100,7 +100,6 @@ func assembleProposalIteratorCallback(
 			}
 
 			if err := callback(ctx, proposedEventPayload, func() { isEnd = true }); err != nil {
-				log.Warn("Error while processing Proposed events, keep retrying", "error", err)
 				return err
 			}
 

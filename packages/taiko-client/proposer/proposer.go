@@ -308,9 +308,6 @@ func (p *Proposer) SendTx(ctx context.Context, txCandidate *txmgr.TxCandidate) e
 }
 
 func (p *Proposer) shouldPropose(ctx context.Context) (bool, error) {
-	if p.rpc.ShastaClients.PreconfWhitelist == nil {
-		return true, nil
-	}
 	operator, err := p.rpc.GetPreconfWhiteListOperator(&bind.CallOpts{
 		Context: ctx,
 	})

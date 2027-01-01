@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/txmgr/metrics"
 	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/stretchr/testify/suite"
@@ -105,21 +106,17 @@ func (s *ClientTestSuite) TearDownTest() {
 func (s *ClientTestSuite) SetHead(headNum *big.Int) {
 	switch os.Getenv("L2_NODE") {
 	case "l2_geth":
-		s.Nil(rpc.SetHead(context.Background(), s.RPCClient.L2, headNum))
-		return
+		s.Nil(s.RPCClient.L2.CallContext(context.Background(), nil, "debug_setHead", hexutil.EncodeBig(headNum)))
 	case "l2_reth":
 		s.setHeadByForkchoiceAncestor(headNum)
-		return
 	}
+	s.Nil(s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), headNum))
 }
 
 func (s *ClientTestSuite) setHeadByForkchoiceAncestor(headNum *big.Int) {
 	ctx := context.Background()
 
 	block, err := s.RPCClient.L2.BlockByNumber(ctx, headNum)
-	s.Nil(err)
-
-	l1Origin, err := s.RPCClient.L2.L1OriginByID(ctx, block.Number())
 	s.Nil(err)
 
 	fcRes, err := s.RPCClient.L2Engine.ForkchoiceUpdate(
@@ -137,9 +134,6 @@ func (s *ClientTestSuite) setHeadByForkchoiceAncestor(headNum *big.Int) {
 	head, err := s.RPCClient.L2.HeaderByNumber(ctx, nil)
 	s.Nil(err)
 	s.Equal(block.Hash(), head.Hash())
-
-	_, err = s.RPCClient.L2Engine.SetHeadL1Origin(ctx, l1Origin.BlockID)
-	s.Nil(err)
 
 	s.clearTxPoolAfterReorg(ctx)
 }

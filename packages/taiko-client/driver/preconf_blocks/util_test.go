@@ -66,8 +66,7 @@ func (s *PreconfBlockAPIServerTestSuite) TestSetHeadL1OriginUnblocksGuard() {
 	s.Nil(err)
 
 	pinnedBlockID := l2Head.Number()
-	_, err = s.RPCClient.L2Engine.SetHeadL1Origin(ctx, pinnedBlockID)
-	s.Nil(err)
+	s.Nil(s.RPCClient.L2Engine.SetHeadL1Origin(ctx, pinnedBlockID))
 
 	headL1Origin, err := s.RPCClient.L2.HeadL1Origin(ctx)
 	s.Nil(err)

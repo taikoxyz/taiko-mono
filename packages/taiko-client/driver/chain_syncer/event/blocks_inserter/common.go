@@ -219,7 +219,7 @@ func createExecutionPayloads(
 			return nil, err
 		}
 		if prevL1Origin != nil {
-			if _, err := cli.L2Engine.UpdateL1Origin(ctx, prevL1Origin); err != nil {
+			if err := cli.L2Engine.UpdateL1Origin(ctx, prevL1Origin); err != nil {
 				return nil, fmt.Errorf("failed to restore L1Origin %d: %w", meta.BlockID, err)
 			}
 		}
@@ -629,7 +629,7 @@ func updateL1OriginForProposal(
 				l1Origin.IsForcedInclusion = originalL1Origin.IsForcedInclusion
 			}
 
-			if _, err := cli.L2Engine.UpdateL1Origin(ctx, l1Origin); err != nil {
+			if err := cli.L2Engine.UpdateL1Origin(ctx, l1Origin); err != nil {
 				return fmt.Errorf("failed to update L1Origin: %w", err)
 			}
 
@@ -642,10 +642,10 @@ func updateL1OriginForProposal(
 					"L1BlockHeight", l1Origin.L1BlockHeight,
 					"L1BlockHash", l1Origin.L1BlockHash,
 				)
-				if _, err := cli.L2Engine.SetHeadL1Origin(ctx, l1Origin.BlockID); err != nil {
+				if err := cli.L2Engine.SetHeadL1Origin(ctx, l1Origin.BlockID); err != nil {
 					return fmt.Errorf("failed to write head L1 origin: %w", err)
 				}
-				if _, err := cli.L2Engine.SetBatchToLastBlock(ctx, meta.GetEventData().Id, blockID); err != nil {
+				if err := cli.L2Engine.SetBatchToLastBlock(ctx, meta.GetEventData().Id, blockID); err != nil {
 					return fmt.Errorf("failed to write proposal to block mapping: %w", err)
 				}
 			}

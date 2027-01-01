@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
@@ -28,46 +27,7 @@ func newTestClient(t *testing.T) *Client {
 
 	require.Nil(t, err)
 	require.NotNil(t, client)
-	t.Cleanup(func() { closeTestClient(client) })
+	t.Cleanup(client.closeRPCClients)
 
 	return client
-}
-
-func newTestClientWithTimeout(t *testing.T) *Client {
-	jwtSecret, err := jwt.ParseSecretFromFile(os.Getenv("JWT_SECRET"))
-	require.Nil(t, err)
-	require.NotEmpty(t, jwtSecret)
-
-	client, err := NewClient(context.Background(), &ClientConfig{
-		L1Endpoint:         os.Getenv("L1_WS"),
-		L2Endpoint:         os.Getenv("L2_WS"),
-		InboxAddress:       common.HexToAddress(os.Getenv("INBOX")),
-		TaikoAnchorAddress: common.HexToAddress(os.Getenv("TAIKO_ANCHOR")),
-		L2EngineEndpoint:   os.Getenv("L2_AUTH"),
-		JwtSecret:          string(jwtSecret),
-		Timeout:            5 * time.Second,
-	})
-	require.Nil(t, err)
-	require.NotNil(t, client)
-	t.Cleanup(func() { closeTestClient(client) })
-
-	return client
-}
-
-func closeTestClient(client *Client) {
-	if client == nil {
-		return
-	}
-	if client.L1 != nil {
-		client.L1.Close()
-	}
-	if client.L2 != nil {
-		client.L2.Close()
-	}
-	if client.L2CheckPoint != nil {
-		client.L2CheckPoint.Close()
-	}
-	if client.L2Engine != nil {
-		client.L2Engine.Close()
-	}
 }

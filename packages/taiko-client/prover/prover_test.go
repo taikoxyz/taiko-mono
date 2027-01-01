@@ -81,10 +81,9 @@ func (s *ProverTestSuite) TestOnProposal() {
 	coreState, err := s.RPCClient.GetCoreState(nil)
 	s.Nil(err)
 	s.Equal(uint64(2), coreState.NextProposalId.Uint64())
-	payload, eventLog, err := s.RPCClient.GetProposalByID(context.Background(), common.Big1)
+	payload, err := s.RPCClient.GetProposalByID(context.Background(), common.Big1)
 	s.Nil(err)
 	s.NotNil(payload)
-	s.NotNil(eventLog)
 
 	// `WaitProposalHeader` only resolves a proposal's last block once a block of a newer
 	// proposal sits on top of it (boundary confirmation), so each proposal we prove below
@@ -93,7 +92,8 @@ func (s *ProverTestSuite) TestOnProposal() {
 	// Propose a second proposal to seal the first proposal inserted by the shared test setup.
 	secondProposal := s.ProposeAndInsertValidBlock(s.proposer, s.d.ChainSyncer().EventSyncer())
 
-	header, err := s.RPCClient.L1.HeaderByHash(context.Background(), eventLog.BlockHash)
+	// Prove the first proposal inserted by shared test setup.
+	header, err := s.RPCClient.L1.HeaderByHash(context.Background(), payload.Raw.BlockHash)
 	s.Nil(err)
 	meta := metadata.NewTaikoProposalMetadataShasta(payload, header.Time)
 	s.Nil(s.p.eventHandlers.proposalHandler.Handle(context.Background(), meta, func() {}))

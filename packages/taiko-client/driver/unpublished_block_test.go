@@ -355,11 +355,9 @@ func (s *DriverTestSuite) TestNeverSignsBlockDerivedFromL1DuringSignerOutage() {
 	signer, gossip := s.useFaultySigner()
 	derived := s.insertUnsigned(l1Head, head+1)
 
-	_, err := s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), derived.Number)
-	s.Require().NoError(err)
+	s.Require().NoError(s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), derived.Number))
 	defer func() {
-		_, err := s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), new(big.Int).SetUint64(head))
-		s.NoError(err)
+		s.NoError(s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), new(big.Int).SetUint64(head)))
 	}()
 
 	next := s.insertUnsignedAfter(signer, l1Head, derived)

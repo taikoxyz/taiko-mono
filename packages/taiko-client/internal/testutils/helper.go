@@ -181,8 +181,6 @@ func (s *ClientTestSuite) resetToBaseBlock() {
 
 	if head.Number.Cmp(common.Big1) >= 0 {
 		s.SetHead(common.Big1)
-		_, err = s.RPCClient.L2Engine.SetHeadL1Origin(ctx, common.Big1)
-		s.Nil(err)
 		return
 	}
 

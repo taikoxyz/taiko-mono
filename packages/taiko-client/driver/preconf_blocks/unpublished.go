@@ -55,7 +55,7 @@ func (s *PreconfBlockAPIServer) storeSignature(
 	signature *[65]byte,
 ) error {
 	blockID := new(big.Int).SetUint64(uint64(envelope.ExecutionPayload.BlockNumber))
-	if _, err := s.rpc.L2Engine.SetL1OriginSignature(ctx, blockID, *signature); err != nil {
+	if err := s.rpc.L2Engine.SetL1OriginSignature(ctx, blockID, *signature); err != nil {
 		return fmt.Errorf("failed to update L1 origin signature: %w", err)
 	}
 	envelope.Signature = signature

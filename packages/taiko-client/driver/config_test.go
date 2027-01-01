@@ -3,6 +3,8 @@ package driver
 import (
 	"context"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -59,8 +61,11 @@ func (s *DriverTestSuite) TestResolveEndpoints() {
 }
 
 var (
-	l1Endpoint       = os.Getenv("L1_WS")
-	l1BeaconEndpoint = os.Getenv("L1_HTTP")
+	l1Endpoint = os.Getenv("L1_WS")
+	// Answers every beacon request that a starting driver makes.
+	l1BeaconEndpoint = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"genesis_time":"0","SECONDS_PER_SLOT":"12","SLOTS_PER_EPOCH":"32"}}`))
+	})).URL
 	l2Endpoint       = os.Getenv("L2_WS")
 	l2CheckPoint     = os.Getenv("L2_HTTP")
 	l2EngineEndpoint = os.Getenv("L2_AUTH")

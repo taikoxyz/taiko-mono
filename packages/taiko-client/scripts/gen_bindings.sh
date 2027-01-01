@@ -41,10 +41,6 @@ cat "${PROTOCOL_DIR}/out/layer2/Anchor.sol/Anchor.json" |
 	jq .abi |
 	${ABIGEN_BIN} --abi - --type ShastaAnchor --pkg ${FORK} --out $DIR/../bindings/${FORK}/gen_shasta_anchor.go
 
-cat "${PROTOCOL_DIR}/out/layer1/ComposeVerifier.sol/ComposeVerifier.json" |
-  jq .abi |
-  ${ABIGEN_BIN} --abi - --type ComposeVerifier --pkg ${FORK} --out $DIR/../bindings/${FORK}/gen_compose_verifier.go
-
 cat "${PROTOCOL_DIR}/out/layer1/PreconfWhitelist.sol/PreconfWhitelist.json" |
   jq .abi |
   ${ABIGEN_BIN} --abi - --type PreconfWhitelist --pkg ${FORK} --out $DIR/../bindings/${FORK}/gen_preconf_whitelist.go

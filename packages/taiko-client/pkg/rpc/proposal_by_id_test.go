@@ -44,7 +44,7 @@ func TestGetProposalByIDWithRangeLimit(t *testing.T) {
 			inbox, err := shastaBindings.NewShastaInboxClient(common.Address{1}, client)
 			require.NoError(t, err)
 
-			event, eventLog, err := (&Client{
+			event, err := (&Client{
 				L1:            client,
 				L2:            client,
 				L2Engine:      &EngineClient{Client: client.Client},
@@ -56,7 +56,7 @@ func TestGetProposalByIDWithRangeLimit(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, common.Big1, event.Id)
-			require.Equal(t, tt.proposedIn, eventLog.BlockNumber)
+			require.Equal(t, tt.proposedIn, event.Raw.BlockNumber)
 		})
 	}
 }

@@ -1295,7 +1295,7 @@ func (s *PreconfBlockAPIServer) handleProposalReorg(ctx context.Context, latestS
 		return
 	}
 
-	recordedProposal, eventLog, err := s.rpc.GetProposalByID(
+	recordedProposal, err := s.rpc.GetProposalByID(
 		ctx,
 		new(big.Int).Sub(coreState.NextProposalId, common.Big1),
 	)
@@ -1318,7 +1318,7 @@ func (s *PreconfBlockAPIServer) handleProposalReorg(ctx context.Context, latestS
 		return
 	}
 
-	if _, err := s.rpc.L2Engine.SetHeadL1Origin(ctx, blockID.ToInt()); err != nil {
+	if err := s.rpc.L2Engine.SetHeadL1Origin(ctx, blockID.ToInt()); err != nil {
 		log.Error(
 			"Failed to reset head L1 origin after proposal reorg",
 			"proposalId", recordedProposal.Id,
@@ -1328,12 +1328,12 @@ func (s *PreconfBlockAPIServer) handleProposalReorg(ctx context.Context, latestS
 		return
 	}
 
-	header, err := s.rpc.L1.HeaderByHash(ctx, eventLog.BlockHash)
+	header, err := s.rpc.L1.HeaderByHash(ctx, recordedProposal.Raw.BlockHash)
 	if err != nil {
 		log.Error(
 			"Failed to get L1 header for proposal event",
 			"proposalId", recordedProposal.Id,
-			"blockHash", eventLog.BlockHash.Hex(),
+			"blockHash", recordedProposal.Raw.BlockHash.Hex(),
 			"err", err,
 		)
 		return

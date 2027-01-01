@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"maps"
-	"math"
 	"math/big"
 	"os"
 	"testing"
@@ -120,6 +119,7 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 		s.Nil(err)
 
 		if len(poolContent) > 0 {
+			s.L1Mine()
 			s.Nil(s.p.ProposeOp(context.Background()))
 			s.Nil(s.s.ProcessL1Blocks(context.Background()))
 			continue
@@ -198,6 +198,7 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 		}
 	}
 
+	s.L1Mine()
 	s.Nil(s.p.ProposeOp(context.Background()))
 	s.Nil(s.s.ProcessL1Blocks(context.Background()))
 }
@@ -236,23 +237,6 @@ func (s *ProposerTestSuite) TestProposeOpNoEmptyBlock() {
 	s.Nil(err)
 	s.Equal(true, len(preBuiltTxList) > 0)
 
-	var (
-		blockMinGasLimit    uint64 = math.MaxUint64
-		blockMinTxListBytes uint64 = math.MaxUint64
-	)
-	for _, txs := range preBuiltTxList {
-		if txs.EstimatedGasUsed <= blockMinGasLimit {
-			blockMinGasLimit = txs.EstimatedGasUsed
-		} else {
-			break
-		}
-		if txs.BytesLength <= blockMinTxListBytes {
-			blockMinTxListBytes = txs.BytesLength
-		} else {
-			break
-		}
-	}
-
 	p.ProposeInterval = time.Second
 	p.MinProposingInternal = time.Minute
 	s.Nil(p.ProposeOp(context.Background()))
@@ -277,6 +261,20 @@ func (s *ProposerTestSuite) TestProposeOp() {
 	s.Nil(s.p.ProposeOp(context.Background()))
 
 	s.NotNil(<-sink1)
+}
+
+func (s *ProposerTestSuite) TestProposeTwiceInOneL1Block() {
+	s.Nil(s.p.ProposeTxLists(context.Background(), []types.Transactions{{}}))
+	l1Head, err := s.RPCClient.L1.HeaderByNumber(context.Background(), nil)
+	s.Nil(err)
+
+	// The second proposal waits for this block, then lands in the block after it.
+	time.AfterFunc(time.Second, s.L1Mine)
+	s.Nil(s.p.ProposeTxLists(context.Background(), []types.Transactions{{}}))
+
+	state, err := s.RPCClient.GetCoreState(nil)
+	s.Nil(err)
+	s.Equal(l1Head.Number.Uint64()+2, state.LastProposalBlockId.Uint64())
 }
 
 func (s *ProposerTestSuite) TestProposeEmptyBlockOp() {

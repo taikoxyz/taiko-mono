@@ -23,7 +23,6 @@ import (
 type beaconStub struct {
 	pathPrefix  string
 	genesisBody string
-	genesisCode int
 	specBody    string
 	specCode    int
 	blobsBody   string
@@ -38,7 +37,6 @@ type beaconStub struct {
 func newBeaconStub() *beaconStub {
 	return &beaconStub{
 		genesisBody: `{"data":{"genesis_time":"100"}}`,
-		genesisCode: http.StatusOK,
 		specBody:    `{"data":{"SECONDS_PER_SLOT":"12","SLOTS_PER_EPOCH":"32"}}`,
 		specCode:    http.StatusOK,
 		blobsBody:   `{"execution_optimistic":false,"finalized":true,"data":[]}`,
@@ -57,7 +55,7 @@ func (s *beaconStub) serve(t *testing.T) *httptest.Server {
 		func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.URL.Path == genesisRequestURL:
-				respond(w, s.genesisCode, s.genesisBody)
+				respond(w, http.StatusOK, s.genesisBody)
 			case r.URL.Path == getConfigSpecPath:
 				respond(w, s.specCode, s.specBody)
 			case strings.HasPrefix(r.URL.Path, "/eth/v1/beacon/blobs/"):
@@ -181,13 +179,7 @@ func TestNewBeaconClientRejectsMalformedBeaconMetadata(t *testing.T) {
 			tt.mutate(stub)
 			server := stub.serve(t)
 
-			var (
-				client *BeaconClient
-				err    error
-			)
-			require.NotPanics(t, func() {
-				client, err = NewBeaconClient(server.URL, DefaultRpcTimeout)
-			})
+			client, err := NewBeaconClient(server.URL, DefaultRpcTimeout)
 			require.Nil(t, client)
 			require.ErrorContains(t, err, tt.wantError)
 		})
@@ -300,10 +292,7 @@ func TestGetBlobsRejectsResponsesWithoutRequestedBlobs(t *testing.T) {
 			client, err := NewBeaconClient(stub.serve(t).URL, DefaultRpcTimeout)
 			require.NoError(t, err)
 
-			var blobs []*opeth.Blob
-			require.NotPanics(t, func() {
-				blobs, err = client.GetBlobs(context.Background(), 100, []common.Hash{blobHash})
-			})
+			blobs, err := client.GetBlobs(context.Background(), 100, []common.Hash{blobHash})
 			require.Nil(t, blobs)
 			require.ErrorContains(t, err, tt.wantError)
 			// Nothing but the blobs endpoint is asked.
@@ -368,16 +357,6 @@ func TestParseBeaconUint64(t *testing.T) {
 			require.Equal(t, tt.want, got)
 		})
 	}
-}
-
-func TestParseBeaconPositiveUint64RejectsZero(t *testing.T) {
-	got, err := parseBeaconPositiveUint64("SLOTS_PER_EPOCH", "32")
-	require.NoError(t, err)
-	require.Equal(t, uint64(32), got)
-
-	_, err = parseBeaconPositiveUint64("SLOTS_PER_EPOCH", "0")
-	require.ErrorContains(t, err, "SLOTS_PER_EPOCH")
-	require.ErrorContains(t, err, "greater than zero")
 }
 
 func TestParseBeaconDurationSeconds(t *testing.T) {

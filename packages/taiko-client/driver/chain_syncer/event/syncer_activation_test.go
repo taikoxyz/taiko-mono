@@ -67,9 +67,9 @@ func TestProcessL1BlocksReplacesOrphanedFinalizedProposal(t *testing.T) {
 	client, err := rpc.NewEthClient(ctx, endpoint.URL, 0)
 	require.NoError(t, err)
 	t.Cleanup(client.Client.Close)
-	inbox, err := shastaBindings.NewShastaInboxClient(common.Address{}, client.EthClient())
+	inbox, err := shastaBindings.NewShastaInboxClient(common.Address{}, client)
 	require.NoError(t, err)
-	anchor, err := shastaBindings.NewShastaAnchor(common.Address{}, client.EthClient())
+	anchor, err := shastaBindings.NewShastaAnchor(common.Address{}, client)
 	require.NoError(t, err)
 	cli := &rpc.Client{
 		L1:            client,

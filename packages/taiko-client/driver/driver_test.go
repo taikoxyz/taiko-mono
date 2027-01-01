@@ -450,6 +450,7 @@ func (s *DriverTestSuite) TestForcedInclusion() {
 	s.Equal(2, len(forcedIncludedBlock.Transactions()))
 	s.Equal(forcedInclusionTx.Hash(), forcedIncludedBlock.Transactions()[1].Hash())
 
+	s.L1Mine()
 	// Propose an empty batch, without another batch with the forced inclusion tx.
 	s.Nil(s.p.ProposeTxLists(context.Background(), []types.Transactions{{}}))
 	s.Nil(s.d.l2ChainSyncer.EventSyncer().ProcessL1Blocks(context.Background()))
@@ -771,8 +772,6 @@ func (s *DriverTestSuite) TestGossipMessagesRandomReorgs() {
 	s.RevertL1Snapshot(snapshotID)
 	s.L1Mine()
 	s.SetHead(l2Head1.Number)
-	_, err = s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), headL1Origin.BlockID)
-	s.Nil(err)
 	s.d.state.SetL1Current(l1Head)
 	s.Nil(s.d.ChainSyncer().Sync())
 	s.InitProposer()
@@ -797,8 +796,6 @@ func (s *DriverTestSuite) TestGossipMessagesRandomReorgs() {
 	s.RevertL1Snapshot(snapshotID)
 	s.L1Mine()
 	s.SetHead(l2Head1.Number)
-	_, err = s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), headL1Origin.BlockID)
-	s.Nil(err)
 	s.d.state.SetL1Current(l1Head)
 	s.Nil(s.d.ChainSyncer().Sync())
 	s.InitProposer()
@@ -937,8 +934,6 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMissingAncients() {
 
 	s.RevertL1Snapshot(snapshotID)
 	s.SetHead(l2Head1.Number())
-	_, err = s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), headL1Origin.BlockID)
-	s.Nil(err)
 
 	headL1Origin, err = s.RPCClient.L2.HeadL1Origin(context.Background())
 	s.Nil(err)
@@ -1158,8 +1153,6 @@ func (s *DriverTestSuite) TestSyncerImportPendingBlocksFromCache() {
 
 	s.RevertL1Snapshot(snapshotID)
 	s.SetHead(l2Head1.Number())
-	_, err = s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), headL1Origin.BlockID)
-	s.Nil(err)
 
 	headL1Origin, err = s.RPCClient.L2.HeadL1Origin(context.Background())
 	s.Nil(err)

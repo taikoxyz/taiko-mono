@@ -2,9 +2,7 @@ package chainsyncer
 
 import (
 	"context"
-	"encoding/json"
 	"math/big"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -13,10 +11,12 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
@@ -161,49 +161,25 @@ func TestSyncPostponesEventSyncWhileExecutionEngineSyncing(t *testing.T) {
 	require.False(t, tracker.Finished())
 }
 
+// syncingEL is an L2 execution engine that is still downloading blocks.
+type syncingEL struct{}
+
+func (syncingEL) ChainId() hexutil.Uint64 { return 1 }
+
+func (syncingEL) Syncing() map[string]hexutil.Uint64 {
+	return map[string]hexutil.Uint64{"startingBlock": 0, "currentBlock": 1, "highestBlock": 2}
+}
+
 func newSyncingEthClient(t *testing.T) *rpc.EthClient {
 	t.Helper()
 
-	// NOTE: the handler runs on the HTTP server's goroutine, where t.Fatalf / require
-	// (testing.T.FailNow) must not be used; report failures with t.Errorf instead.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Errorf("failed to decode RPC request: %v", err)
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+	server := gethrpc.NewServer()
+	t.Cleanup(server.Stop)
+	require.NoError(t, server.RegisterName("eth", syncingEL{}))
+	endpoint := httptest.NewServer(server)
+	t.Cleanup(endpoint.Close)
 
-		var result any
-		switch req.Method {
-		case "eth_chainId":
-			result = "0x1"
-		case "eth_syncing":
-			result = map[string]string{
-				"startingBlock": "0x0",
-				"currentBlock":  "0x1",
-				"highestBlock":  "0x2",
-			}
-		default:
-			t.Errorf("unexpected RPC method: %s", req.Method)
-			http.Error(w, "unexpected RPC method", http.StatusInternalServerError)
-			return
-		}
-
-		if err := json.NewEncoder(w).Encode(map[string]any{
-			"jsonrpc": "2.0",
-			"id":      req.ID,
-			"result":  result,
-		}); err != nil {
-			t.Errorf("failed to encode RPC response: %v", err)
-		}
-	}))
-	t.Cleanup(server.Close)
-
-	client, err := rpc.NewEthClient(context.Background(), server.URL, time.Second)
+	client, err := rpc.NewEthClient(context.Background(), endpoint.URL, time.Second)
 	require.NoError(t, err)
 	return client
 }

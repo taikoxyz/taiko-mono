@@ -40,9 +40,9 @@ func (c *EngineClient) CallContext(ctx context.Context, result interface{}, meth
 	return err
 }
 
-// NewJWTEngineClient creates a new EngineClient with JWT authentication.
 func NewJWTEngineClient(url, jwtSecret string) (*EngineClient, error) {
-	var jwt = StringToBytes32(jwtSecret)
+	var jwt [32]byte
+	copy(jwt[:], jwtSecret)
 	if jwt == (common.Hash{}) || url == "" {
 		return nil, errors.New("url is empty or jwt secret is illegal")
 	}
@@ -57,7 +57,6 @@ func NewJWTEngineClient(url, jwtSecret string) (*EngineClient, error) {
 	}, nil
 }
 
-// ForkchoiceUpdate updates the forkchoice on the execution client.
 func (c *EngineClient) ForkchoiceUpdate(
 	ctx context.Context,
 	fc *engine.ForkchoiceStateV1,
@@ -71,7 +70,6 @@ func (c *EngineClient) ForkchoiceUpdate(
 	return result, nil
 }
 
-// NewPayload executes a built block on the execution engine.
 func (c *EngineClient) NewPayload(
 	ctx context.Context,
 	payload *engine.ExecutableData,
@@ -84,7 +82,6 @@ func (c *EngineClient) NewPayload(
 	return result, nil
 }
 
-// GetPayloadEnvelope gets the execution payload envelope associated with the payload ID.
 func (c *EngineClient) GetPayloadEnvelope(
 	ctx context.Context,
 	payloadID *engine.PayloadID,
@@ -97,7 +94,6 @@ func (c *EngineClient) GetPayloadEnvelope(
 	return result, nil
 }
 
-// GetPayload gets the execution payload associated with the payload ID.
 func (c *EngineClient) GetPayload(
 	ctx context.Context,
 	payloadID *engine.PayloadID,
@@ -110,7 +106,6 @@ func (c *EngineClient) GetPayload(
 	return NormalizeExecutableData(c.chainID, envelope.ExecutionPayload, envelope.BlockValue)
 }
 
-// ExchangeTransitionConfiguration exchanges transition configs with the L2 execution engine.
 func (c *EngineClient) ExchangeTransitionConfiguration(
 	ctx context.Context,
 	cfg *engine.TransitionConfigurationV1,
@@ -123,7 +118,6 @@ func (c *EngineClient) ExchangeTransitionConfiguration(
 	return result, nil
 }
 
-// TxPoolContentWithMinTip fetches the transaction pool content from the L2 execution engine.
 func (c *EngineClient) TxPoolContentWithMinTip(
 	ctx context.Context,
 	beneficiary common.Address,
@@ -151,15 +145,9 @@ func (c *EngineClient) TxPoolContentWithMinTip(
 	return result, nil
 }
 
-// UpdateL1Origin sets the L2 block's corresponding L1 origin.
-func (c *EngineClient) UpdateL1Origin(ctx context.Context, l1Origin *rawdb.L1Origin) (*rawdb.L1Origin, error) {
+func (c *EngineClient) UpdateL1Origin(ctx context.Context, l1Origin *rawdb.L1Origin) error {
 	var res *rawdb.L1Origin
-
-	if err := c.CallContext(ctx, &res, "taikoAuth_updateL1Origin", l1Origin); err != nil {
-		return nil, err
-	}
-
-	return res, nil
+	return c.CallContext(ctx, &res, "taikoAuth_updateL1Origin", l1Origin)
 }
 
 // SetL1OriginSignature sets the L2 block's corresponding L1 origin signature of the envelope
@@ -167,42 +155,25 @@ func (c *EngineClient) SetL1OriginSignature(
 	ctx context.Context,
 	blockID *big.Int,
 	signature [65]byte,
-) (*rawdb.L1Origin, error) {
+) error {
 	var res *rawdb.L1Origin
-
-	if err := c.CallContext(
+	return c.CallContext(
 		ctx,
 		&res,
 		"taikoAuth_setL1OriginSignature",
 		(*ethMath.HexOrDecimal256)(blockID),
 		hexutil.Bytes(signature[:]),
-	); err != nil {
-		return nil, err
-	}
-
-	return res, nil
+	)
 }
 
-// SetHeadL1Origin sets the latest L2 block's corresponding L1 origin.
-func (c *EngineClient) SetHeadL1Origin(ctx context.Context, blockID *big.Int) (*big.Int, error) {
+func (c *EngineClient) SetHeadL1Origin(ctx context.Context, blockID *big.Int) error {
 	var res hexutil.Big
-
-	if err := c.CallContext(ctx, &res, "taikoAuth_setHeadL1Origin", blockID); err != nil {
-		return nil, err
-	}
-
-	return (*big.Int)(&res), nil
+	return c.CallContext(ctx, &res, "taikoAuth_setHeadL1Origin", blockID)
 }
 
-// SetBatchToLastBlock sets the batch to block mapping in the execution engine.
-func (c *EngineClient) SetBatchToLastBlock(ctx context.Context, batchID *big.Int, blockID *big.Int) (*big.Int, error) {
+func (c *EngineClient) SetBatchToLastBlock(ctx context.Context, batchID *big.Int, blockID *big.Int) error {
 	var res hexutil.Big
-
-	if err := c.CallContext(ctx, &res, "taikoAuth_setBatchToLastBlock", batchID, blockID); err != nil {
-		return nil, err
-	}
-
-	return (*big.Int)(&res), nil
+	return c.CallContext(ctx, &res, "taikoAuth_setBatchToLastBlock", batchID, blockID)
 }
 
 // LastL1OriginByBatchID returns the L1 origin of the last block for the given batch.
@@ -215,18 +186,6 @@ func (c *EngineClient) LastL1OriginByBatchID(ctx context.Context, batchID *big.I
 	return res, nil
 }
 
-// LastCertainL1OriginByBatchID returns the L1 origin of the last block for the given batch in the rawdb.
-func (c *EngineClient) LastCertainL1OriginByBatchID(ctx context.Context, batchID *big.Int) (*rawdb.L1Origin, error) {
-	var res *rawdb.L1Origin
-
-	if err := c.CallContext(ctx, &res, "taikoAuth_lastCertainL1OriginByBatchID", hexutil.EncodeBig(batchID)); err != nil {
-		return nil, err
-	}
-
-	return res, nil
-}
-
-// LastBlockIDByBatchID returns the ID of the last block for the given batch.
 func (c *EngineClient) LastBlockIDByBatchID(ctx context.Context, batchID *big.Int) (*hexutil.Big, error) {
 	var res *hexutil.Big
 	if err := c.CallContext(ctx, &res, "taikoAuth_lastBlockIDByBatchID", hexutil.EncodeBig(batchID)); err != nil {
