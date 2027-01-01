@@ -96,6 +96,14 @@ contract ProverWhitelistTest is CommonTest {
         (bool isWhitelisted, uint256 count) = proverWhitelist.isProverWhitelisted(prover1);
         assertTrue(isWhitelisted);
         assertEq(count, 1);
+
+        // The manager may also disable the last prover, which turns the whitelist off.
+        vm.prank(proverManager);
+        proverWhitelist.whitelistProver(prover1, false);
+
+        (isWhitelisted, count) = proverWhitelist.isProverWhitelisted(prover1);
+        assertFalse(isWhitelisted);
+        assertEq(count, 0);
     }
 
     function test_whitelistProver_RevertWhen_AlreadyEnabled() public {

@@ -82,6 +82,7 @@ contract TestBridge2_recallQuotaAudit is TestBridge2Base {
         // The value of the owner's own claim is debited as well.
         message.value = 1 ether;
         message.fee = 0;
+        message.gasLimit = 0;
         vm.prank(Alice);
         vm.expectRevert(QuotaManager.QM_OUT_OF_QUOTA.selector);
         eBridge.processMessage(message, FAKE_PROOF);

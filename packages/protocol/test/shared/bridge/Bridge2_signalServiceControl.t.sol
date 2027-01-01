@@ -283,6 +283,7 @@ contract TestBridge2_signalServiceControl is TestBridge2MerkleProofBase {
         (IBridge.Status status,) = taikoBridge.processMessage(sent, proof);
         assertTrue(status == IBridge.Status.DONE);
         assertEq(Zachary.balance, VALUE);
+        assertTrue(taikoBridge.isMessageReceived(sent, proof));
     }
 
     /// @notice The same for a recall: none of these gets a message refunded, and its genuine
@@ -313,6 +314,7 @@ contract TestBridge2_signalServiceControl is TestBridge2MerkleProofBase {
         eBridge.recallMessage(sent, proof);
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RECALLED);
         assertEq(Bob.balance, VALUE);
+        assertTrue(eBridge.isMessageFailed(sent, proof));
     }
 
     // ---------------------------------------------------------------

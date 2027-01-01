@@ -426,7 +426,7 @@ ProverWhitelistTest:test_isProverWhitelisted_returnsFalseWhenNotWhitelisted() (g
 ProverWhitelistTest:test_whitelistProver_RevertWhen_AlreadyDisabled() (gas: 20018)
 ProverWhitelistTest:test_whitelistProver_RevertWhen_AlreadyEnabled() (gas: 65814)
 ProverWhitelistTest:test_whitelistProver_RevertWhen_CallerNotOwnerOrManager() (gas: 18266)
-ProverWhitelistTest:test_whitelistProver_allowsProverManager() (gas: 68833)
+ProverWhitelistTest:test_whitelistProver_allowsProverManager() (gas: 56465)
 ProverWhitelistTest:test_whitelistProver_disablesProver() (gas: 54720)
 ProverWhitelistTest:test_whitelistProver_enablesProver() (gas: 69949)
 ProverWhitelistTest:test_whitelistProver_multipleProvers() (gas: 119478)
