@@ -329,6 +329,11 @@ func (s *ProofSubmitter) BatchSubmitProofs(ctx context.Context, batchProof *proo
 	// Extract all proposal IDs and the highest proven block ID in the aggregation.
 	for _, proof := range batchProof.ProofResponses {
 		currentLastBlockID := proof.Opts.LastHeader.Number
+		// Only a dummy proof gets here without blocks, because no request goes to Raiko for an empty range. An L1 reorg
+		// replaced the proposals, so its state is stale. Stop: a restart scans L1 again.
+		if proof.Opts.FirstBlockNumber.Cmp(currentLastBlockID) > 0 {
+			log.Crit("Proof covers no blocks after an L1 reorg, restart the prover", "proposalID", proof.BatchID)
+		}
 		if currentLastBlockID.Cmp(latestProvenBlockID) > 0 {
 			latestProvenBlockID = currentLastBlockID
 		}

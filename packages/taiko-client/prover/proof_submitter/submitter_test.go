@@ -97,35 +97,39 @@ func TestFlushCacheSkipsEmptyCache(t *testing.T) {
 	})
 }
 
-// reorgedL2 is an L2 node that reorgs after the read of proposal 2, which then ended at block 2. Now proposal 1 ends
-// at block 3.
-type reorgedL2 struct{}
+// reorgedChain serves L1 and an L2 that reorgs after the read of proposal 2, which then ended at block 2. Now
+// proposal 1 ends at block 3.
+type reorgedChain struct{}
 
-func (reorgedL2) ChainId() hexutil.Uint64 { return 1 }
+func (reorgedChain) ChainId() hexutil.Uint64 { return 1 }
 
-func (reorgedL2) LastBlockIDByBatchID(proposalID *hexutil.Big) *hexutil.Big {
+func (reorgedChain) LastBlockIDByBatchID(proposalID *hexutil.Big) *hexutil.Big {
 	if proposalID.ToInt().Cmp(common.Big2) == 0 {
 		return (*hexutil.Big)(common.Big2)
 	}
 	return (*hexutil.Big)(common.Big3)
 }
 
-func (reorgedL2) L1OriginByID(_ *hexutil.Big) any { return nil }
+func (reorgedChain) L1OriginByID(_ *hexutil.Big) any { return nil }
 
-func (reorgedL2) GetBlockByNumber(number *hexutil.Big, _ bool) *types.Header {
+func (reorgedChain) GetBlockByNumber(number *hexutil.Big, _ bool) *types.Header {
 	block := number.ToInt()
 	return &types.Header{Number: block, Difficulty: new(big.Int), Extra: []byte{0, 0, 0, 0, 0, 0, byte(block.Uint64())}}
 }
 
-// The prover has to stop here, so the request runs in a child process.
-func TestRequestProofStopsProverOnReversedBlockRange(t *testing.T) {
-	const child = "TEST_REQUEST_PROOF_STOPS_PROVER"
+// Call returns a core state without finalized proposals.
+func (reorgedChain) Call(_, _ any) hexutil.Bytes { return make(hexutil.Bytes, 6*32) }
+
+// requireProverStops runs the calling test again in a child process, where run has to end the process with the log
+// message.
+func requireProverStops(t *testing.T, message string, run func(*ProofSubmitter) error) {
+	const child = "TEST_PROVER_STOPS"
 	if os.Getenv(child) == "" {
 		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
 		cmd.Env = append(os.Environ(), child+"=1")
 		output, err := cmd.CombinedOutput()
 		require.Error(t, err)
-		require.Contains(t, string(output), "L1 reorg replaced a proposal")
+		require.Contains(t, string(output), message)
 		require.NotContains(t, string(output), "FAIL")
 		return
 	}
@@ -133,12 +137,41 @@ func TestRequestProofStopsProverOnReversedBlockRange(t *testing.T) {
 	log.SetDefault(log.NewLogger(log.NewTerminalHandler(os.Stderr, false)))
 	server := gethrpc.NewServer()
 	for _, namespace := range []string{"eth", "taiko", "taikoAuth"} {
-		require.NoError(t, server.RegisterName(namespace, reorgedL2{}))
+		require.NoError(t, server.RegisterName(namespace, reorgedChain{}))
 	}
 	client, err := rpc.NewEthClient(t.Context(), httptest.NewServer(server).URL, 0)
 	require.NoError(t, err)
-	submitter := &ProofSubmitter{rpc: &rpc.Client{L2: client, L2Engine: &rpc.EngineClient{Client: client.Client}}}
-	t.Errorf("the prover goes on: %v", submitter.RequestProof(t.Context(), newShastaMetaForTest(2)))
+	inbox, err := shastaBindings.NewShastaInboxClient(common.Address{}, client)
+	require.NoError(t, err)
+	t.Errorf("the prover goes on: %v", run(&ProofSubmitter{rpc: &rpc.Client{
+		L1:            client,
+		L2:            client,
+		L2Engine:      &rpc.EngineClient{Client: client.Client},
+		ShastaClients: &rpc.ShastaClients{Inbox: inbox},
+	}}))
+}
+
+func TestRequestProofStopsProverOnReversedBlockRange(t *testing.T) {
+	requireProverStops(t, "L1 reorg replaced a proposal", func(s *ProofSubmitter) error {
+		return s.RequestProof(t.Context(), newShastaMetaForTest(2))
+	})
+}
+
+func TestBatchSubmitProofsStopsProverOnEmptyBlockRange(t *testing.T) {
+	requireProverStops(t, "Proof covers no blocks", func(s *ProofSubmitter) error {
+		proof := newProofResponse(2)
+		proof.Meta = newShastaMetaForTest(2)
+		proof.Opts = &proofProducer.ProposalProofRequestOptions{
+			EventL1Hash:      reorgedChain{}.GetBlockByNumber((*hexutil.Big)(common.Big0), false).Hash(),
+			FirstBlockNumber: common.Big3,
+			LastHeader:       &types.Header{Number: common.Big2},
+		}
+		return s.BatchSubmitProofs(t.Context(), &proofProducer.BatchProofs{
+			ProofResponses: []*proofProducer.ProofResponse{proof},
+			BatchIDs:       []*big.Int{proof.BatchID},
+			ProofType:      proof.ProofType,
+		})
+	})
 }
 
 type failingProofProducer struct{ proofProducer.ProofProducer }
