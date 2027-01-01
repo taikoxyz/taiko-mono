@@ -48,12 +48,10 @@ type opWindow struct {
 	slotsPerEpoch uint64
 }
 
-// NewOpWindow creates a new opWindow instance.
 func NewOpWindow(slotsPerEpoch uint64) *opWindow {
 	return &opWindow{slotsPerEpoch: slotsPerEpoch}
 }
 
-// Push records the operator pair for one epoch into the ring.
 func (w *opWindow) Push(epoch uint64, curr, next common.Address) {
 	idx := int(epoch % 3)
 
@@ -99,7 +97,6 @@ func (w *opWindow) SequencingWindowSplit(operator common.Address, curr bool, han
 	return mergeRanges(ranges)
 }
 
-// Lookahead holds the up‑to‑date sequencing window and operator addrs.
 type Lookahead struct {
 	CurrOperator     common.Address `json:"currOperator"`
 	NextOperator     common.Address `json:"nextOperator"`

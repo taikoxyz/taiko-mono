@@ -491,12 +491,11 @@ func (d *Driver) cacheLookaheadLoop() {
 			return fmt.Errorf("failed to fetch next operator: %w", err)
 		}
 
-		lookahead := d.preconfBlockServer.GetLookahead()
 		// We dont need to update the lookahead on every slot, we just need to make sure we do it
 		// once per epoch, since we push the next operator as the current range when we check.
 		// so, this means we should use a reliable slot past 0 where the operator has no possible
 		// way to change. mid-epooch works, so we use slot 16.
-		if lookahead == nil || slotInEpoch >= 2 {
+		if slotInEpoch >= 2 {
 			if currOp == d.PreconfOperatorAddress && nextOp == d.PreconfOperatorAddress {
 				log.Info(
 					"Pushing into window for current epoch as current and next operator",

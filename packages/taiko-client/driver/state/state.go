@@ -71,7 +71,7 @@ func (s *State) init(ctx context.Context) error {
 	}
 
 	log.Info("L2 execution engine head", "blockID", l2Head.Number, "hash", l2Head.Hash())
-	s.setL2Head(l2Head)
+	s.SetL2Head(l2Head)
 
 	// Set the L2 head's latest known L1 origin as current L1 sync cursor.
 	if err := s.initL1Current(ctx, l2Head); err != nil {
@@ -165,7 +165,7 @@ func (s *State) eventLoop(ctx context.Context) {
 			s.setL1Head(newHead)
 			s.l1HeadsFeed.Send(newHead)
 		case newHead := <-l2HeadCh:
-			s.setL2Head(newHead)
+			s.SetL2Head(newHead)
 		}
 	}
 }
@@ -186,14 +186,9 @@ func (s *State) GetL1Head() *types.Header {
 	return s.l1Head.Load().(*types.Header)
 }
 
-// SetL2Head exposes setL2Head to callers outside this package.
-// Used by the chain syncer to refresh the cached L2 head from RPC when the
+// SetL2Head is also used by the chain syncer to refresh the cached L2 head from RPC when the
 // `newHeads` subscription has not observed an engine-API-driven backfill.
 func (s *State) SetL2Head(l2Head *types.Header) {
-	s.setL2Head(l2Head)
-}
-
-func (s *State) setL2Head(l2Head *types.Header) {
 	if l2Head == nil {
 		log.Warn("Empty new L2 head")
 		return

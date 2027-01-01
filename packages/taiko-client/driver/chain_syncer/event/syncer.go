@@ -111,7 +111,7 @@ func (s *Syncer) processL1Blocks(ctx context.Context) error {
 		RpcClient:       s.rpc,
 		StartHeight:     s.state.GetL1Current().Number,
 		EndHeight:       l1End.Number,
-		OnProposalEvent: s.onProposal,
+		OnProposalEvent: s.processProposal,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create event iterator: %w", err)
@@ -128,14 +128,6 @@ func (s *Syncer) processL1Blocks(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-func (s *Syncer) onProposal(
-	ctx context.Context,
-	meta *metadata.TaikoProposalMetadataShasta,
-	endIter eventIterator.EndProposalEventIterFunc,
-) error {
-	return s.processProposal(ctx, meta, endIter)
 }
 
 func (s *Syncer) processProposal(
@@ -219,7 +211,7 @@ func (s *Syncer) processProposal(
 				s.rpc.GetAnchorState, s.rpc.GetSyncedL1SnippetFromAnchor)
 		},
 		func(_ int, payload *derivation.DerivationSourcePayload) (*types.Block, error) {
-			lastID, err := s.blocksInserter.InsertBlocksWithManifest(ctx, meta, payload, endIter)
+			lastID, err := s.blocksInserter.InsertBlocksWithManifest(ctx, meta, payload)
 			if err != nil {
 				return nil, fmt.Errorf("failed to insert proposal blocks: %w", err)
 			}

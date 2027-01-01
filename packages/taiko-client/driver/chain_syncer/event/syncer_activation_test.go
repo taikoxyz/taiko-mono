@@ -23,7 +23,6 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/beaconsync"
 	derivation "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/event/derivation"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/state"
-	eventIterator "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/chain_iterator/event_iterator"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
@@ -179,7 +178,6 @@ func (c *reorgedChain) InsertBlocksWithManifest(
 	_ context.Context,
 	meta *metadata.TaikoProposalMetadataShasta,
 	_ *derivation.DerivationSourcePayload,
-	_ eventIterator.EndProposalEventIterFunc,
 ) (*big.Int, error) {
 	id := hexutil.EncodeBig(meta.GetProposalID())
 	c.inserted = append(c.inserted, id)

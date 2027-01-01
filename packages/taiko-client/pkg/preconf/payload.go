@@ -35,7 +35,7 @@ type Envelope struct {
 	// Signature is the operator's signature of the block hash. It is nil until the block is signed, for example
 	// for a block that this node is building.
 	Signature *[65]byte
-	// HeaderDifficulty is the `header.Difficulty` that the sender reports, the block's zk gas since Unzen. It is
-	// nil when the message does not carry it.
+	// HeaderDifficulty is the `header.Difficulty` of the gossip message: the block
+	// zk gas used from Unzen on, nil before. Only logs read it.
 	HeaderDifficulty *big.Int
 }

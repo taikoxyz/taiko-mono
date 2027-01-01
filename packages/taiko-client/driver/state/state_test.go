@@ -37,8 +37,8 @@ func (s *DriverStateTestSuite) TestClose() {
 }
 
 func (s *DriverStateTestSuite) TestGetL2Head() {
-	s.s.setL2Head(&types.Header{Number: common.Big256})
-	s.s.setL2Head(nil)
+	s.s.SetL2Head(&types.Header{Number: common.Big256})
+	s.s.SetL2Head(nil)
 	s.Equal(common.Big256, s.s.GetL2Head().Number)
 }
 

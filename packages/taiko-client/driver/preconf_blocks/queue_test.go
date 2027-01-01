@@ -1,8 +1,6 @@
 package preconfblocks
 
 import (
-	"math/rand"
-
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum/go-ethereum/common"
 
@@ -22,10 +20,14 @@ func (s *PreconfBlockAPIServerTestSuite) TestCacheGet() {
 		},
 		HeaderDifficulty: common.Big1,
 	}
-	cache.put(uint64(payload.Payload.BlockNumber), payload)
+	cache.put(payload)
 	payloadCached := cache.get(uint64(payload.Payload.BlockNumber), payload.Payload.BlockHash)
 	s.Equal(payload, payloadCached)
 	s.True(cache.hasExact(uint64(payload.Payload.BlockNumber), payload.Payload.BlockHash))
+	// Another envelope at the same height does not hide this one.
+	fork := &preconf.Envelope{Payload: &eth.ExecutionPayload{BlockNumber: payload.Payload.BlockNumber}}
+	cache.put(fork)
+	s.Equal(payload, cache.get(uint64(payload.Payload.BlockNumber), payload.Payload.BlockHash))
 }
 
 func (s *PreconfBlockAPIServerTestSuite) TestCacheGetLongestChildren() {
@@ -52,35 +54,19 @@ func (s *PreconfBlockAPIServerTestSuite) TestCacheGetLongestChildren() {
 			}
 			payloads[i] = payload
 			parent = payload
-			cache.put(uint64(payload.Payload.BlockNumber), payload)
+			cache.put(payload)
 		}
 		return payloads
 	}
 
-	// Create forks of different lengths
-	randomLen := rand.Intn(6) + 5
-	fork1 := createFork(currentPayload, randomLen)
-	fork2 := createFork(currentPayload, randomLen+1)
-	fork3 := createFork(currentPayload, randomLen+3)
-
-	s.Equal(len(fork1), randomLen)
-	s.Equal(len(fork2), randomLen+1)
-	s.Equal(len(fork3), randomLen+3)
-	s.NotEqual(fork1[len(fork1)-1].Payload.BlockHash, fork2[len(fork2)-1].Payload.BlockHash)
-	s.NotEqual(fork1[len(fork1)-1].Payload.BlockHash, fork3[len(fork3)-1].Payload.BlockHash)
-	s.NotEqual(fork2[len(fork2)-1].Payload.BlockHash, fork3[len(fork3)-1].Payload.BlockHash)
-	for i := 0; i < len(fork1)-1; i++ {
-		s.Equal(fork1[i].Payload.BlockHash, fork1[i+1].Payload.ParentHash)
-		s.Equal(uint64(fork1[i].Payload.BlockNumber+1), uint64(fork1[i+1].Payload.BlockNumber))
-	}
+	// The longest fork is neither the first nor the last one cached.
+	createFork(currentPayload, 5)
+	longest := createFork(currentPayload, 8)
+	createFork(currentPayload, 6)
 
 	// Search for the longest fork
 	longestFork := cache.getChildren(uint64(currentPayload.Payload.BlockNumber), currentPayload.Payload.BlockHash)
-	s.Equal(len(longestFork), len(fork3))
-	for i := 0; i < len(longestFork)-1; i++ {
-		s.Equal(longestFork[i].Payload.BlockNumber, fork3[i].Payload.BlockNumber)
-		s.Equal(longestFork[i].Payload.BlockHash, fork3[i].Payload.BlockHash)
-	}
+	s.Equal(longest, longestFork)
 }
 
 func (s *PreconfBlockAPIServerTestSuite) TestCacheRemove() {
@@ -94,7 +80,7 @@ func (s *PreconfBlockAPIServerTestSuite) TestCacheRemove() {
 				BlockHash:   testutils.RandomHash(),
 			},
 		}
-		cache.put(uint64(envelopes[i].Payload.BlockNumber), envelopes[i])
+		cache.put(envelopes[i])
 	}
 
 	cache.remove(uint64(envelopes[1].Payload.BlockNumber), envelopes[1].Payload.BlockHash)

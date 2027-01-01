@@ -10,7 +10,6 @@ import (
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 	derivation "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/event/derivation"
-	eventIterator "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/chain_iterator/event_iterator"
 )
 
 type Inserter interface {
@@ -18,7 +17,6 @@ type Inserter interface {
 		ctx context.Context,
 		metadata *metadata.TaikoProposalMetadataShasta,
 		sourcePayload *derivation.DerivationSourcePayload,
-		endIter eventIterator.EndProposalEventIterFunc,
 	) (*big.Int, error)
 }
 

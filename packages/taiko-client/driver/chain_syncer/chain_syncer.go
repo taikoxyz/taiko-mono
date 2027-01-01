@@ -287,10 +287,6 @@ func (s *L2ChainSyncer) needNewBeaconSyncTriggered() (uint64, bool, error) {
 	return head.BlockID.Uint64(), !s.AheadOfHeadToSync(head.BlockID.Uint64()), nil
 }
 
-func (s *L2ChainSyncer) BeaconSyncer() *beaconsync.Syncer {
-	return s.beaconSyncer
-}
-
 func (s *L2ChainSyncer) EventSyncer() *event.Syncer {
 	return s.eventSyncer
 }

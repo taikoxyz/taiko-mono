@@ -660,7 +660,7 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
 	s.Equal(l1Origin2.BuildPayloadArgsID, l1Origin3.BuildPayloadArgsID)
 
 	// A late child can trigger the same failed import through the cache.
-	s.d.preconfBlockServer.PutPayloadsCache(l2Head2.Number.Uint64(), &preconf.Envelope{
+	s.d.preconfBlockServer.PutPayloadsCache(&preconf.Envelope{
 		Payload:          mismatchEnvelope.ExecutionPayload,
 		Signature:        mismatchEnvelope.Signature,
 		HeaderDifficulty: mismatchEnvelope.HeaderDifficulty,
@@ -950,7 +950,7 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMissingAncients() {
 	s.Nil(err)
 	s.GreaterOrEqual(len(l2Head1.Transactions()), 1)
 
-	s.d.preconfBlockServer.PutPayloadsCache(l2Head1.Number().Uint64(), &preconf.Envelope{
+	s.d.preconfBlockServer.PutPayloadsCache(&preconf.Envelope{
 		Payload: &eth.ExecutionPayload{
 			BlockHash:     l2Head1.Hash(),
 			ParentHash:    l2Head1.ParentHash(),
@@ -1074,7 +1074,7 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMissingAncients() {
 	s.Nil(err)
 	s.GreaterOrEqual(len(block.Transactions()), 1)
 
-	s.d.preconfBlockServer.PutPayloadsCache(block.Number().Uint64(), &preconf.Envelope{
+	s.d.preconfBlockServer.PutPayloadsCache(&preconf.Envelope{
 		Payload: &eth.ExecutionPayload{
 			BlockHash:     block.Hash(),
 			ParentHash:    block.ParentHash(),
@@ -1133,7 +1133,7 @@ func (s *DriverTestSuite) TestSyncerImportPendingBlocksFromCache() {
 		s.Nil(err)
 		s.GreaterOrEqual(len(block.Transactions()), 1)
 
-		s.d.preconfBlockServer.PutPayloadsCache(block.Number().Uint64(), &preconf.Envelope{
+		s.d.preconfBlockServer.PutPayloadsCache(&preconf.Envelope{
 			Payload: &eth.ExecutionPayload{
 				BlockHash:     block.Hash(),
 				ParentHash:    block.ParentHash(),

@@ -99,11 +99,6 @@ func (s *ChainSyncerTestSuite) SetupTest() {
 	)
 }
 
-func (s *ChainSyncerTestSuite) TestGetInnerSyncers() {
-	s.NotNil(s.s.BeaconSyncer())
-	s.NotNil(s.s.EventSyncer())
-}
-
 func (s *ChainSyncerTestSuite) TestPreconfImportsPendingOnStart() {
 	// The preconf import gate must start closed, so that a driver restart landing
 	// between a beacon sync and the first event sync insertion can not re-open

@@ -19,7 +19,6 @@ import (
 	anchorTxConstructor "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/anchor_tx_constructor"
 	derivation "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/event/derivation"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/metrics"
-	eventIterator "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/chain_iterator/event_iterator"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/preconf"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
@@ -105,7 +104,6 @@ func (i *Shasta) InsertBlocksWithManifest(
 	ctx context.Context,
 	meta *metadata.TaikoProposalMetadataShasta,
 	sourcePayload *derivation.DerivationSourcePayload,
-	endIter eventIterator.EndProposalEventIterFunc,
 ) (*big.Int, error) {
 	i.mutex.Lock()
 	defer i.mutex.Unlock()
@@ -274,7 +272,7 @@ func (i *Shasta) InsertPreconfBlocksFromEnvelopes(
 
 	headers := make([]*types.Header, len(envelopes))
 	for j, envelope := range envelopes {
-		header, err := i.insertPreconfBlockFromEnvelope(ctx, envelope)
+		header, err := InsertPreconfBlockFromEnvelope(ctx, i.rpc, envelope)
 		if err != nil {
 			return headers[:j], fmt.Errorf(
 				"failed to insert preconfirmation block %d: %w", envelope.Payload.BlockNumber, err,
@@ -319,11 +317,4 @@ func (i *Shasta) sendLatestSeenProposal(proposal *encoding.LastSeenProposal) {
 
 		i.latestSeenProposalCh <- proposal
 	}
-}
-
-func (i *Shasta) insertPreconfBlockFromEnvelope(
-	ctx context.Context,
-	envelope *preconf.Envelope,
-) (*types.Header, error) {
-	return InsertPreconfBlockFromEnvelope(ctx, i.rpc, envelope)
 }
