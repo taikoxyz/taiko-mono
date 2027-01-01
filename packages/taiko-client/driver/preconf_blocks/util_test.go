@@ -57,10 +57,8 @@ func (s *PreconfBlockAPIServerTestSuite) TestCheckMessageBlockNumber() {
 	s.Nil(err)
 }
 
-// TestSetHeadL1OriginUnblocksGuard pins the mechanism handleProposalReorg now relies
-// on: after the head L1 origin is rewound to the canonical block ID, the
-// checkMessageBlockNumber guard accepts an envelope at origin+1 and rejects one
-// at the pinned block ID itself.
+// TestSetHeadL1OriginUnblocksGuard pins what handleProposalReorg relies on: after a rewind of the head L1 origin,
+// checkMessageBlockNumber rejects that block ID and accepts the next one.
 func (s *PreconfBlockAPIServerTestSuite) TestSetHeadL1OriginUnblocksGuard() {
 	ctx := context.Background()
 

@@ -69,7 +69,7 @@ func blockToEnvelope(
 	isForcedInclusion *bool,
 	signature *[65]byte,
 ) (*eth.ExecutionPayloadEnvelope, error) {
-	txs, err := utils.EncodeAndCompressTxList(block.Transactions())
+	txs, err := utils.EncodeAndCompress(block.Transactions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode and compress transaction list: %w", err)
 	}

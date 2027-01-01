@@ -49,7 +49,6 @@ type Driver struct {
 	l2ChainSyncer      *chainSyncer.L2ChainSyncer
 	preconfBlockServer *preconfBlocks.PreconfBlockAPIServer
 	state              *state.State
-	protocolConfig     config.ProtocolConfigs
 
 	l1HeadCh  chan *types.Header
 	l1HeadSub event.Subscription
@@ -119,11 +118,12 @@ func (d *Driver) InitFromConfig(ctx context.Context, cfg *Config) (err error) {
 	}
 
 	d.l1HeadSub = d.state.SubL1HeadsFeed(d.l1HeadCh)
-	if d.protocolConfig, err = d.rpc.GetProtocolConfigs(&bind.CallOpts{Context: d.ctx}); err != nil {
+	configs, err := d.rpc.GetProtocolConfigs(&bind.CallOpts{Context: d.ctx})
+	if err != nil {
 		return fmt.Errorf("failed to get protocol configs: %w", err)
 	}
 
-	config.ReportProtocolConfigs(d.protocolConfig)
+	config.ReportProtocolConfigs(configs)
 
 	if d.PreconfBlockServerPort > 0 {
 		// Initialize the preconfirmation block server.

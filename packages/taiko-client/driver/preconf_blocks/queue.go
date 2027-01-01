@@ -11,9 +11,9 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/preconf"
 )
 
-// maxTrackedPayloads is the maximum number of prepared envelopes the execution
-// engine tracks before evicting old ones.
-const maxTrackedPayloads = 768 // equal to `maxBlocksPerBatch`
+// maxTrackedPayloads is the size of the envelope queue and of each of the server's LRU caches. It equals
+// manifest.UnzenProposalMaxBlocks.
+const maxTrackedPayloads = 768
 
 // envelopeQueueItem represents an id->envelope tuple to store until it's retrieved
 // or evicted.

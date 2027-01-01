@@ -14,7 +14,6 @@ import (
 	pkgFlags "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/flags"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/jwt"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
 // Config contains all configurations to initialize a Taiko proposer.
@@ -50,7 +49,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, fmt.Errorf("invalid L2 suggested fee recipient address: %s", l2SuggestedFeeRecipient)
 	}
 
-	minTip, err := utils.GWeiToWei(c.Float64(flags.MinTip.Name))
+	minTip, err := eth.GweiToWei(c.Float64(flags.MinTip.Name))
 	if err != nil {
 		return nil, err
 	}

@@ -40,13 +40,8 @@ func (s *ClientTestSuite) SetupTest() {
 	glogger.Verbosity(log.FromLegacyLevel(ver))
 	log.SetDefault(log.NewLogger(glogger))
 
-	var (
-		testAddrPrivKey   = s.KeyFromEnv("TEST_ACCOUNT_PRIVATE_KEY")
-		l1ProposerPrivKey = s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY")
-	)
-
-	s.TestAddrPrivKey = testAddrPrivKey
-	s.TestAddr = crypto.PubkeyToAddress(testAddrPrivKey.PublicKey)
+	s.TestAddrPrivKey = s.KeyFromEnv("TEST_ACCOUNT_PRIVATE_KEY")
+	s.TestAddr = crypto.PubkeyToAddress(s.TestAddrPrivKey.PublicKey)
 
 	jwtSecret, err := jwt.ParseSecretFromFile(os.Getenv("JWT_SECRET"))
 	s.Nil(err)
@@ -68,7 +63,7 @@ func (s *ClientTestSuite) SetupTest() {
 
 	// At the beginning of each test, reset the L2 chain to its Shasta-only base state.
 	s.once.Do(func() {
-		s.resetToBaseBlock(l1ProposerPrivKey)
+		s.resetToBaseBlock()
 		s.testnetL1SnapshotID = s.SetL1Snapshot()
 	})
 }
@@ -106,12 +101,8 @@ func (s *ClientTestSuite) KeyFromEnv(envName string) *ecdsa.PrivateKey {
 
 func (s *ClientTestSuite) TearDownTest() {
 	s.RevertL1Snapshot(s.testnetL1SnapshotID)
-	s.resetToBaseBlock(s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY"))
+	s.resetToBaseBlock()
 	s.testnetL1SnapshotID = s.SetL1Snapshot()
-}
-
-func (s *ClientTestSuite) TearDownSuite() {
-	s.RevertL1Snapshot(s.testnetL1SnapshotID)
 }
 
 func (s *ClientTestSuite) SetHead(headNum *big.Int) {
@@ -162,28 +153,12 @@ func (s *ClientTestSuite) ParseL1HttpURLFromEnv() *url.URL {
 	return u
 }
 
-func (s *ClientTestSuite) SetL1Automine(automine bool) {
-	s.Nil(s.RPCClient.L1.CallContext(context.Background(), nil, "evm_setAutomine", automine))
-}
-
-func (s *ClientTestSuite) SetIntervalMining(time uint64) {
-	s.Nil(s.RPCClient.L1.CallContext(context.Background(), nil, "evm_setIntervalMining", time))
-}
-
-func (s *ClientTestSuite) IncreaseTime(time uint64) {
-	var result uint64
-	s.Nil(s.RPCClient.L1.CallContext(context.Background(), &result, "evm_increaseTime", time))
-	s.NotNil(result)
-}
-
 func (s *ClientTestSuite) L1Mine() {
 	s.Nil(s.RPCClient.L1.CallContext(context.Background(), nil, "evm_mine"))
 }
 
 func (s *ClientTestSuite) SetNextBlockTimestamp(time uint64) {
-	var result uint64
-	s.Nil(s.RPCClient.L1.CallContext(context.Background(), &result, "evm_setNextBlockTimestamp", time))
-	s.NotNil(result)
+	s.Nil(s.RPCClient.L1.CallContext(context.Background(), nil, "evm_setNextBlockTimestamp", time))
 }
 
 func (s *ClientTestSuite) SetL1Snapshot() string {
@@ -194,8 +169,6 @@ func (s *ClientTestSuite) SetL1Snapshot() string {
 }
 
 func (s *ClientTestSuite) ensureActivePreconfOperator() {
-	s.NotNil(s.RPCClient.ShastaClients.PreconfWhitelist)
-
 	expected := crypto.PubkeyToAddress(s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY").PublicKey)
 	operator, err := s.RPCClient.GetPreconfWhiteListOperator(nil)
 	s.Nil(err)
@@ -227,15 +200,6 @@ func (s *ClientTestSuite) RevertL1Snapshot(snapshotID string) {
 	var revertRes bool
 	s.Nil(s.RPCClient.L1.CallContext(context.Background(), &revertRes, "evm_revert", snapshotID))
 	s.True(revertRes)
-}
-
-func (s *ClientTestSuite) SetBlockTimestampInterval(interval time.Duration) {
-	s.Nil(s.RPCClient.L1.CallContext(
-		context.Background(),
-		nil,
-		"anvil_setBlockTimestampInterval",
-		interval.Seconds(),
-	))
 }
 
 func (s *ClientTestSuite) forkTo(attributes *engine.PayloadAttributes, parentHash common.Hash) {

@@ -42,11 +42,6 @@ type Proposer struct {
 	// Transaction builder
 	txBuilder *builder.BlobTransactionBuilder
 
-	// Protocol configurations
-	protocolConfigs config.ProtocolConfigs
-
-	chainConfig *config.ChainConfig
-
 	lastProposedAt time.Time
 	totalEpochs    uint64
 
@@ -81,11 +76,11 @@ func (p *Proposer) InitFromConfig(
 		return fmt.Errorf("initialize rpc clients error: %w", err)
 	}
 
-	// Protocol configs
-	if p.protocolConfigs, err = p.rpc.GetProtocolConfigs(&bind.CallOpts{Context: p.ctx}); err != nil {
+	configs, err := p.rpc.GetProtocolConfigs(&bind.CallOpts{Context: p.ctx})
+	if err != nil {
 		return fmt.Errorf("failed to get protocol configs: %w", err)
 	}
-	config.ReportProtocolConfigs(p.protocolConfigs)
+	config.ReportProtocolConfigs(configs)
 
 	if txMgr == nil {
 		if txMgr, err = remotesigner.NewTxManager(
@@ -113,8 +108,7 @@ func (p *Proposer) InitFromConfig(
 		}
 	}
 
-	p.txmgrSelector = utils.NewTxMgrSelector(txMgr, privateTxMgr, nil)
-	p.chainConfig = config.NewChainConfig(p.rpc.L2.ChainID, 0)
+	p.txmgrSelector = utils.NewTxMgrSelector(txMgr, privateTxMgr)
 	p.txBuilder = builder.NewBlobTransactionBuilder(
 		p.rpc,
 		cfg.InboxAddress,

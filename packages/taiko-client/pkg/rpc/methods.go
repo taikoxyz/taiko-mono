@@ -26,7 +26,6 @@ import (
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/config"
 )
 
 var (
@@ -48,7 +47,7 @@ func prepCallOpts(opts *bind.CallOpts) (*bind.CallOpts, context.CancelFunc) {
 }
 
 // GetProtocolConfigs gets the protocol configs from the inbox contract.
-func (c *Client) GetProtocolConfigs(opts *bind.CallOpts) (config.ProtocolConfigs, error) {
+func (c *Client) GetProtocolConfigs(opts *bind.CallOpts) (*shastaBindings.IInboxConfig, error) {
 	opts, cancel := prepCallOpts(opts)
 	defer cancel()
 
@@ -57,7 +56,7 @@ func (c *Client) GetProtocolConfigs(opts *bind.CallOpts) (config.ProtocolConfigs
 		return nil, err
 	}
 
-	return config.NewInboxProtocolConfigs(&configs), nil
+	return &configs, nil
 }
 
 // WaitTillL2ExecutionEngineSynced keeps waiting until the L2 execution engine is fully synced.

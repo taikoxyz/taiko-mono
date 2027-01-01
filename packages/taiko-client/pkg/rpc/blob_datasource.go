@@ -15,8 +15,6 @@ import (
 	"github.com/ethereum/go-ethereum/crypto/kzg4844"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/go-resty/resty/v2"
-
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg"
 )
 
 var ErrInvalidBlobBytes = errors.New("invalid blob bytes")
@@ -125,7 +123,7 @@ func (ds *BlobDataSource) GetBlobs(
 ) ([]*eth.Blob, error) {
 	var err error
 	if ds.client.L1Beacon == nil {
-		err = pkg.ErrBeaconNotFound
+		err = errors.New("beacon client not found")
 	} else {
 		var blobs []*eth.Blob
 		if blobs, err = ds.client.L1Beacon.GetBlobs(ctx, timestamp, blobHashes); err == nil {
@@ -143,7 +141,7 @@ func (ds *BlobDataSource) GetBlobs(
 	// Falling back to the blob server. Name the source and the reason so a
 	// beacon outage (recurring "beacon unavailable") is distinguishable from a
 	// deployment with no beacon configured (steady "no beacon configured").
-	if errors.Is(err, pkg.ErrBeaconNotFound) {
+	if ds.client.L1Beacon == nil {
 		log.Info("Serving blobs from blob server: no beacon configured", "timestamp", timestamp)
 	} else {
 		log.Info("Serving blobs from blob server: beacon unavailable", "timestamp", timestamp, "error", err.Error())

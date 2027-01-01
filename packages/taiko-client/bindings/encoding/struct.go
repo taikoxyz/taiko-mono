@@ -10,7 +10,6 @@ type SubProofShasta struct {
 	Proof      []byte
 }
 
-// LastSeenProposal wraps a proposal metadata object with extra sync state.
 type LastSeenProposal struct {
 	metadata.TaikoProposalMetaData
 	PreconfChainReorged bool

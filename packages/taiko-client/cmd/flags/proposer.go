@@ -7,7 +7,6 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-// Required flags used by proposer.
 var (
 	L2SuggestedFeeRecipient = &cli.StringFlag{
 		Name:     "l2.suggestedFeeRecipient",
@@ -18,7 +17,6 @@ var (
 	}
 )
 
-// Optional flags used by proposer.
 var (
 	L1ProposerPrivKey = &cli.StringFlag{
 		Name: "l1.proposerPrivKey",
@@ -27,7 +25,6 @@ var (
 		Category: proposerCategory,
 		EnvVars:  []string{"L1_PROPOSER_PRIV_KEY"},
 	}
-	// Proposing epoch related.
 	ProposeInterval = &cli.DurationFlag{
 		Name:     "epoch.interval",
 		Usage:    "Time interval to propose L2 pending transactions",

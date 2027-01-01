@@ -18,7 +18,6 @@ import (
 // subcommands such as the driver, proposer, and prover.
 type SubcommandApplication interface {
 	InitFromCli(context.Context, *cli.Context) error
-	// Name returns the application name used in logs and lifecycle messages.
 	Name() string
 	// Start starts the application services.
 	Start()

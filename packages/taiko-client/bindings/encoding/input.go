@@ -14,7 +14,6 @@ import (
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
 )
 
-// ABI arguments marshaling components.
 var (
 	SubProofShastaComponents = []abi.ArgumentMarshaling{
 		{Name: "verifierId", Type: "uint8"},
@@ -29,7 +28,6 @@ var (
 	}
 )
 
-// Contract ABIs.
 var (
 	// Shasta / Unzen fork
 	ShastaInboxABI  *abi.ABI
@@ -63,7 +61,6 @@ func init() {
 	}
 }
 
-// EncodeBatchesSubProofs performs the solidity `abi.encode` for the given SubProof.
 func EncodeBatchesSubProofs(subProofs []SubProofShasta) ([]byte, error) {
 	b, err := SubProofsShastaComponentsArrayArgs.Pack(subProofs)
 	if err != nil {
@@ -72,7 +69,6 @@ func EncodeBatchesSubProofs(subProofs []SubProofShasta) ([]byte, error) {
 	return b, nil
 }
 
-// CalculateShastaMixHash calculates the mix hash for the given block.
 func CalculateShastaMixHash(parentDifficulty *big.Int, blockNum *big.Int) []byte {
 	return crypto.Keccak256(common.BigToHash(parentDifficulty).Bytes(), common.BigToHash(blockNum).Bytes())
 }
@@ -102,7 +98,6 @@ func EncodeShastaExtraData(basefeeSharingPctg uint8, proposalID *big.Int) ([]byt
 	return extraData, nil
 }
 
-// ValidateShastaExtraData checks the header data length and base fee sharing percentage.
 func ValidateShastaExtraData(extraData []byte) error {
 	if len(extraData) != params.ShastaExtraDataLen {
 		return fmt.Errorf("invalid Shasta extra data length: got %d, want %d", len(extraData), params.ShastaExtraDataLen)

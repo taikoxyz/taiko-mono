@@ -10,12 +10,9 @@ import (
 )
 
 // Taken from: https://github.com/prysmaticlabs/prysm/blob/v2.1.4/cmd/beacon-chain/execution/options.go#L43
-// Parses a JWT secret from a file path. This secret is required when connecting to execution nodes
-// over HTTP, and must be the same one used in Prysm and the execution node server Prysm is connecting to.
-// The engine API specification here https://github.com/ethereum/execution-apis/blob/main/src/engine/authentication.md
-// Explains how we should validate this secret and the format of the file a user can specify.
-//
-// The secret must be stored as a hex-encoded string within a file in the filesystem.
+// ParseSecretFromFile reads a hex-encoded JWT secret of at least 32 bytes from a file, in the format of
+// https://github.com/ethereum/execution-apis/blob/main/src/engine/authentication.md.
+// An empty path returns nil without an error.
 func ParseSecretFromFile(jwtSecretFile string) ([]byte, error) {
 	if jwtSecretFile == "" {
 		return nil, nil

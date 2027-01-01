@@ -56,7 +56,7 @@ func IsProvingWindowExpired(
 
 	var (
 		now       = uint64(time.Now().Unix())
-		expiredAt = metadata.Shasta().GetTimestamp() + uint64(configs.ProvingWindow().Seconds())
+		expiredAt = metadata.Shasta().GetTimestamp() + configs.ProvingWindow.Uint64()
 	)
 	remainingSeconds := int64(expiredAt) - int64(now)
 	if remainingSeconds < 0 {

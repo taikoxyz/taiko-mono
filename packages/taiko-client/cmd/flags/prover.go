@@ -8,7 +8,6 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-// Required flags used by prover.
 var (
 	RaikoHostEndpoint = &cli.StringFlag{
 		Name:     "raiko.host",
@@ -19,7 +18,6 @@ var (
 	}
 )
 
-// Optional flags used by prover.
 var (
 	L1ProverPrivKey = &cli.StringFlag{
 		Name: "l1.proverPrivKey",
@@ -47,7 +45,6 @@ var (
 		Category: proverCategory,
 		EnvVars:  []string{"PROVER_STARTING_PROPOSAL_ID"},
 	}
-	// Proving strategy.
 	ProveUnassignedProposals = &cli.BoolFlag{
 		Name:     "prover.proveUnassignedProposals",
 		Usage:    "Whether you want to prove unassigned proposals, or only work on assigned proofs",

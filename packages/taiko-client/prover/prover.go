@@ -47,7 +47,7 @@ type Prover struct {
 	rpc *rpc.Client
 
 	// Contract configurations
-	protocolConfigs config.ProtocolConfigs
+	protocolConfigs *shastaBindings.IInboxConfig
 
 	// States
 	sharedState *state.SharedState
@@ -118,7 +118,7 @@ func InitFromConfig(
 	}
 	config.ReportProtocolConfigs(p.protocolConfigs)
 
-	chBufferSize := p.protocolConfigs.MaxProposals()
+	chBufferSize := p.protocolConfigs.RingBufferSize.Uint64() - 1
 	p.batchProofGenerationCh = make(chan *proofProducer.BatchProofs, chBufferSize)
 	p.assignmentExpiredCh = make(chan metadata.TaikoProposalMetaData, chBufferSize)
 	p.proofSubmissionCh = make(chan *proofProducer.ProofRequestBody, chBufferSize)
@@ -221,7 +221,7 @@ func (p *Prover) eventLoop() {
 	defer forceProvingTicker.Stop()
 
 	// Channels
-	chBufferSize := p.protocolConfigs.MaxProposals()
+	chBufferSize := p.protocolConfigs.RingBufferSize.Uint64() - 1
 	proposedCh := make(chan *shastaBindings.ShastaInboxClientProposed, chBufferSize)
 	provedCh := make(chan *shastaBindings.ShastaInboxClientProved, chBufferSize)
 
@@ -280,7 +280,7 @@ func (p *Prover) proveOp() error {
 			RpcClient:          p.rpc,
 			StartHeight:        new(big.Int).SetUint64(p.sharedState.GetL1Current().Number.Uint64()),
 			OnProposalEvent:    p.eventHandlers.proposalHandler.Handle,
-			BlockConfirmations: &p.cfg.BlockConfirmations,
+			BlockConfirmations: p.cfg.BlockConfirmations,
 		})
 		if err != nil {
 			log.Error("Failed to start proposal iterator", "error", err)

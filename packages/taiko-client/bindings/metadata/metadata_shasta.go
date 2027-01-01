@@ -9,10 +9,8 @@ import (
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
 )
 
-// Ensure TaikoProposalMetadataShasta implements TaikoBlockMetaData.
 var _ TaikoProposalMetaData = (*TaikoProposalMetadataShasta)(nil)
 
-// TaikoProposalMetadataShasta is the metadata of a Shasta Taiko proposal.
 type TaikoProposalMetadataShasta struct {
 	*shastaBindings.ShastaInboxClientProposed
 	timestamp uint64
@@ -28,12 +26,10 @@ func NewTaikoProposalMetadataShasta(
 	}
 }
 
-// Shasta implements TaikoProposalMetaData interface.
 func (m *TaikoProposalMetadataShasta) Shasta() TaikoProposalMetaDataShasta {
 	return m
 }
 
-// IsShasta implements TaikoProposalMetaData interface.
 func (m *TaikoProposalMetadataShasta) IsShasta() bool {
 	return true
 }
@@ -48,12 +44,10 @@ func (m *TaikoProposalMetadataShasta) GetRawBlockHash() common.Hash {
 	return m.Raw.BlockHash
 }
 
-// GetTxIndex returns the transaction index.
 func (m *TaikoProposalMetadataShasta) GetTxIndex() uint {
 	return m.Raw.TxIndex
 }
 
-// GetTxHash returns the transaction hash.
 func (m *TaikoProposalMetadataShasta) GetTxHash() common.Hash {
 	return m.Raw.TxHash
 }

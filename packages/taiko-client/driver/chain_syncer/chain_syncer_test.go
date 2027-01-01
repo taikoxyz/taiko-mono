@@ -35,7 +35,7 @@ import (
 type ChainSyncerTestSuite struct {
 	testutils.ClientTestSuite
 	s               *L2ChainSyncer
-	p               testutils.Proposer
+	p               *proposer.Proposer
 	proposalBuilder *builder.BlobTransactionBuilder
 }
 

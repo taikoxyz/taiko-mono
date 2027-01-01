@@ -144,55 +144,36 @@ func raikoRequestLogBody(body any) any {
 	return string(encoded)
 }
 
+var (
+	proofMetrics = map[ProofType]metrics.ProofMetrics{
+		ProofTypeSgxGeth: metrics.NewProofMetrics("prover_proof_sgx_geth"),
+		ProofTypeSgx:     metrics.NewProofMetrics("prover_proof_sgx"),
+		ProofTypeZKR0:    metrics.NewProofMetrics("prover_proof_r0"),
+		ProofTypeZKSP1:   metrics.NewProofMetrics("prover_proof_sp1"),
+	}
+	aggregationMetrics = map[ProofType]metrics.ProofMetrics{
+		ProofTypeSgxGeth: metrics.NewProofMetrics("prover_proof_sgx_geth_aggregation"),
+		ProofTypeSgx:     metrics.NewProofMetrics("prover_proof_sgx_aggregation"),
+		ProofTypeZKR0:    metrics.NewProofMetrics("prover_proof_r0_aggregation"),
+		ProofTypeZKSP1:   metrics.NewProofMetrics("prover_proof_sp1_aggregation"),
+	}
+)
+
 // updateProvingMetrics updates the metrics for the given proof type, including
 // the generation time and the number of proofs generated.
 func updateProvingMetrics(proofType ProofType, requestAt time.Time, isAggregation bool) {
-	generationTime := time.Since(requestAt).Seconds()
+	byProofType := proofMetrics
 	if isAggregation {
-		// nolint:exhaustive
-		// We deliberately handle only known proof types and catch others in default case
-		switch proofType {
-		case ProofTypeSgxGeth:
-			metrics.ProverSgxGethAggregationGenerationTime.Set(generationTime)
-			metrics.ProverSgxGethAggregationGenerationTimeSum.Add(generationTime)
-			metrics.ProverSgxGethProofAggregationGeneratedCounter.Add(1)
-		case ProofTypeSgx:
-			metrics.ProverSGXAggregationGenerationTime.Set(generationTime)
-			metrics.ProverSGXAggregationGenerationTimeSum.Add(generationTime)
-			metrics.ProverSgxProofAggregationGeneratedCounter.Add(1)
-		case ProofTypeZKR0:
-			metrics.ProverR0AggregationGenerationTime.Set(generationTime)
-			metrics.ProverR0AggregationGenerationTimeSum.Add(generationTime)
-			metrics.ProverR0ProofAggregationGeneratedCounter.Add(1)
-		case ProofTypeZKSP1:
-			metrics.ProverSP1AggregationGenerationTime.Set(generationTime)
-			metrics.ProverSP1AggregationGenerationTimeSum.Add(generationTime)
-			metrics.ProverSp1ProofAggregationGeneratedCounter.Add(1)
-		default:
-			log.Error("Unknown proof type", "proofType", proofType)
-		}
-	} else {
-		// nolint:exhaustive
-		// We deliberately handle only known proof types and catch others in default case
-		switch proofType {
-		case ProofTypeSgxGeth:
-			metrics.ProverSgxGethProofGenerationTime.Set(generationTime)
-			metrics.ProverSgxGethProofGenerationTimeSum.Add(generationTime)
-			metrics.ProverSgxGethProofGeneratedCounter.Add(1)
-		case ProofTypeSgx:
-			metrics.ProverSgxProofGenerationTime.Set(generationTime)
-			metrics.ProverSgxProofGenerationTimeSum.Add(generationTime)
-			metrics.ProverSgxProofGeneratedCounter.Add(1)
-		case ProofTypeZKR0:
-			metrics.ProverR0ProofGenerationTime.Set(generationTime)
-			metrics.ProverR0ProofGenerationTimeSum.Add(generationTime)
-			metrics.ProverR0ProofGeneratedCounter.Add(1)
-		case ProofTypeZKSP1:
-			metrics.ProverSP1ProofGenerationTime.Set(generationTime)
-			metrics.ProverSP1ProofGenerationTimeSum.Add(generationTime)
-			metrics.ProverSp1ProofGeneratedCounter.Add(1)
-		default:
-			log.Error("Unknown proof type", "proofType", proofType)
-		}
+		byProofType = aggregationMetrics
 	}
+	proving, ok := byProofType[proofType]
+	if !ok {
+		log.Error("Unknown proof type", "proofType", proofType)
+		return
+	}
+
+	generationTime := time.Since(requestAt).Seconds()
+	proving.GenerationTime.Set(generationTime)
+	proving.GenerationTimeSum.Add(generationTime)
+	proving.Generated.Add(1)
 }

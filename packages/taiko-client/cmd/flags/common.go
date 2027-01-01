@@ -88,7 +88,6 @@ var (
 		EnvVars:  []string{"TAIKO_ANCHOR"},
 	}
 
-	// Logging
 	Verbosity = &cli.IntFlag{
 		Name:     "verbosity",
 		Usage:    "Logging verbosity: 0=silent, 1=error, 2=warn, 3=info, 4=debug, 5=detail",
@@ -102,7 +101,6 @@ var (
 		Category: loggingCategory,
 		EnvVars:  []string{"LOG_JSON"},
 	}
-	// Metrics
 	MetricsEnabled = &cli.BoolFlag{
 		Name:     "metrics",
 		Usage:    "Enable metrics collection and reporting",

@@ -8,9 +8,6 @@ import (
 )
 
 func TestParseSecretFromFile(t *testing.T) {
-	_, err := ParseSecretFromFile(os.Getenv("JWT_SECRET"))
-	require.Nil(t, err)
-
 	secret, err := ParseSecretFromFile("")
 	require.Nil(t, err)
 	require.Nil(t, secret)

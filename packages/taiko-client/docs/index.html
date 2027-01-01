@@ -1,16 +1,15 @@
 <html>
     <head>
-        <!-- Load the latest Swagger UI code and style from npm using unpkg.com -->
         <script src="https://unpkg.com/swagger-ui-dist@3/swagger-ui-bundle.js"></script>
         <link rel="stylesheet" type="text/css" href="https://unpkg.com/swagger-ui-dist@3/swagger-ui.css"/>
         <title>Taiko Preconfirmation Block Server API</title>
     </head>
     <body>
-        <div id="swagger-ui"></div> <!-- Div to hold the UI component -->
+        <div id="swagger-ui"></div>
         <script>
             window.onload = function () {
                 SwaggerUIBundle({
-                    url: "swagger.json", //Location of Open API spec in the repo
+                    url: "swagger.json",
                     dom_id: '#swagger-ui',
                     deepLinking: true,
                 })

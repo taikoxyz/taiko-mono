@@ -38,7 +38,7 @@ func NewSender(
 ) *Sender {
 	return &Sender{
 		rpc:           cli,
-		txmgrSelector: utils.NewTxMgrSelector(txmgr, privateTxmgr, nil),
+		txmgrSelector: utils.NewTxMgrSelector(txmgr, privateTxmgr),
 		gasLimit:      gasLimit,
 	}
 }

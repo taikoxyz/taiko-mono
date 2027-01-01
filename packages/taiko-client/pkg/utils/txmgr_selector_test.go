@@ -2,28 +2,27 @@ package utils
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/stretchr/testify/require"
 )
 
-var (
-	testTxMgr    = &txmgr.SimpleTxManager{}
-	testSelector = NewTxMgrSelector(testTxMgr, nil, nil)
-)
-
-func TestNewTxMgrSelector(t *testing.T) {
-	require.Equal(t, defaultPrivateTxMgrRetryInterval, testSelector.privateTxMgrRetryInterval)
-}
-
 func TestSelect(t *testing.T) {
-	txMgr, isPrivate := testSelector.Select()
-	require.NotNil(t, txMgr)
-	require.False(t, isPrivate)
-}
+	public, private := &txmgr.SimpleTxManager{}, &txmgr.SimpleTxManager{}
+	requireSelected := func(s *TxMgrSelector, want *txmgr.SimpleTxManager) {
+		got, isPrivate := s.Select()
+		require.Same(t, want, got)
+		require.Equal(t, want == private, isPrivate)
+	}
 
-func TestRecordPrivateTxMgrFailed(t *testing.T) {
-	require.Nil(t, testSelector.privateTxMgrFailedAt)
-	testSelector.RecordPrivateTxMgrFailed()
-	require.NotNil(t, testSelector.privateTxMgrFailedAt)
+	// The proposer passes a nil *SimpleTxManager when there is no private mempool.
+	requireSelected(NewTxMgrSelector(public, (*txmgr.SimpleTxManager)(nil)), public)
+
+	s := NewTxMgrSelector(public, private)
+	requireSelected(s, private)
+	s.RecordPrivateTxMgrFailed()
+	requireSelected(s, public)
+	*s.privateTxMgrFailedAt = time.Now().Add(-2 * privateTxMgrRetryInterval)
+	requireSelected(s, private)
 }

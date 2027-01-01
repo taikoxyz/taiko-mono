@@ -266,7 +266,9 @@ func (s *ProposerTestSuite) TestProposeOpNoEmptyBlock() {
 
 	for i := 0; i < batchSize; i++ {
 		to := common.BytesToAddress(testutils.RandomBytes(32))
-		_, err = testutils.SendDynamicFeeTx(s.RPCClient.L2, s.TestAddrPrivKey, &to, nil, nil)
+		nonce, err := s.RPCClient.L2.PendingNonceAt(context.Background(), s.TestAddr)
+		s.Nil(err)
+		_, err = testutils.AssembleAndSendTestTx(s.RPCClient.L2, s.TestAddrPrivKey, nonce, &to, nil, nil)
 		s.Nil(err)
 	}
 
@@ -327,7 +329,9 @@ func (s *ProposerTestSuite) TestProposeOp() {
 	}()
 
 	to := common.BytesToAddress(testutils.RandomBytes(32))
-	_, err = testutils.SendDynamicFeeTx(s.p.rpc.L2, s.TestAddrPrivKey, &to, common.Big1, nil)
+	nonce, err := s.RPCClient.L2.PendingNonceAt(context.Background(), s.TestAddr)
+	s.Nil(err)
+	_, err = testutils.AssembleAndSendTestTx(s.RPCClient.L2, s.TestAddrPrivKey, nonce, &to, common.Big1, nil)
 	s.Nil(err)
 
 	s.Nil(s.p.ProposeOp(context.Background()))

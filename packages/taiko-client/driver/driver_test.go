@@ -548,7 +548,7 @@ func (s *DriverTestSuite) TestOnUnsafeL2Payload() {
 	baseFeeValue, overflow := uint256.FromBig(anchorTx.GasFeeCap())
 	s.False(overflow)
 
-	b, err := utils.EncodeAndCompressTxList(types.Transactions{anchorTx})
+	b, err := utils.EncodeAndCompress(types.Transactions{anchorTx})
 	s.Nil(err)
 
 	payload := &eth.ExecutionPayload{
@@ -614,7 +614,7 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
 	baseFeeValue, overflow := uint256.FromBig(anchorTx.GasFeeCap())
 	s.False(overflow)
 
-	b, err := utils.EncodeAndCompressTxList(types.Transactions{anchorTx})
+	b, err := utils.EncodeAndCompress(types.Transactions{anchorTx})
 	s.Nil(err)
 
 	newEnvelope := func(blockHash common.Hash) *eth.ExecutionPayloadEnvelope {
@@ -842,7 +842,7 @@ func (s *DriverTestSuite) TestGossipMessagesRandomReorgs() {
 		baseFee, overflow := uint256.FromBig(block.BaseFee())
 		s.False(overflow)
 
-		b, err := utils.EncodeAndCompressTxList(block.Transactions())
+		b, err := utils.EncodeAndCompress(block.Transactions())
 		s.Nil(err)
 		s.GreaterOrEqual(len(block.Transactions()), 1)
 
@@ -973,7 +973,7 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMissingAncients() {
 	baseFee, overflow := uint256.FromBig(l2Head1.BaseFee())
 	s.False(overflow)
 
-	b, err := utils.EncodeAndCompressTxList(l2Head1.Transactions())
+	b, err := utils.EncodeAndCompress(l2Head1.Transactions())
 	s.Nil(err)
 	s.GreaterOrEqual(len(l2Head1.Transactions()), 1)
 
@@ -1013,7 +1013,7 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMissingAncients() {
 		baseFee, overflow := uint256.FromBig(block.BaseFee())
 		s.False(overflow)
 
-		b, err := utils.EncodeAndCompressTxList(block.Transactions())
+		b, err := utils.EncodeAndCompress(block.Transactions())
 		s.Nil(err)
 		s.GreaterOrEqual(len(block.Transactions()), 1)
 
@@ -1097,7 +1097,7 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMissingAncients() {
 	baseFee, overflow = uint256.FromBig(block.BaseFee())
 	s.False(overflow)
 
-	b, err = utils.EncodeAndCompressTxList(block.Transactions())
+	b, err = utils.EncodeAndCompress(block.Transactions())
 	s.Nil(err)
 	s.GreaterOrEqual(len(block.Transactions()), 1)
 
@@ -1157,7 +1157,7 @@ func (s *DriverTestSuite) TestSyncerImportPendingBlocksFromCache() {
 		baseFee, overflow := uint256.FromBig(block.BaseFee())
 		s.False(overflow)
 
-		b, err := utils.EncodeAndCompressTxList(block.Transactions())
+		b, err := utils.EncodeAndCompress(block.Transactions())
 		s.Nil(err)
 		s.GreaterOrEqual(len(block.Transactions()), 1)
 
@@ -1272,19 +1272,9 @@ func (s *DriverTestSuite) insertPreconfBlock(
 	nonce, err := s.RPCClient.L2.NonceAt(context.Background(), s.TestAddr, nil)
 	s.Nil(err)
 
-	tx := types.NewTransaction(
-		nonce,
-		common.BytesToAddress(testutils.RandomBytes(32)),
-		common.Big0,
-		100_000,
-		new(big.Int).SetUint64(uint64(10*params.GWei)),
-		[]byte{},
-	)
-	signedTx, err := types.SignTx(tx, types.LatestSignerForChainID(s.RPCClient.L2.ChainID), s.TestAddrPrivKey)
-	s.Nil(err)
-
+	to := common.BytesToAddress(testutils.RandomBytes(32))
 	// If the transaction is underpriced, we just ignore it.
-	err = s.RPCClient.L2.SendTransaction(context.Background(), signedTx)
+	signedTx, err := testutils.AssembleAndSendTestTx(s.RPCClient.L2, s.TestAddrPrivKey, nonce, &to, common.Big0, nil)
 	if err != nil {
 		s.Equal("replacement transaction underpriced", err.Error())
 	}
@@ -1322,7 +1312,7 @@ func (s *DriverTestSuite) insertPreconfBlock(
 	)
 	s.Nil(err)
 
-	b, err := utils.EncodeAndCompressTxList(types.Transactions{anchorTx, signedTx})
+	b, err := utils.EncodeAndCompress(types.Transactions{anchorTx, signedTx})
 	s.Nil(err)
 
 	reqBody := &preconfblocks.BuildPreconfBlockRequestBody{

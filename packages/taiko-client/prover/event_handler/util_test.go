@@ -20,7 +20,7 @@ func (s *ProverEventHandlerTestSuite) TestIsProvingWindowExpiredShasta_Remaining
 	configs, err := s.RPCClient.GetProtocolConfigs(nil)
 	s.Nil(err)
 
-	pw := uint64(configs.ProvingWindow().Seconds())
+	pw := configs.ProvingWindow.Uint64()
 	now := uint64(time.Now().Unix())
 
 	notExpiredTs := int64(now + pw - 5)

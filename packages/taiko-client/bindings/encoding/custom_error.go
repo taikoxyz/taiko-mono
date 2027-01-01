@@ -31,7 +31,6 @@ func TryParsingCustomError(originalError error) error {
 	return originalError
 }
 
-// getErrorData tries to parse the actual custom error data from the given error.
 func getErrorData(err error) string {
 	// Geth node custom errors, the actual struct of this error is go-ethereum's <rpc.jsonError Value>.
 	gethJSONError, ok := err.(interface{ ErrorData() interface{} }) // nolint: errorlint

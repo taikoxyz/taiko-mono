@@ -24,10 +24,6 @@ test:
 	RUN_TESTS=true \
 		./integration_test/entrypoint.sh
 
-dev_net:
-	@COMPILE_PROTOCOL=${COMPILE_PROTOCOL} \
-		./integration_test/entrypoint.sh
-
 gen_bindings:
 	@./scripts/gen_bindings.sh
 
@@ -35,5 +31,4 @@ gen_bindings:
 				clean \
 				lint \
 				test \
-				dev_net \
 				gen_bindings

@@ -154,7 +154,7 @@ func SplitToBlobs(txListBytes []byte) ([]*eth.Blob, error) {
 // EncodeSourceManifest encodes the given derivation source manifest to a byte slice
 // that can be used as input to the inbox propose function.
 func EncodeSourceManifest(sourceManifest *manifest.DerivationSourceManifest) ([]byte, error) {
-	sourceManifestBytes, err := utils.EncodeAndCompressSourceManifest(sourceManifest)
+	sourceManifestBytes, err := utils.EncodeAndCompress(sourceManifest)
 	if err != nil {
 		return nil, err
 	}

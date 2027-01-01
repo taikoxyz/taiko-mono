@@ -7,7 +7,6 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-// Optional flags used by driver.
 var (
 	P2PSync = &cli.BoolFlag{
 		Name: "p2p.sync",

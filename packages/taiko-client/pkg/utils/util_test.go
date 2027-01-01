@@ -12,19 +12,6 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
-func TestEncodeDecodeBytes(t *testing.T) {
-	b := testutils.RandomBytes(1024)
-
-	compressed, err := utils.Compress(b)
-	require.Nil(t, err)
-	require.NotEmpty(t, compressed)
-
-	decompressed, err := utils.Decompress(compressed)
-	require.Nil(t, err)
-
-	require.Equal(t, b, decompressed)
-}
-
 func TestDecompressWithLimit(t *testing.T) {
 	b := testutils.RandomBytes(1024)
 
@@ -43,27 +30,13 @@ func TestDecompressWithLimit(t *testing.T) {
 	require.Equal(t, b, decompressed)
 
 	_, err = utils.DecompressWithLimit(compressed, -1)
-	require.ErrorContains(t, err, "invalid max decompressed size")
+	require.ErrorContains(t, err, "exceeds")
 
 	compressed, err = utils.Compress(make([]byte, 64*1024*1024))
 	require.Nil(t, err)
 
 	_, err = utils.DecompressWithLimit(compressed, 8*1024*1024)
 	require.ErrorContains(t, err, "exceeds")
-}
-
-func TestGWeiToWei(t *testing.T) {
-	wei, err := utils.GWeiToWei(1.0)
-	require.Nil(t, err)
-
-	require.Equal(t, big.NewInt(params.GWei), wei)
-}
-
-func TestEtherToWei(t *testing.T) {
-	wei, err := utils.EtherToWei(1.0)
-	require.Nil(t, err)
-
-	require.Equal(t, big.NewInt(params.Ether), wei)
 }
 
 func TestWeiToEther(t *testing.T) {

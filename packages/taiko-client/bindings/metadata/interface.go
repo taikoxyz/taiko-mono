@@ -9,7 +9,6 @@ import (
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
 )
 
-// TaikoProposalMetaData defines all the metadata of a Taiko block.
 type TaikoProposalMetaData interface {
 	Shasta() TaikoProposalMetaDataShasta
 	IsShasta() bool
