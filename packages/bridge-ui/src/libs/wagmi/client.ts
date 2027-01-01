@@ -1,6 +1,6 @@
 import { injected, walletConnect } from '@wagmi/connectors';
 import { createConfig, getPublicClient, http, reconnect } from '@wagmi/core';
-import type { Chain } from 'viem';
+import { type Chain, withRetry, withTimeout } from 'viem';
 
 import { PUBLIC_WALLETCONNECT_PROJECT_ID } from '$env/static/public';
 import { chains } from '$libs/chain';
@@ -38,6 +38,14 @@ export const config = createConfig({
   connectors: [walletConnect({ projectId, showQrModal: false }), injected()],
   transports: createTransports(chains),
 });
+
+// wagmi waits without a limit for a browser wallet that does not answer on page load. Until the reconnection
+// settles no other wallet can connect, and a late answer replaces the wallet that the user picked meanwhile
+for (const connector of config.connectors) {
+  if (connector.type !== injected.type) continue;
+  const isAuthorized = connector.isAuthorized.bind(connector);
+  connector.isAuthorized = () => withRetry(() => withTimeout(isAuthorized, { timeout: 100 })).catch(() => false);
+}
 
 // Export the reconnection promise so watcher can wait for it
 export const reconnectionPromise = reconnect(config);

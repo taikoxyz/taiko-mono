@@ -55,6 +55,7 @@ export const http = vi.fn();
 export const createConfig = vi.fn(() => {
   return {
     chains: mockChains,
+    connectors: [],
   };
 });
 

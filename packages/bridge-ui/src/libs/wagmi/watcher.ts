@@ -16,8 +16,9 @@ const log = getLogger('wagmi:watcher');
 let isWatching = false;
 let unWatchAccount: (() => void) | undefined;
 /**
- * Bumped by stopWatching, so that a startWatching still waiting for the wallet reconnection
- * does not publish an account for a layout that is gone.
+ * Bumped by stopWatching. startWatching awaits the wallet reconnection before it installs
+ * its subscription, and a layout torn down during that wait used to find nothing to
+ * unwatch - then the await returned and installed a subscription nothing would ever remove.
  */
 let watchGeneration = 0;
 
@@ -91,16 +92,9 @@ export async function startWatching() {
   checkForPausedContracts();
 
   if (!isWatching) {
-    isWatching = true;
     const generation = watchGeneration;
-    const handled = accountChangeGeneration;
-
-    // Subscribe before the reconnection settles. A wallet that does not answer on page load keeps
-    // it pending for good, and an account connected by hand must still reach the app
-    unWatchAccount = watchAccount(config, {
-      onChange: handleAccountChange,
-    });
-
+    // Wait for wagmi reconnection to complete before checking initial state
+    // This ensures we get the correct connection status
     try {
       await reconnectionPromise;
     } catch (error) {
@@ -109,10 +103,8 @@ export async function startWatching() {
 
     // The layout that asked for this is gone; whoever mounts next starts its own
     if (generation !== watchGeneration) return;
-    // The subscription already delivered this state
-    if (handled !== accountChangeGeneration) return;
 
-    // The reconnection settled before the subscription, so read the state it left
+    // Get initial account state and sync it immediately
     const initialAccount = getAccount(config);
     log('Initial account state', initialAccount);
     account.set(initialAccount);
@@ -120,11 +112,21 @@ export async function startWatching() {
     // Handle initial account state if connected
     if (initialAccount.isConnected) {
       await handleAccountChange(initialAccount);
+      if (generation !== watchGeneration) return;
     }
+
+    // Set up watcher for future changes
+    unWatchAccount = watchAccount(config, {
+      onChange: handleAccountChange,
+    });
+
+    isWatching = true;
   }
 }
 
 export function stopWatching() {
+  // A layout can tear down before startWatching has awaited its way to the assignment,
+  // which threw on a call that only means "there is nothing to unwatch"
   unWatchAccount?.();
   unWatchAccount = undefined;
   isWatching = false;
