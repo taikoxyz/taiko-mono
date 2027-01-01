@@ -34,11 +34,10 @@ pnpm compile:l2
 pnpm layout:l2
 ```
 
-To compile and generate the storage layout for both layers:
+To compile every profile:
 
 ```bash
 pnpm compile
-pnpm layout
 ```
 
 ## Contract Size Checks
@@ -68,37 +67,16 @@ pnpm test
 
 ### Generating a Dummy Genesis Block
 
-To generate dummy data for the L2 genesis block, create a configuration file at `./test/genesis/data/genesis_config.js` with the following content:
-
-```javascript
-module.exports = {
-  contractOwner: "0xDf08F82De32B8d460adbE8D72043E3a7e25A3B39",
-  chainId: 167,
-  seedAccounts: [
-    { "0xDf08F82De32B8d460adbE8D72043E3a7e25A3B39": 1024 },
-    { "0x79fcdef22feed20eddacbb2587640e45491b757f": 1024 },
-  ],
-  l1ChainId: 31337,
-  ownerSecurityCouncil: "0xDf08F82De32B8d460adbE8D72043E3a7e25A3B39",
-  ownerTimelockController: "0xDf08F82De32B8d460adbE8D72043E3a7e25A3B39",
-  param1559: {
-    gasExcess: 1,
-  },
-  predeployERC20: true,
-};
-```
-
-Then compile the L2 contracts and generate the genesis block:
+To compile the contracts and generate dummy data for the L2 genesis block from `./test/genesis/data/genesis_config.js` (or from the file that `GENESIS_CONFIG` names):
 
 ```bash
-pnpm compile:l2
 pnpm genesis:gen
 ```
 
 This generates the following JSON files in `./test/genesis/data/`:
 
-- `l2_genesis_alloc.json`: Contains the `alloc` field for the L2 genesis block. Use this in a `geth` or `taiko-geth` genesis block following [this guide](https://geth.ethereum.org/docs/fundamentals/private-network#creating-genesis-block).
-- `l2_genesis_storage_layout.json`: Displays the storage layout of the pre-deployed contracts.
+- `genesis_alloc.json`: Contains the `alloc` field for the L2 genesis block. Use this in a `geth` or `taiko-geth` genesis block following [this guide](https://geth.ethereum.org/docs/fundamentals/private-network#creating-genesis-block).
+- `genesis_storage_layout.json`: Displays the storage layout of the pre-deployed contracts.
 
 To validate the genesis data:
 
@@ -106,16 +84,16 @@ To validate the genesis data:
 pnpm genesis:test
 ```
 
-This runs tests using Docker and `taiko-geth` to simulate the L2 genesis block deployment, and generates a `genesis.json` file in `./test/genesis/data/`.
+This runs tests using Docker and `geth` to simulate the L2 genesis block deployment, and generates a `genesis.json` file in `./test/genesis/data/`.
 
 ### Generating an Actual Genesis Block
 
-To generate the actual L2 genesis block, create a `genesis.json` file based on `l2_genesis_alloc.json`, following [this guide](https://geth.ethereum.org/docs/fundamentals/private-network#creating-genesis-block).
+To generate the actual L2 genesis block, create a `genesis.json` file based on `genesis_alloc.json`, following [this guide](https://geth.ethereum.org/docs/fundamentals/private-network#creating-genesis-block).
 
 Next, initialize `taiko-geth` with the generated `genesis.json`:
 
 ```bash
-geth --datadir ~/taiko-l2-network/node init test/layer2/genesis/data/genesis.json
+geth --datadir ~/taiko-l2-network/node init test/genesis/data/genesis.json
 geth --datadir ~/taiko-l2-network/node --networkid 167 --http --http.addr 127.0.0.1 --http.port 8552 --http.corsdomain "*"
 ```
 
@@ -147,7 +125,7 @@ Make sure you have sufficient ether for transactions, then deploy the contracts:
 pnpm test:deploy:l1
 ```
 
-This command runs the deployment script located at `script/deploy_protocol_on_l1.sh`, assuming L1 is accessible at `http://localhost:8545`.
+This command runs the deployment script located at `script/layer1/core/deploy_protocol_on_l1.sh`, assuming L1 is accessible at `http://localhost:8545`.
 
 ## Style Guide
 
