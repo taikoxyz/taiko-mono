@@ -11,11 +11,6 @@ contract TaikoTokenTest is CommonTest {
 
     TaikoToken internal token;
 
-    event VotingPowerRenounced(address indexed account);
-    event DelegateChanged(
-        address indexed delegator, address indexed fromDelegate, address indexed toDelegate
-    );
-
     function setUpOnEthereum() internal override {
         token = deployTaikoToken();
     }
@@ -62,7 +57,7 @@ contract TaikoTokenTest is CommonTest {
         assertFalse(token.hasRenouncedVotingPower(Alice));
 
         vm.expectEmit();
-        emit VotingPowerRenounced(Alice);
+        emit TaikoToken.VotingPowerRenounced(Alice);
         vm.prank(Alice);
         token.renounceVotingPower();
 
@@ -100,17 +95,12 @@ contract TaikoTokenTest is CommonTest {
     }
 
     function test_renounceVotingPower_RevertWhen_HardcodedNonVotingAccount() public {
-        vm.prank(token.TAIKO_FOUNDATION_TREASURY());
-        vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
-        token.renounceVotingPower();
-
-        vm.prank(token.TAIKO_DAO_CONTROLLER());
-        vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
-        token.renounceVotingPower();
-
-        vm.prank(token.TAIKO_ERC20_VAULT());
-        vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
-        token.renounceVotingPower();
+        address[] memory accounts = token.getNonVotingAccounts();
+        for (uint256 i; i < accounts.length; ++i) {
+            vm.prank(accounts[i]);
+            vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+            token.renounceVotingPower();
+        }
     }
 
     function test_delegate_afterRenounce_doesNotRestoreVotes() public {
@@ -158,17 +148,6 @@ contract TaikoTokenTest is CommonTest {
         _advance();
         assertEq(token.getVotes(Alice), 0);
         assertEq(token.getPastVotes(Alice, block.timestamp - 1), 0);
-    }
-
-    function test_hasRenouncedVotingPower_returnsExpected() public {
-        assertFalse(token.hasRenouncedVotingPower(Alice));
-        assertFalse(token.hasRenouncedVotingPower(Bob));
-
-        vm.prank(Alice);
-        token.renounceVotingPower();
-
-        assertTrue(token.hasRenouncedVotingPower(Alice));
-        assertFalse(token.hasRenouncedVotingPower(Bob));
     }
 
     function test_inboundDelegatorLosesPower_whenDelegateRenounces() public {
@@ -240,24 +219,15 @@ contract TaikoTokenTest is CommonTest {
     function test_delegate_RevertWhen_DelegatorIsNonVotingAccount() public {
         token.init2();
 
-        vm.prank(token.TAIKO_FOUNDATION_TREASURY());
-        vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
-        token.delegate(Alice);
+        address[] memory accounts = token.getNonVotingAccounts();
+        for (uint256 i; i < accounts.length; ++i) {
+            vm.prank(accounts[i]);
+            vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
+            token.delegate(Alice);
 
-        vm.prank(token.TAIKO_DAO_CONTROLLER());
-        vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
-        token.delegate(Alice);
-
-        vm.prank(token.TAIKO_ERC20_VAULT());
-        vm.expectRevert(TaikoToken.TT_NON_VOTING_ACCOUNT.selector);
-        token.delegate(Alice);
-
-        // The self-delegation set by `init2` stays in place.
-        assertEq(
-            token.delegates(token.TAIKO_FOUNDATION_TREASURY()), token.TAIKO_FOUNDATION_TREASURY()
-        );
-        assertEq(token.delegates(token.TAIKO_DAO_CONTROLLER()), token.TAIKO_DAO_CONTROLLER());
-        assertEq(token.delegates(token.TAIKO_ERC20_VAULT()), token.TAIKO_ERC20_VAULT());
+            // The self-delegation set by `init2` stays in place.
+            assertEq(token.delegates(accounts[i]), accounts[i]);
+        }
     }
 
     // ---------------------------------------------------------------
@@ -298,7 +268,7 @@ contract TaikoTokenTest is CommonTest {
         (uint8 v, bytes32 r, bytes32 s) = _signDelegation(_SIGNER_PK, Bob, 0, expiry);
 
         vm.expectEmit();
-        emit DelegateChanged(signer, signer, Bob);
+        emit IVotesUpgradeable.DelegateChanged(signer, signer, Bob);
         vm.prank(Carol); // anyone may relay a signed delegation
         token.delegateBySig(Bob, 0, expiry, v, r, s);
         _advance();

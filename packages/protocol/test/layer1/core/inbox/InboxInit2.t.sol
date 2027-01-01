@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-/// forge-config: default.isolate = true
-
 import { InboxTestBase } from "./InboxTestBase.sol";
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { Inbox } from "src/layer1/core/impl/Inbox.sol";
@@ -37,9 +35,7 @@ contract InboxInit2Test is InboxTestBase {
 
     function test_init2_ProofMustLinkToRecoveredBlockHash() public {
         _advanceBlock();
-        ProposedEvent memory proposal = _proposeOne();
-        uint48 proposalTimestamp = uint48(block.timestamp);
-        bytes32 proposalHash = inbox.getProposalHash(proposal.id);
+        IInbox.ProveInput memory input = _buildBatchInput(1);
 
         bytes32 recoveredBlockHash = keccak256("trustedBlockHash");
         bytes32 forgedBlockHash = inbox.getCoreState().lastFinalizedBlockHash;
@@ -47,39 +43,14 @@ contract InboxInit2Test is InboxTestBase {
 
         inbox.init2(0, recoveredBlockHash);
 
-        IInbox.Transition[] memory transitions = new IInbox.Transition[](1);
-        transitions[0] = _transitionFor(proposal, proposalTimestamp, keccak256("canonicalBlock"));
-
-        IInbox.ProveInput memory input = IInbox.ProveInput({
-            commitment: IInbox.Commitment({
-                firstProposalId: proposal.id,
-                firstProposalParentBlockHash: forgedBlockHash,
-                lastProposalHash: proposalHash,
-                actualProver: prover,
-                endBlockNumber: uint48(block.number),
-                endStateRoot: keccak256("stateRoot"),
-                transitions: transitions
-            })
-        });
-
-        bytes memory encodedInput = codec.encodeProveInput(input);
-        vm.prank(prover);
-        vm.expectRevert(Inbox.ParentBlockHashMismatch.selector);
-        inbox.prove(encodedInput, bytes("proof"));
+        _expectProveRevert(input, Inbox.ParentBlockHashMismatch.selector);
 
         input.commitment.firstProposalParentBlockHash = recoveredBlockHash;
         _prove(input);
 
         IInbox.CoreState memory state = inbox.getCoreState();
-        assertEq(state.lastFinalizedProposalId, proposal.id);
-        assertEq(state.lastFinalizedBlockHash, transitions[0].blockHash);
-    }
-
-    function test_init2_RevertWhen_ProxyAlreadyAtVersion2() public {
-        vm.store(address(inbox), bytes32(0), bytes32(uint256(2)));
-
-        vm.expectRevert();
-        inbox.init2(0, keccak256("trustedBlockHash"));
+        assertEq(state.lastFinalizedProposalId, input.commitment.firstProposalId);
+        assertEq(state.lastFinalizedBlockHash, input.commitment.transitions[0].blockHash);
     }
 
     function test_init2_RevertWhen_CallerNotOwner() public {

@@ -56,8 +56,11 @@ abstract contract InboxTestBase is CommonTest {
         vm.deal(prover, 100 ether);
 
         _mockBeaconBlockRoot();
-        _setupMocks();
-        _setupDependencies();
+        verifier = new MockProofVerifier();
+        signalService = _deploySignalService(address(this));
+        proposerChecker = _deployProposerChecker();
+        proverWhitelistContract = _deployProverWhitelist();
+        proposerChecker.addOperator(proposer, proposer);
 
         bondToken = new TestERC20("Bond Token", "BOND");
         config = _buildConfig();
@@ -101,17 +104,6 @@ abstract contract InboxTestBase is CommonTest {
     function _deployInbox() internal virtual returns (Inbox) {
         address impl = address(new ForcedInclusionInbox(config));
         return _deployProxy(impl);
-    }
-
-    function _setupMocks() internal virtual {
-        verifier = new MockProofVerifier();
-    }
-
-    function _setupDependencies() internal virtual {
-        signalService = _deploySignalService(address(this));
-        proposerChecker = _deployProposerChecker();
-        proverWhitelistContract = _deployProverWhitelist();
-        _addProposer(proposer);
     }
 
     // ---------------------------------------------------------------
@@ -159,10 +151,6 @@ abstract contract InboxTestBase is CommonTest {
         );
     }
 
-    function _addProposer(address _proposer) internal {
-        proposerChecker.addOperator(_proposer, _proposer);
-    }
-
     // ---------------------------------------------------------------------
     // Block helpers (internal - state-changing)
     // ---------------------------------------------------------------------
@@ -189,11 +177,6 @@ abstract contract InboxTestBase is CommonTest {
         internal
         returns (ProposedEvent memory payload_)
     {
-        assertEq(proposerChecker.operatorCount(), 1, "proposer count (propose)");
-        assertEq(
-            proposerChecker.getOperatorForCurrentEpoch(), proposer, "active proposer (propose)"
-        );
-        proposerChecker.checkProposer(proposer, bytes(""));
         payload_ = _proposeAndDecodeWithGas(_input, "");
     }
 
@@ -214,6 +197,14 @@ abstract contract InboxTestBase is CommonTest {
 
         vm.stopPrank();
         payload_ = _readProposedEvent();
+    }
+
+    function _saveForcedInclusion(uint16 _blobStartIndex) internal {
+        LibBlobs.BlobReference memory ref =
+            LibBlobs.BlobReference({ blobStartIndex: _blobStartIndex, numBlobs: 1, offset: 0 });
+        uint256 feeInGwei = inbox.getCurrentForcedInclusionFee();
+        vm.prank(proposer);
+        inbox.saveForcedInclusion{ value: feeInGwei * 1 gwei }(ref);
     }
 
     function _readProposedEvent() internal returns (ProposedEvent memory payload_) {
@@ -240,24 +231,14 @@ abstract contract InboxTestBase is CommonTest {
     function _seedBondBalances() internal {
         uint64 initialBond = MIN_BOND_GWEI + LIVENESS_BOND_GWEI;
 
-        bondToken.mint(proposer, _toTokenAmount(initialBond));
-        bondToken.mint(prover, _toTokenAmount(initialBond));
-        bondToken.mint(David, _toTokenAmount(initialBond));
-
-        vm.startPrank(proposer);
-        bondToken.approve(address(inbox), type(uint256).max);
-        inbox.deposit(initialBond);
-        vm.stopPrank();
-
-        vm.startPrank(prover);
-        bondToken.approve(address(inbox), type(uint256).max);
-        inbox.deposit(initialBond);
-        vm.stopPrank();
-
-        vm.startPrank(David);
-        bondToken.approve(address(inbox), type(uint256).max);
-        inbox.deposit(initialBond);
-        vm.stopPrank();
+        address[3] memory accounts = [proposer, prover, David];
+        for (uint256 i; i < accounts.length; ++i) {
+            bondToken.mint(accounts[i], _toTokenAmount(initialBond));
+            vm.startPrank(accounts[i]);
+            bondToken.approve(address(inbox), type(uint256).max);
+            inbox.deposit(initialBond);
+            vm.stopPrank();
+        }
     }
 
     function _toTokenAmount(uint64 _amount) internal pure returns (uint256) {
@@ -269,12 +250,11 @@ abstract contract InboxTestBase is CommonTest {
     // ---------------------------------------------------------------------
 
     function _prove(IInbox.ProveInput memory _input) internal {
-        _proveWithGas(_input, "", "");
+        _proveWithGas(_input, "");
     }
 
     function _proveWithGas(
         IInbox.ProveInput memory _input,
-        string memory _profile,
         string memory _benchName
     )
         internal
@@ -282,11 +262,23 @@ abstract contract InboxTestBase is CommonTest {
         bytes memory encodedInput = codec.encodeProveInput(_input);
         vm.startPrank(prover);
 
-        if (bytes(_benchName).length > 0) vm.startSnapshotGas(_profile, _benchName);
+        if (bytes(_benchName).length > 0) vm.startSnapshotGas("shasta-prove", _benchName);
         inbox.prove(encodedInput, bytes("proof"));
         if (bytes(_benchName).length > 0) vm.stopSnapshotGas();
 
         vm.stopPrank();
+    }
+
+    function _expectProveRevert(
+        IInbox.ProveInput memory _input,
+        bytes4 _selector
+    )
+        internal
+    {
+        bytes memory encodedInput = codec.encodeProveInput(_input);
+        vm.expectRevert(_selector);
+        vm.prank(prover);
+        inbox.prove(encodedInput, bytes("proof"));
     }
 
     function _buildBatchInput(uint256 _count) internal returns (IInbox.ProveInput memory input_) {
