@@ -27,6 +27,8 @@ type forkingNode struct {
 	*chain
 	events map[string][]uint64
 	failAt uint64
+	// next is the chain from the next log request on.
+	next *chain
 }
 
 func (n *forkingNode) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
@@ -42,6 +44,10 @@ func (n *forkingNode) BlockNumber(context.Context) (uint64, error) {
 }
 
 func (n *forkingNode) FilterLogs(ctx context.Context, query ethereum.FilterQuery) ([]types.Log, error) {
+	if n.next != nil {
+		n.chain, n.next = n.next, nil
+	}
+
 	event := encoding.BridgeABI.Events[relayer.EventNameMessageProcessed]
 	message := bridge.IBridgeMessage{DestChainId: mock.MockChainID.Uint64(), Value: new(big.Int)}
 
@@ -86,8 +92,8 @@ func (b *processedLogs) FilterMessageProcessed(
 }
 
 func TestFilterScansTheBlocksThatReplacedScannedOnes(t *testing.T) {
-	a := func(head uint64) *chain { return &chain{head: head, fork: "a"} }
-	b := func(head uint64) *chain { return &chain{head: head, fork: "b"} }
+	a := func(head uint64) *chain { return &chain{head: head, fork: "a", finalized: min(head, 100)} }
+	b := func(head uint64) *chain { return &chain{head: head, fork: "b", finalized: min(head, 100)} }
 
 	// Both forks have the blocks up to 100.
 	events := map[string][]uint64{"a": {90, 130}, "b": {90, 110, 150}}
@@ -98,6 +104,8 @@ func TestFilterScansTheBlocksThatReplacedScannedOnes(t *testing.T) {
 		failAt  uint64
 		// lagging answers the first scan after a restart.
 		lagging *chain
+		// next replaces the chain between the header and the logs of the scan.
+		next *chain
 	}
 
 	tests := []struct {
@@ -131,6 +139,11 @@ func TestFilterScansTheBlocksThatReplacedScannedOnes(t *testing.T) {
 			[]step{{chain: a(140)}, {chain: a(140), restart: true, lagging: a(120)}, {chain: b(150)}},
 			[]uint64{90, 110, 130, 150},
 		},
+		{
+			"a fork switch during a scan, and a restart before the next one",
+			[]step{{chain: a(140)}, {chain: a(160), next: b(160)}, {chain: b(161), restart: true}},
+			[]uint64{90, 110, 130, 150},
+		},
 		{"a node that is behind", []step{{chain: a(140)}, {chain: a(120)}, {chain: a(140)}}, []uint64{90, 130}},
 	}
 
@@ -158,7 +171,7 @@ func TestFilterScansTheBlocksThatReplacedScannedOnes(t *testing.T) {
 					svc.bridge = &processedLogs{svc.bridge, filterer}
 				}
 
-				node.chain, node.failAt = s.chain, s.failAt
+				node.chain, node.failAt, node.next = s.chain, s.failAt, s.next
 
 				if n == 0 || s.restart {
 					require.NoError(t, svc.setInitialIndexingBlockByMode(Sync, svc.srcChainId))

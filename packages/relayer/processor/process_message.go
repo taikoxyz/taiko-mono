@@ -193,8 +193,12 @@ func (p *Processor) processMessage(
 	}
 
 	_, err = p.sendProcessMessageCall(ctx, msgBody.ID, msgBody.Event, encodedSignalProof)
+	if errors.Is(err, errMessageNotReceived) || revertData(err) == signalNotReceived {
+		err = p.checkSourceBlock(ctx, msgBody.Event.Raw.TxHash, receipt, err)
+	}
+
 	if err != nil {
-		return false, msgBody.TimesRetried, p.checkSourceBlock(ctx, msgBody.Event.Raw.TxHash, receipt, err)
+		return false, msgBody.TimesRetried, err
 	}
 
 	messageStatus, err := p.destBridge.MessageStatus(&bind.CallOpts{
@@ -228,8 +232,8 @@ func (p *Processor) processMessage(
 	return false, msgBody.TimesRetried, nil
 }
 
-// checkSourceBlock returns the error of a claim, and asks for a retry if the source transaction
-// is not known to be in the block that the claim was proven for.
+// checkSourceBlock returns the error of a claim whose proof failed, and asks for a retry if the source
+// transaction is not known to be in the block that the claim was proven for.
 func (p *Processor) checkSourceBlock(
 	ctx context.Context,
 	txHash common.Hash,

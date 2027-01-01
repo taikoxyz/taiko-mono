@@ -57,7 +57,7 @@ func (i *Indexer) resumeAfterReplacedScans(head *types.Header) error {
 	}
 
 	// The chain went back to before the first scan.
-	start, err := i.syncStart(i.srcChainId.Uint64(), i.scans[0].number)
+	start, err := i.syncStart(i.srcChainId.Uint64())
 	if err != nil {
 		return err
 	}

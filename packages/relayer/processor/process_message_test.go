@@ -1091,6 +1091,47 @@ func TestProcessMessageRetriesAClaimWhoseTransactionMovedMeanwhile(t *testing.T)
 	}
 }
 
+// unreceived is a bridge that does not accept the proof of any message.
+type unreceived struct {
+	mock.Bridge
+}
+
+func (b *unreceived) IsMessageReceived(*bind.CallOpts, bridge.IBridgeMessage, []byte) (bool, error) {
+	return false, nil
+}
+
+func TestProcessMessageRetriesAMovedTransactionOnlyIfTheProofFailed(t *testing.T) {
+	for name, tt := range map[string]struct {
+		destBridge relayer.Bridge
+		want       error
+		retry      bool
+	}{
+		"the bridge rejects the proof": {&unreceived{}, errMessageNotReceived, true},
+		"the message has no fee":       {&mock.Bridge{}, errImpossible, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newTestProcessor(true)
+			source := &movingTransaction{receipt: &types.Receipt{BlockNumber: big.NewInt(9)}}
+			messages := &recordingQueue{}
+			p.srcEthClient, p.destBridge, p.queue = source, tt.destBridge, messages
+			p.eventRepo = &mock.EventRepository{CheckpointSyncedEventByBlockNumberOrGreaterFunc: func(
+				_ context.Context, _, _, block uint64,
+			) (*relayer.Event, error) {
+				source.receipt = nil
+				return &relayer.Event{BlockID: block}, nil
+			}}
+
+			msg := queuedCopy(t, newProcessMessageEvent(0))
+			requeue, retried, err := p.processMessage(t.Context(), msg)
+			require.ErrorIs(t, err, tt.want)
+
+			p.handleProcessMessageResult(t.Context(), msg, requeue, retried, err)
+			assert.Equal(t, tt.retry, messages.publishedQueue != "")
+			assert.Equal(t, tt.retry, messages.nacked == 0)
+		})
+	}
+}
+
 func TestProcessMessageAcksAClaimAboveTheFullQuota(t *testing.T) {
 	p := newTestProcessor(false)
 	p.destQuotaManager = &stubQuotaManager{

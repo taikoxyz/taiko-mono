@@ -5,7 +5,9 @@ import (
 	"log/slog"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/pkg/errors"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 )
@@ -18,15 +20,12 @@ func (i *Indexer) setInitialIndexingBlockByMode(
 ) error {
 	var (
 		startingBlock uint64
-		head          *types.Header
 		err           error
 	)
 
 	switch mode {
 	case Sync:
-		if head, err = i.sourceHeader(nil); err == nil {
-			startingBlock, err = i.syncStart(chainID.Uint64(), head.Number.Uint64())
-		}
+		startingBlock, err = i.syncStart(chainID.Uint64())
 	case Resync:
 		startingBlock, err = i.getShastaGenesisBlockHeight()
 	default:
@@ -40,9 +39,24 @@ func (i *Indexer) setInitialIndexingBlockByMode(
 	return i.scanAfter(startingBlock)
 }
 
-// syncStart returns the block to resume after, given the newest block that can be indexed already.
-func (i *Indexer) syncStart(chainID, maxBlockID uint64) (uint64, error) {
-	latest, err := i.latestCanonicalBlock(chainID, maxBlockID)
+// syncStart returns the block to resume after. Only an event in a finalized block proves that the
+// blocks below it were scanned: the indexer may have scanned those below a later one on another fork.
+func (i *Indexer) syncStart(chainID uint64) (uint64, error) {
+	limit, err := i.sourceHeader(big.NewInt(rpc.FinalizedBlockNumber.Int64()))
+
+	// A young chain has no finalized block. Some nodes answer that with an error.
+	var answer rpc.Error
+	if errors.Is(err, ethereum.NotFound) || errors.As(err, &answer) {
+		slog.Warn("no finalized block, using the head instead", "chainID", chainID, "error", err)
+
+		limit, err = i.sourceHeader(nil)
+	}
+
+	if err != nil {
+		return 0, err
+	}
+
+	latest, err := i.latestCanonicalBlock(chainID, limit.Number.Uint64())
 	if err != nil {
 		return 0, err
 	}

@@ -3,6 +3,7 @@ package indexer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
@@ -111,16 +113,26 @@ func (r *storedEvents) HasEventInBlock(
 	}), nil
 }
 
-// chain is a source chain that has the blocks 0 to head and no others.
+// chain is a source chain that has the blocks 0 to head and no others. It has no finalized block if
+// finalized is 0.
 type chain struct {
 	mockEthClientWithBlocks
-	head uint64
-	fork string
+	head      uint64
+	fork      string
+	finalized uint64
 }
 
 func (c *chain) HeaderByNumber(_ context.Context, number *big.Int) (*types.Header, error) {
 	if number == nil {
 		number = new(big.Int).SetUint64(c.head)
+	}
+
+	if number.IsInt64() && number.Int64() == rpc.FinalizedBlockNumber.Int64() {
+		if c.finalized == 0 {
+			return nil, ethereum.NotFound
+		}
+
+		number = new(big.Int).SetUint64(c.finalized)
 	}
 
 	if number.Uint64() > c.head {
@@ -196,6 +208,7 @@ func TestSyncResumesAtTheNewestBlockThatTheChainStillHas(t *testing.T) {
 		want    uint64
 	}{
 		{"no rewind", old, []uint64{90, 150}, 0, 149},
+		{"a finalized block", &chain{head: 1000, fork: "old", finalized: 160}, []uint64{90, 150, 900}, 0, 149},
 		{"a node that is only behind", behind, []uint64{90, 150, 900}, 0, 149},
 		{"a node that is behind on another fork", rewound, []uint64{90, 140, 150}, 0, 89},
 		{"a rewind to below the indexed blocks", rewound, []uint64{90, 150, 900}, 0, 89},
@@ -222,6 +235,34 @@ func TestSyncResumesAtTheNewestBlockThatTheChainStillHas(t *testing.T) {
 			assert.Equal(t, len(tt.indexed), repo.SavedCount())
 		})
 	}
+}
+
+// noFinalizedBlock is a chain that answers every request for the finalized block with an error.
+type noFinalizedBlock struct {
+	*chain
+	err error
+}
+
+func (c *noFinalizedBlock) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
+	if number != nil && number.Sign() < 0 {
+		return nil, c.err
+	}
+
+	return c.chain.HeaderByNumber(ctx, number)
+}
+
+type rpcAnswer struct{ error }
+
+func (rpcAnswer) ErrorCode() int { return -32000 }
+
+func TestSyncUsesTheHeadOnlyIfTheNodeHasNoFinalizedBlock(t *testing.T) {
+	svc, _ := newTestService(Sync, FilterAndSubscribe)
+
+	svc.srcEthClient = &noFinalizedBlock{&chain{head: 50}, rpcAnswer{errors.New("finalized block not found")}}
+	require.NoError(t, svc.setInitialIndexingBlockByMode(Sync, svc.srcChainId))
+
+	svc.srcEthClient = &noFinalizedBlock{&chain{head: 50}, context.DeadlineExceeded}
+	require.ErrorIs(t, svc.setInitialIndexingBlockByMode(Sync, svc.srcChainId), context.DeadlineExceeded)
 }
 
 // The chain can leave a block and come back to it, and the replay can fail to save an event.
