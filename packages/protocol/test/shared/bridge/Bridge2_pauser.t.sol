@@ -1,61 +1,51 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import "../CommonTest.sol";
-import "src/shared/common/EssentialContract.sol";
+import "./TestBridge2Base.sol";
 
-contract TestBridgePauser is CommonTest {
-    SignalService internal eSignalService;
-
-    function setUpOnEthereum() internal override {
-        eSignalService = deploySignalServiceWithoutProof(
-            address(this), address(uint160(uint256(keccak256("REMOTE_SIGNAL_SERVICE_E")))), deployer
-        );
+contract TestBridgePauser is TestBridge2Base {
+    function getPauser() internal view override returns (address) {
+        return Alice;
     }
 
     function test_bridge_pause_byDesignatedPauser() public {
-        Bridge bridge = _deployBridgeWithPauser(Alice);
+        vm.prank(Alice);
+        eBridge.pause();
+        assertTrue(eBridge.paused());
 
         vm.prank(Alice);
-        bridge.pause();
-        assertTrue(bridge.paused());
-
-        vm.prank(Alice);
-        bridge.unpause();
-        assertFalse(bridge.paused());
+        eBridge.unpause();
+        assertFalse(eBridge.paused());
     }
 
     function test_bridge_pause_byOwner_stillWorks() public {
-        Bridge bridge = _deployBridgeWithPauser(Alice);
+        vm.prank(deployer);
+        eBridge.pause();
+        assertTrue(eBridge.paused());
 
         vm.prank(deployer);
-        bridge.pause();
-        assertTrue(bridge.paused());
-
-        vm.prank(deployer);
-        bridge.unpause();
-        assertFalse(bridge.paused());
+        eBridge.unpause();
+        assertFalse(eBridge.paused());
     }
 
     function test_bridge_pause_RevertWhen_notOwnerOrPauser() public {
-        Bridge bridge = _deployBridgeWithPauser(Alice);
-
         vm.prank(Bob);
         vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
-        bridge.pause();
+        eBridge.pause();
     }
 
     function test_bridge_pause_RevertWhen_zeroPauser_nonOwner() public {
-        Bridge bridge = _deployBridgeWithPauser(address(0));
+        Bridge impl =
+            new Bridge(address(resolver), address(eSignalService), address(0), address(0), true);
+        vm.prank(deployer);
+        eBridge.upgradeTo(address(impl));
 
         vm.prank(Alice);
         vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
-        bridge.pause();
+        eBridge.pause();
     }
 
     function test_bridge_pause_blocksMessageProcessing() public {
-        Bridge bridge = _deployBridgeWithPauser(Alice);
-
         // A message whose fields satisfy the modifiers guarding each entry point, so that
         // execution reaches the `whenNotPaused` check instead of reverting earlier.
         IBridge.Message memory message;
@@ -66,27 +56,17 @@ contract TestBridgePauser is CommonTest {
         message.destChainId = taikoChainId;
 
         vm.prank(Alice);
-        bridge.pause();
-        assertTrue(bridge.paused());
+        eBridge.pause();
+        assertTrue(eBridge.paused());
 
         // While paused, the Bridge must reject sending, processing and recalling messages.
         vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-        bridge.sendMessage(message);
+        eBridge.sendMessage(message);
 
         vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-        bridge.processMessage(message, "");
+        eBridge.processMessage(message, "");
 
         vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-        bridge.recallMessage(message, "");
-    }
-
-    function _deployBridgeWithPauser(address pauser) private returns (Bridge) {
-        Bridge impl =
-            new Bridge(address(resolver), address(eSignalService), address(0), pauser, true);
-        return Bridge(
-            payable(address(
-                    new ERC1967Proxy(address(impl), abi.encodeCall(Bridge.init, (deployer)))
-                ))
-        );
+        eBridge.recallMessage(message, "");
     }
 }

@@ -31,7 +31,7 @@ contract TestLibAddress is CommonTest {
 
         assertEq(success, true);
 
-        // No input argument so it will fall to the fallback.
+        // 10 is not a valid bytes4 argument, so decoding it reverts.
         bytes memory wrongfunctionCalldata =
             abi.encodeWithSelector(IERC165Upgradeable.supportsInterface.selector, 10);
         success = bridge.sendEther(address(calledContract), 0, 230_000, wrongfunctionCalldata);

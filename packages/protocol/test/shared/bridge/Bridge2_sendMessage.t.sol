@@ -55,6 +55,7 @@ contract TestBridge2_sendMessage is TestBridge2Base {
         assertEq(m.srcOwner, Alice); // Not Carol
         assertEq(m.srcChainId, ethereumChainId);
         assertEq(mhash, eBridge.hashMessage(m));
+        assertTrue(eBridge.isMessageSent(m));
 
         m.id = 0;
         m.from = address(0);
@@ -83,7 +84,6 @@ contract TestBridge2_sendMessage is TestBridge2Base {
         eBridge.sendMessage(message);
 
         uint32 minGasLimit = eBridge.getMessageMinGasLimit(message.data.length);
-        console2.log("minGasLimit:", minGasLimit);
 
         message.gasLimit = minGasLimit - 1;
         vm.expectRevert(Bridge.B_INVALID_GAS_LIMIT.selector);

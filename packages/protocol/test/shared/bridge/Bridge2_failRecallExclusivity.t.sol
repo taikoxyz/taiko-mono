@@ -1,24 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import { TestBridge2Base } from "./TestBridge2Base.sol";
+import { SwitchableTarget, TestBridge2Base } from "./TestBridge2Base.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
-
-/// @dev A destination whose invocation can be switched between reverting and succeeding.
-contract SwitchableTarget is IMessageInvocable {
-    bool public failing = true;
-
-    function onMessageInvocation(bytes calldata) external payable {
-        require(!failing, "failing");
-    }
-
-    function setFailing(bool _failing) external {
-        failing = _failing;
-    }
-}
 
 /// @dev A recipient meant to be both `to` and `destOwner` of a message. Unarmed it rejects the
 /// invocation; armed it calls back into the bridge with `payload`, records the outcome and then
@@ -44,9 +31,7 @@ contract ReenteringRecipient is IMessageInvocable {
 /// message is either delivered on Taiko or refunded on Ethereum, never both.
 /// @dev Both chains run `SignalService_ReadingRemoteStorage`, so a recall on Ethereum goes through
 /// only if the Taiko bridge really sent the failure signal. The merkle proof and the checkpoint it
-/// is verified against are not exercised. `Bridge2_recallThenRetry.t.sol` drives the failed-then-
-/// recalled lifecycle without that link; this file adds it, and with it the cases that depend on
-/// it: a message that was not failed on Taiko cannot be recalled.
+/// is verified against are not exercised.
 contract TestBridge2_failRecallExclusivity is TestBridge2Base {
     uint256 private constant VALUE = 1 ether;
     uint256 private constant FUZZ_STEPS = 24;
@@ -65,6 +50,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
         vm.deal(address(taikoBridge), 10_000 ether);
 
         target = new SwitchableTarget();
+        target.setToFail(true);
     }
 
     // ---------------------------------------------------------------
@@ -91,7 +77,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
         _assertStatuses(hash, IBridge.Status.RECALLED, IBridge.Status.FAILED);
         assertEq(Bob.balance, VALUE);
 
-        target.setFailing(false);
+        target.setToFail(false);
         _assertSettledOnTaiko(sent, IBridge.Status.FAILED);
         assertEq(address(target).balance, 0);
         assertEq(address(taikoBridge).balance, taikoBalance);
@@ -120,7 +106,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
         assertTrue(_isFailureSignalSent(hash));
 
         // Race window: failed on Taiko, not yet recalled on Ethereum, and the target works again.
-        target.setFailing(false);
+        target.setToFail(false);
         _assertSettledOnTaiko(sent, IBridge.Status.FAILED);
 
         _recall(sent);
@@ -142,7 +128,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
 
         assertTrue(_process(sent, Bob) == IBridge.Status.RETRIABLE);
 
-        target.setFailing(false);
+        target.setToFail(false);
         _retry(sent, Carol, false);
         _assertStatuses(hash, IBridge.Status.NEW, IBridge.Status.DONE);
         assertEq(address(target).balance, VALUE);
@@ -160,7 +146,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
     }
 
     function test_recallMessage_RevertWhen_MessageDeliveredOnFirstAttempt() public {
-        target.setFailing(false);
+        target.setToFail(false);
         (IBridge.Message memory sent, bytes32 hash) = _send(address(target), Bob);
 
         assertTrue(_process(sent, Carol) == IBridge.Status.DONE);
@@ -307,7 +293,7 @@ contract TestBridge2_failRecallExclusivity is TestBridge2Base {
     /// invariants are checked by the caller.
     function _step(IBridge.Message memory _sent, address _actor, uint256 _action) private {
         if (_action == 5) {
-            target.setFailing(!target.failing());
+            target.setToFail(!target.toFail());
             return;
         }
 

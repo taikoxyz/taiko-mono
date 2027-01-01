@@ -11,8 +11,8 @@ import { IPermit2 } from "src/shared/vault/IPermit2.sol";
 
 /// @notice An ERC20 whose fallback silently accepts unknown selectors, which is what WETH9 does.
 /// @dev `permit` therefore neither reverts nor grants anything: the vault's `try` takes its success
-/// branch with the allowance untouched. This is the shape the repo's reverting WETH9 mock cannot
-/// reproduce, and the reason the allowance is checked rather than the call's outcome.
+/// branch with the allowance untouched, which is why the allowance is checked rather than the
+/// call's outcome.
 contract SilentPermitToken is ERC20 {
     constructor() ERC20("Silent", "SLNT") {
         _mint(msg.sender, 100 ether);

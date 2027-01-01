@@ -2,7 +2,24 @@
 pragma solidity ^0.8.24;
 
 import "../CommonTest.sol";
-import "test/shared/bridge/helpers/MessageReceiver_SendingHalfEtherBalance.sol";
+
+/// @dev A destination that accepts message invocations and plain Ether, or rejects both once set to
+/// fail.
+contract SwitchableTarget is IMessageInvocable {
+    bool public toFail;
+
+    function setToFail(bool _toFail) external {
+        toFail = _toFail;
+    }
+
+    function onMessageInvocation(bytes calldata) external payable {
+        require(!toFail, "failed");
+    }
+
+    receive() external payable {
+        require(!toFail, "failed");
+    }
+}
 
 contract TestBridge2Base is CommonTest {
     bytes internal constant FAKE_PROOF = "";

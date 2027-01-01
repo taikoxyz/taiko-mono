@@ -2,7 +2,6 @@
 
 pragma solidity ^0.8.24;
 
-import "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 import "forge-std/src/Script.sol";
@@ -77,24 +76,5 @@ abstract contract DeployCapability is Script {
         DefaultResolver(registerTo).registerAddress(chainId, bytes32(bytes(name)), addr);
         console2.log("> ", name, "@", registerTo);
         console2.log("\t addr : ", addr);
-    }
-
-    function copyRegister(
-        address registerTo,
-        address readFrom,
-        string memory name
-    )
-        internal
-    {
-        if (registerTo == address(0)) revert ADDRESS_NULL();
-        if (readFrom == address(0)) revert ADDRESS_NULL();
-
-        IResolver resolver = IResolver(EssentialContract(readFrom).resolver());
-        register({
-            registerTo: registerTo,
-            name: name,
-            addr: resolver.resolve(uint64(block.chainid), bytes32(bytes(name)), true),
-            chainId: uint64(block.chainid)
-        });
     }
 }

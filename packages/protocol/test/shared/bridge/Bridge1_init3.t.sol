@@ -72,22 +72,16 @@ contract TestBridge1_init3 is TestBridge2Base {
         assertEq(uint8(eBridge.messageStatus(msgHashes[0])), uint8(IBridge.Status.DONE));
     }
 
-    function test_init3_RevertWhen_CalledTwice() public dealEther(Alice) {
-        IBridge.Message memory message = _retriableMessage();
-        bytes32 msgHash = eBridge.hashMessage(message);
-
-        vm.prank(Carol);
-        eBridge.processMessage(message, FAKE_PROOF);
-
+    function test_init3_RevertWhen_CalledTwice() public {
         bytes32[] memory msgHashes = new bytes32[](1);
-        msgHashes[0] = msgHash;
+        msgHashes[0] = keccak256("msgHash");
 
         vm.prank(deployer);
         eBridge.init3(msgHashes);
 
         vm.expectRevert();
         vm.prank(deployer);
-        eBridge.init3(new bytes32[](0));
+        eBridge.init3(msgHashes);
     }
 
     function _retriableMessage() private returns (IBridge.Message memory message_) {

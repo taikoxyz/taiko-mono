@@ -74,15 +74,8 @@ contract TestBridge2_recallMessage is TestBridge2Base {
 
         uint256 totalBalance = getBalanceForAccounts() + address(wallet).balance;
 
-        IBridge.Message memory message;
-        message.srcOwner = address(wallet);
-        message.destOwner = Bob;
-        message.srcChainId = ethereumChainId;
-        message.destChainId = taikoChainId;
-        message.value = 1 ether;
-        message.to = Zachary;
-
-        (, IBridge.Message memory m) = eBridge.sendMessage{ value: 1 ether }(message);
+        (, IBridge.Message memory m) =
+            eBridge.sendMessage{ value: 1 ether }(_l1ToL2Message(address(wallet), 1 ether));
 
         eBridge.recallMessage(m, FAKE_PROOF);
         bytes32 hash = eBridge.hashMessage(m);
@@ -99,16 +92,9 @@ contract TestBridge2_recallMessage is TestBridge2Base {
 
         uint256 totalBalance = getBalanceForAccounts() + address(callableSender).balance;
 
-        IBridge.Message memory message;
-        message.srcOwner = Alice;
-        message.destOwner = Bob;
-        message.destChainId = taikoChainId;
-        message.value = 1 ether;
-        message.srcChainId = ethereumChainId;
-        message.to = Zachary;
-
         vm.prank(address(callableSender));
-        (bytes32 mhash, IBridge.Message memory m) = eBridge.sendMessage{ value: 1 ether }(message);
+        (bytes32 mhash, IBridge.Message memory m) =
+            eBridge.sendMessage{ value: 1 ether }(_l1ToL2Message(Alice, 1 ether));
 
         vm.prank(address(callableSender));
         eBridge.recallMessage(m, FAKE_PROOF);
@@ -122,5 +108,19 @@ contract TestBridge2_recallMessage is TestBridge2Base {
 
         uint256 totalBalance2 = getBalanceForAccounts() + address(callableSender).balance;
         assertEq(totalBalance2, totalBalance);
+    }
+
+    /// @dev A contract sender without ERC-165, such as this test: the value goes to the source
+    /// owner instead of the sender.
+    function test_bridge2_recallMessage_sender_without_recall_interface() public {
+        vm.deal(address(this), 1 ether);
+        (, IBridge.Message memory m) =
+            eBridge.sendMessage{ value: 1 ether }(_l1ToL2Message(Alice, 1 ether));
+        uint256 aliceBalance = Alice.balance;
+
+        eBridge.recallMessage(m, FAKE_PROOF);
+
+        assertEq(Alice.balance, aliceBalance + 1 ether);
+        assertEq(address(this).balance, 0);
     }
 }
