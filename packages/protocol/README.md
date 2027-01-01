@@ -34,7 +34,7 @@ pnpm compile:l2
 pnpm layout:l2
 ```
 
-To compile every profile:
+To compile the shared, L1, L2, and optimized L1 profiles:
 
 ```bash
 pnpm compile
