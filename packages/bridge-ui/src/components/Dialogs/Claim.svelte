@@ -19,7 +19,7 @@
 
   export let bridgeTx: BridgeTransaction;
 
-  async function ensureCorrectChain(action: ClaimAction) {
+  async function ensureCorrectChain(action: ClaimAction): Promise<number> {
     const currentChainId = Number($connectedSourceChain.id);
     const txDestChain = Number(bridgeTx.destChainId);
     const txSrcChain = Number(bridgeTx.srcChainId);
@@ -41,6 +41,8 @@
     if (!isCorrectChain) {
       await switchChain(config, { chainId: expectedChainId });
     }
+
+    return expectedChainId;
   }
 
   export const claim = async (action: ClaimAction, force: boolean = false, skipMessageStatusCheck: boolean = false) => {
@@ -59,13 +61,13 @@
       }
 
       // Step 1: make sure the user is on the correct chain
-      await ensureCorrectChain(action);
+      const chainId = await ensureCorrectChain(action);
 
       // Step 2: Find out the type of bridge: ETHBridge, ERC20Bridge, etc
       const bridge = bridges[bridgeTx.tokenType];
 
       // Step 3: get the user's wallet
-      const wallet = await getConnectedWallet(Number(bridgeTx.destChainId));
+      const wallet = await getConnectedWallet(chainId);
 
       // Step 4: Call claim() method on the bridge
       let txHash: Hash;
