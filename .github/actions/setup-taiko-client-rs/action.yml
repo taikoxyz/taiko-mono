@@ -65,7 +65,7 @@ runs:
         fi
 
     - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
       with:
         toolchain: 1.100.0
         components: clippy
@@ -85,12 +85,12 @@ runs:
         just-version: 1.5.0
 
     - if: inputs.nextest == 'true'
-      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
       with:
         tool: cargo-nextest@0.9.145
     - name: Install the Comet launcher's Go toolchain
       if: inputs.go == 'true'
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version: "1.27.2"
         cache-dependency-path: packages/taiko-client-rs/tools/etna-comet/go.sum
