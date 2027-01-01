@@ -1,9 +1,6 @@
 # Etna contracts
 
-These contracts implement the [Etna specification][spec], except for keys and signatures.
-Validator and fallback keys are 40-byte leanSPHINCS keys, and `EtnaStaking` checks signatures through
-L2 frame transactions ([EIP-8141](https://eips.ethereum.org/EIPS/eip-8141)). The specification still
-has secp256k1 keys. It changes when CometBFT, the L2 execution layer and the guests switch too.
+These contracts implement the [Etna specification][spec].
 
 ## Choices the spec leaves open
 
@@ -27,10 +24,6 @@ has secp256k1 keys. It changes when CometBFT, the L2 execution layer and the gue
 - U and the `EtnaStaking` address are Inbox immutables with views, so `activate` computes the config
   hash from them instead of taking it as an input, and a value outside their bounds cannot be
   stored.
-- `EtnaStaking` takes no signatures. A caller proves the registration or the two votes in `PROOF`
-  frames of the same transaction, so `register` and `slashDoubleSign` fail in every other
-  transaction type. `LibEtnaKeys.signedMessage` turns the signed data into the 40-byte message that
-  leanSPHINCS signs. CometBFT must use the same function.
 - solc has no HASCLAIM, so `EtnaStaking` calls it through `HasClaim`, a Yul contract at a fixed
   address. It goes away once solc supports the instruction.
 - `onBlockStart` adds up the penalties of one call and sends them to `slashSink` in one transfer,

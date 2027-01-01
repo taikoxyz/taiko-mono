@@ -61,7 +61,7 @@ _Which fields occupy the three words: [STOR-B-9](B.md#stor-b-9)._
 | 5.h reject | the blob hash list is hashed as keccak256(abi.encode(blobHashes))                                                  | violates ENC-A-5                                                            |
 | 5.i reject | the cut leaf list is hashed with `abi.encode`                                                                      | violates ENC-A-5                                                            |
 | 5.j reject | the `configHash` preimage encodes its domain tag as a dynamic string: 192 bytes instead of 128                     | violates ENC-A-5 ("never encoded as a dynamic string")                      |
-| 5.k reject | the `fallbackKeysHash` keys are hashed with `abi.encodePacked`, 33 bytes per key                                   | violates ENC-A-5 (only the blob hash list and the cut leaf list are packed) |
+| 5.k reject | the `fallbackKeysHash` keys are hashed with `abi.encodePacked`, 40 bytes per key                                   | violates ENC-A-5 (only the blob hash list and the cut leaf list are packed) |
 
 ## ENC-A-6
 
@@ -179,15 +179,17 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 ## ENC-A-12
 
-| Vector      | Setup                                                                                                                                    | Expected                                                               |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 12.a accept | `block = [elHeader, [tx, ...]]`; each transaction is an RLP byte string                                                                  | matches                                                                |
-| 12.b accept | a legacy transaction is included as an RLP byte string                                                                                   | stated ("legacy included")                                             |
-| 12.c reject | a transaction is encoded as an RLP list of its fields                                                                                    | violates ENC-A-12 (byte string); proposal invalid (ENC-A-16)           |
-| 12.d reject | a typed transaction has its EIP-2718 type byte stripped                                                                                  | violates ENC-A-12 (its EIP-2718 encoding); proposal invalid (ENC-A-16) |
-| 12.e reject | `block` has three items, or its second item is not a list                                                                                | violates ENC-A-12; proposal invalid (ENC-A-16)                         |
-| 12.f accept | `elHeader` is the Amsterdam header's RLP with `slotNumber` and `blockAccessListHash`, and `block` holds only it and the transaction list | matches                                                                |
-| 12.g reject | `block` adds the block access list as a third item                                                                                       | violates ENC-A-12 (never an item); proposal invalid (ENC-A-16)         |
+| Vector      | Setup                                                                                                                                                          | Expected                                                               |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 12.a accept | `block = [elHeader, [tx, ...]]`; each transaction is an RLP byte string                                                                                        | matches                                                                |
+| 12.b accept | a legacy transaction is included as an RLP byte string                                                                                                         | stated ("legacy included")                                             |
+| 12.c reject | a transaction is encoded as an RLP list of its fields                                                                                                          | violates ENC-A-12 (byte string); proposal invalid (ENC-A-16)           |
+| 12.d reject | a typed transaction has its EIP-2718 type byte stripped                                                                                                        | violates ENC-A-12 (its EIP-2718 encoding); proposal invalid (ENC-A-16) |
+| 12.e reject | `block` has three items, or its second item is not a list                                                                                                      | violates ENC-A-12; proposal invalid (ENC-A-16)                         |
+| 12.f accept | `elHeader` is the RLP of a header with Amsterdam's fields, `slotNumber` and `blockAccessListHash` included, and `block` holds only it and the transaction list | matches                                                                |
+| 12.g reject | `block` adds the block access list as a third item                                                                                                             | violates ENC-A-12 (never an item); proposal invalid (ENC-A-16)         |
+| 12.h accept | a frame transaction is included as the byte string `0x06 ‖ rlp(...)`, with the signatures in its proof frames                                                  | matches                                                                |
+| 12.i reject | a frame transaction is included with its signatures left out or replaced by a hash                                                                             | violates ENC-A-12 (its EIP-2718 encoding); proposal invalid (ENC-A-16) |
 
 ## ENC-A-13
 
@@ -435,51 +437,52 @@ Chain id 167000 unless a row says otherwise. The parent's gasLimit is 30,000,000
 
 ## ENC-A-36a
 
-K1 is `(0x02, 0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798)` and K2 is `(0x02, 0xc6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5)`, the compressed public keys of the private keys 1 and 2.
+K1 is the 40 bytes 0x01 to 0x28, `(0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20, 0x2122232425262728)`, and K2 is the 40 bytes 0x02 to 0x29, `(0x02030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021, 0x2223242526272829)`. Nobody needs to hold them: the encodings take any nonzero key.
 
-| Vector       | Setup                                                                                                             | Expected                                                                                  |
-| ------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 36a.a accept | `keys` = [K1]: a 160-byte preimage of the tag, the offset, the length 1, then `ckPrefix` and `ckX`                | `fallbackKeysHash` = `0x9dd1f7298a08cbe8d9579af09f0c713fc35137e6c534a74f8c439b63252f046f` |
-| 36a.b accept | `keys` = [K1, K2], ascending because both prefixes are `0x02` and K1's X is smaller: a 224-byte preimage          | `0x2bc20cdc8e87ed785fc8f8012165afba944fd223ecf8973e165e41f4cddf0cea`                      |
-| 36a.c reject | `keys` = [K2, K1]                                                                                                 | violates ENC-A-36a (strictly ascending); `setFallbackKeys` reverts (COMM-4.3-18)          |
-| 36a.d reject | `keys` = [K1, K1]                                                                                                 | violates ENC-A-36a (strictly ascending); `setFallbackKeys` reverts (COMM-4.3-18)          |
-| 36a.e reject | `keys` is empty, or holds 129 entries                                                                             | violates ENC-A-36a (1 to 128 entries); `setFallbackKeys` reverts (COMM-4.3-18)            |
-| 36a.f reject | a key with prefix `0x03` precedes a key with prefix `0x02` and a larger X, as if the list were ordered by X alone | violates ENC-A-36a (order of `ckPrefix ‖ ckX`); `setFallbackKeys` reverts (COMM-4.3-18)   |
-| 36a.g reject | the preimage of 36a.a with the tag encoded as a dynamic string: 224 bytes instead of 160                          | violates ENC-A-36a and ENC-A-5                                                            |
-| 36a.h accept | 128 keys                                                                                                          | 3 + 2 × 128 = 259 words, 8,288 bytes                                                      |
-| 36a.i reject | each key is encoded as one 33-byte value, or the keys are hashed with `abi.encodePacked`                          | violates ENC-A-36a and ENC-A-5                                                            |
+| Vector       | Setup                                                                                                                                     | Expected                                                                                  |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 36a.a accept | `keys` = [K1]: a 160-byte preimage of the tag, the offset, the length 1, then `ckHead` and `ckTail`, the latter followed by 24 zero bytes | `fallbackKeysHash` = `0x1a72c4955a2125779e83f22c3641067ba6ff962bd34aa8318678b65ffca4a970` |
+| 36a.b accept | `keys` = [K1, K2], ascending: a 224-byte preimage                                                                                         | `0x05db057a4407332116cc6f8ee361256d18bbb7b199d3565cc192625b2aec77b9`                      |
+| 36a.c reject | `keys` = [K2, K1]                                                                                                                         | violates ENC-A-36a (strictly ascending); `setFallbackKeys` reverts (COMM-4.3-18)          |
+| 36a.d reject | `keys` = [K1, K1]                                                                                                                         | violates ENC-A-36a (strictly ascending); `setFallbackKeys` reverts (COMM-4.3-18)          |
+| 36a.e reject | `keys` is empty, or holds 129 entries                                                                                                     | violates ENC-A-36a (1 to 128 entries); `setFallbackKeys` reverts (COMM-4.3-18)            |
+| 36a.f reject | two keys with equal `ckHead`, the one with the larger `ckTail` first                                                                      | violates ENC-A-36a (order of `ckHead ‖ ckTail`); `setFallbackKeys` reverts (COMM-4.3-18)  |
+| 36a.g reject | the preimage of 36a.a with the tag encoded as a dynamic string: 224 bytes instead of 160                                                  | violates ENC-A-36a and ENC-A-5                                                            |
+| 36a.h accept | 128 keys                                                                                                                                  | 3 + 2 × 128 = 259 words, 8,288 bytes                                                      |
+| 36a.i reject | each key is encoded as one 40-byte value, or the keys are hashed with `abi.encodePacked`                                                  | violates ENC-A-36a and ENC-A-5                                                            |
+| 36a.j reject | `ckTail` is right-aligned in its word, as a uint64 is                                                                                     | violates ENC-A-36a ("in the high 8 bytes")                                                |
 
-_Reproduce 36a.b with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes32,(uint8,bytes32)[])' $(cast format-bytes32-string ETNA_FALLBACK_KEYS_V1) '[(2,X1),(2,X2)]')`, with X1 and X2 the two 32-byte values above._
+_Reproduce 36a.b with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes32,(bytes32,bytes8)[])' $(cast format-bytes32-string ETNA_FALLBACK_KEYS_V1) '[(H1,T1),(H2,T2)]')`, with H1, T1, H2 and T2 the `ckHead` and `ckTail` values above._
 
 ## ENC-A-36b
 
-| Vector       | Setup                                                                               | Expected                                                               |
-| ------------ | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 36b.a accept | the fallback key set of 36a.b signs H + 2                                           | two validators, K1 and K2, each with voting power 1; total power 2     |
-| 36b.b accept | o + 1 and o + 2 of a generation whose generation record holds the hash of 36a.a     | K1 alone signs, with voting power 1 (COMM-4.3-9)                       |
-| 36b.c reject | a fallback key signs with the power of a bond registered to the same key            | violates ENC-A-36b and COMM-4.3-8b                                     |
-| 36b.d accept | K1's validator address                                                              | `0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf`, its secp256k1eth address |
-| 36b.e reject | a fallback key's validator address is computed from its 33-byte compressed encoding | violates ENC-A-36b and CONS-3.1-3                                      |
+| Vector       | Setup                                                                            | Expected                                                                           |
+| ------------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 36b.a accept | the fallback key set of 36a.b signs H + 2                                        | two validators, K1 and K2, each with voting power 1; total power 2                 |
+| 36b.b accept | o + 1 and o + 2 of a generation whose generation record holds the hash of 36a.a  | K1 alone signs, with voting power 1 (COMM-4.3-9)                                   |
+| 36b.c reject | a fallback key signs with the power of a bond registered to the same key         | violates ENC-A-36b and COMM-4.3-8b                                                 |
+| 36b.d accept | K1's validator address                                                           | `0x07138035852be93f533E5c737463cCd67E6FE67E`, from `keccak256` of its 40 raw bytes |
+| 36b.e reject | a fallback key's validator address is computed from `abi.encode(ckHead, ckTail)` | violates ENC-A-36b and CONS-3.1-3                                                  |
 
 ## ENC-A-36c
 
-| Vector       | Setup                                                                                                | Expected                                                                                                |
-| ------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| 36c.a accept | seat 0 holds K1 with power 100,000 and seat 2 holds K2 with power 250,000; every other seat is empty | `snapshot()` returns the members (0, 0x02, K1's X, 100000) and (2, 0x02, K2's X, 250000), in that order |
-| 36c.b reject | `snapshot()` lists the members of 36c.a by descending power, seat 2 first                            | violates ENC-A-36c and STAKE-4.2-7 (ascending seat order)                                               |
-| 36c.c reject | `snapshot()` lists seat 1 of 36c.a as an all-zero entry                                              | violates ENC-A-36c and STAKE-4.2-7 (occupied records only)                                              |
-| 36c.d reject | a node or guest takes the candidate from `snapshot()` instead of the snapshot seat records           | violates ENC-A-36c and COMM-4.3-3                                                                       |
-| 36c.e reject | `seat` or `power` is returned as a uint256                                                           | violates ENC-A-36c                                                                                      |
+| Vector       | Setup                                                                                                | Expected                                                                                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 36c.a accept | seat 0 holds K1 with power 100,000 and seat 2 holds K2 with power 250,000; every other seat is empty | `snapshot()` returns the members (0, K1's `ckHead`, K1's `ckTail`, 100000) and (2, K2's `ckHead`, K2's `ckTail`, 250000), in that order |
+| 36c.b reject | `snapshot()` lists the members of 36c.a by descending power, seat 2 first                            | violates ENC-A-36c and STAKE-4.2-7 (ascending seat order)                                                                               |
+| 36c.c reject | `snapshot()` lists seat 1 of 36c.a as an all-zero entry                                              | violates ENC-A-36c and STAKE-4.2-7 (occupied records only)                                                                              |
+| 36c.d reject | a node or guest takes the candidate from `snapshot()` instead of the snapshot seat records           | violates ENC-A-36c and COMM-4.3-3                                                                                                       |
+| 36c.e reject | `seat` or `power` is returned as a uint256                                                           | violates ENC-A-36c                                                                                                                      |
 
 ## ENC-A-36d
 
-| Vector       | Setup                                                                                                                                  | Expected                                                                                                                                                                                              |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 36d.a accept | `setFallbackKeys` stores a list of one key (prefix 0x02, X)                                                                            | one log with topic0 `0xad67b35e197f2041d061711ea23ef099f669424769b341298aaa52161dd9f88c`, topic1 the list's `fallbackKeysHash` and 128 bytes of data: `0x20`, the length 1, the word 2 and the word X |
-| 36d.b accept | Inbox initialization stores a list of 128 keys                                                                                         | the same event with that list's hash as topic1 and 2 + 2 × 128 = 258 data words, the keys in their stored order                                                                                       |
-| 36d.c reject | `fallbackKeysHash` is written to the data instead of to topic1                                                                         | violates ENC-A-36d (`indexed`)                                                                                                                                                                        |
-| 36d.d reject | topic0 is computed over another signature, such as `FallbackKeysUpdated(bytes32,bytes)` or one that lists the key fields as two arrays | violates ENC-A-36d                                                                                                                                                                                    |
-| 36d.e accept | a node holds only `fallbackKeysHash` H                                                                                                 | it finds the list as the data of the `FallbackKeysUpdated` log whose topic1 is H (SYNC-9-16)                                                                                                          |
+| Vector       | Setup                                                                                                                                  | Expected                                                                                                                                                                                                                     |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 36d.a accept | `setFallbackKeys` stores a list of one key                                                                                             | one log with topic0 `0xc1dcef3b1866089d7214c51b98960e5f942afdbc651b036e49c682e586ea4c30`, topic1 the list's `fallbackKeysHash` and 128 bytes of data: `0x20`, the length 1, `ckHead`, and `ckTail` followed by 24 zero bytes |
+| 36d.b accept | Inbox initialization stores a list of 128 keys                                                                                         | the same event with that list's hash as topic1 and 2 + 2 × 128 = 258 data words, the keys in their stored order                                                                                                              |
+| 36d.c reject | `fallbackKeysHash` is written to the data instead of to topic1                                                                         | violates ENC-A-36d (`indexed`)                                                                                                                                                                                               |
+| 36d.d reject | topic0 is computed over another signature, such as `FallbackKeysUpdated(bytes32,bytes)` or one that lists the key fields as two arrays | violates ENC-A-36d                                                                                                                                                                                                           |
+| 36d.e accept | a node holds only `fallbackKeysHash` H                                                                                                 | it finds the list as the data of the `FallbackKeysUpdated` log whose topic1 is H (SYNC-9-16)                                                                                                                                 |
 
 ## ENC-A-36e
 
@@ -527,62 +530,62 @@ _Reproduce 36a.b with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 ## ENC-A-46
 
-| Vector      | Setup                                                                                                          | Expected                    |
-| ----------- | -------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| 46.a accept | `ecrecover(keccak256(voteSignBytes), V + 27, R, S)`; signature is 65 bytes `R, S, V`; `V` in {0,1}; `S <= n/2` | matches                     |
-| 46.b reject | `V = 2`                                                                                                        | violates ENC-A-46           |
-| 46.c reject | `S > n/2` (high-s)                                                                                             | violates ENC-A-46           |
-| 46.d reject | the signature is 64 bytes (no V byte)                                                                          | violates ENC-A-46 (65-byte) |
-| 46.e reject | `ecrecover` is called with `V` instead of `V + 27`                                                             | violates ENC-A-46           |
+| Vector      | Setup                                                                                                                   | Expected                                                                                               |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 46.a accept | the data is the 3 bytes `0x616263`                                                                                      | `signedMessage` = `0xc168262281c10d4285a4aecba18107ae7f43f8c07d15d2875d5f2acf1ed3d076e6d33e5bd34fcfb4` |
+| 46.b reject | the message is `keccak256(data)` followed by 8 zero bytes, or by the first 8 bytes of `keccak256(keccak256(data))`      | violates ENC-A-46                                                                                      |
+| 46.c reject | the prefix bytes are left out, or are encoded as 32-byte words                                                          | violates ENC-A-46 ("one byte each")                                                                    |
+| 46.d reject | the last 8 bytes of the second hash are used instead of the first 8                                                     | violates ENC-A-46 (`[0:8]`)                                                                            |
+| 46.e reject | a consensus key signs a message derived from other data than a vote's or proposal's sign bytes or a registration's data | violates ENC-A-46 ("and nothing else")                                                                 |
 
 ## ENC-A-47
 
-| Vector      | Setup                                                                  | Expected                         |
-| ----------- | ---------------------------------------------------------------------- | -------------------------------- |
-| 47.a accept | exactly 33 raw bytes: `ckPrefix` (0x02 or 0x03) then `uint256_be(ckX)` | matches                          |
-| 47.b reject | 32 or 34 bytes                                                         | violates ENC-A-47                |
-| 47.c reject | prefix is 0x04 (uncompressed)                                          | violates ENC-A-47 (0x02/0x03)    |
-| 47.d reject | `ckX` is little-endian                                                 | violates ENC-A-47 (`uint256_be`) |
-| 47.e reject | 33 bytes with prefix 0x00                                              | violates ENC-A-47                |
+| Vector      | Setup                                                             | Expected                                 |
+| ----------- | ----------------------------------------------------------------- | ---------------------------------------- |
+| 47.a accept | exactly 40 raw bytes: `ckHead` (32 bytes) then `ckTail` (8 bytes) | matches                                  |
+| 47.b reject | 39 or 41 bytes                                                    | violates ENC-A-47                        |
+| 47.c reject | the 64 bytes of `abi.encode(ckHead, ckTail)`                      | violates ENC-A-47 (exactly 40 raw bytes) |
 
 ## ENC-A-48
 
-| Vector      | Setup                                                                                                 | Expected                                                |
-| ----------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| 48.a accept | internal decoding of a canonical public key                                                           | matches                                                 |
-| 48.b reject | a noncanonical public key (for example, one whose `ckX` is not a canonical field element) is accepted | violates ENC-A-48 (noncanonical input must be rejected) |
-| 48.c reject | `ckX` is reduced modulo `p` and accepted                                                              | violates ENC-A-48 ("rather than reducing coordinates")  |
-| 48.d reject | noncanonical input is truncated and accepted                                                          | violates ENC-A-48                                       |
+| Vector      | Setup                                            | Expected                                                                                                         |
+| ----------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| 48.a accept | the key K1 of ENC-A-36a                          | `ckHead` = `0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20`, `ckTail` = `0x2122232425262728` |
+| 48.b reject | 40 zero bytes are accepted                       | violates ENC-A-48                                                                                                |
+| 48.c reject | a shorter key is padded to 40 bytes and accepted | violates ENC-A-48                                                                                                |
+| 48.d reject | a longer key is truncated and accepted           | violates ENC-A-48                                                                                                |
 
 ## ENC-A-49
 
-| Vector      | Setup                                                               | Expected                         |
-| ----------- | ------------------------------------------------------------------- | -------------------------------- |
-| 49.a accept | `keccak256(uint256_be(ckX) concatenated with uint256_be(ckY))[12:]` | 20-byte address                  |
-| 49.b reject | only `ckX` is hashed                                                | violates ENC-A-49                |
-| 49.c reject | `ckY` is little-endian                                              | violates ENC-A-49 (`uint256_be`) |
-| 49.d reject | bytes `[0:20]` are used instead of `[12:]`                          | violates ENC-A-49                |
-| 49.e reject | `ckX` and `ckY` are concatenated in reverse order                   | violates ENC-A-49 (order)        |
+| Vector      | Setup                                         | Expected                                                |
+| ----------- | --------------------------------------------- | ------------------------------------------------------- |
+| 49.a accept | the key K1 of ENC-A-36a                       | `ckAddr` = `0x07138035852be93f533E5c737463cCd67E6FE67E` |
+| 49.b reject | only `ckHead` is hashed                       | violates ENC-A-49                                       |
+| 49.c reject | `ckTail` is padded to 32 bytes before hashing | violates ENC-A-49 ("without padding")                   |
+| 49.d reject | bytes `[0:20]` are used instead of `[12:]`    | violates ENC-A-49                                       |
+| 49.e reject | `ckTail` is hashed before `ckHead`            | violates ENC-A-49 (order)                               |
 
 ## ENC-A-49a
 
-| Vector       | Setup                                                                                                                                                                                                                                                      | Expected           |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| 49a.a accept | `registerDigest = keccak256(0x1901 ‖ domainSeparator ‖ keccak256(abi.encode(keccak256("Register(address owner)"), owner)))`; the EIP-712 domain is name "EtnaStaking", version "1", chainId = the L2 chain id, verifyingContract = the L2 staking contract | matches            |
-| 49a.b reject | the domain uses the L1 chain id                                                                                                                                                                                                                            | violates ENC-A-49a |
-| 49a.c reject | `verifyingContract` is the Inbox                                                                                                                                                                                                                           | violates ENC-A-49a |
-| 49a.d reject | the struct hash omits `owner` or uses another type string                                                                                                                                                                                                  | violates ENC-A-49a |
-| 49a.e reject | the domain name is not "EtnaStaking", or the version is not "1"                                                                                                                                                                                            | violates ENC-A-49a |
+| Vector       | Setup                                                                                                                                                                                                                                                           | Expected                             |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| 49a.a accept | `registerMessage = signedMessage(0x1901 ‖ domainSeparator ‖ keccak256(abi.encode(keccak256("Register(address owner)"), owner)))`; the EIP-712 domain is name "EtnaStaking", version "1", chainId = the L2 chain id, verifyingContract = the L2 staking contract | matches                              |
+| 49a.b reject | the domain uses the L1 chain id                                                                                                                                                                                                                                 | violates ENC-A-49a                   |
+| 49a.c reject | `verifyingContract` is the Inbox                                                                                                                                                                                                                                | violates ENC-A-49a                   |
+| 49a.d reject | the struct hash omits `owner` or uses another type string                                                                                                                                                                                                       | violates ENC-A-49a                   |
+| 49a.e reject | the domain name is not "EtnaStaking", or the version is not "1"                                                                                                                                                                                                 | violates ENC-A-49a                   |
+| 49a.f reject | the key signs the 32-byte EIP-712 digest, padded to 40 bytes                                                                                                                                                                                                    | violates ENC-A-49a (`signedMessage`) |
 
 ## ENC-A-50
 
-| Vector      | Setup                                                                 | Expected          |
-| ----------- | --------------------------------------------------------------------- | ----------------- |
-| 50.a accept | exactly 65 bytes `R, S, V`; `V` in {0,1}, `0 < R < n`, `0 < S <= n/2` | matches           |
-| 50.b reject | 64 or 66 bytes                                                        | violates ENC-A-50 |
-| 50.c reject | `R = 0`                                                               | violates ENC-A-50 |
-| 50.d reject | `S = 0` or `S > n/2`                                                  | violates ENC-A-50 |
-| 50.e reject | `V = 2`                                                               | violates ENC-A-50 |
+| Vector      | Setup                                                                                                      | Expected                                                                |
+| ----------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 50.a accept | `HASCLAIM` on the 82 bytes `0x2828 ‖ publicKey ‖ message` returns 1 for a proof frame with target `0x81a3` | the message is proven                                                   |
+| 50.b reject | the claim passed to `HASCLAIM` includes the 6,772-byte signature                                           | violates ENC-A-50; `HASCLAIM` returns 0                                 |
+| 50.c reject | the claim passed to `HASCLAIM` leaves out the two length bytes                                             | violates ENC-A-50; `HASCLAIM` returns 0                                 |
+| 50.d reject | `HASCLAIM` is asked for another verifier than `LEANSPHINCS_VERIFIER`                                       | violates ENC-A-50                                                       |
+| 50.e reject | `slashDoubleSign` requires a proven message for only one of the two votes                                  | violates ENC-A-50                                                       |
+| 50.f accept | the two claims of a `slashDoubleSign` call are proven by the third and the first frame of the transaction  | both messages are proven: the order of the proof frames does not matter |
 
 ## ENC-A-52
 
