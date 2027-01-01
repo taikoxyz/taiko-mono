@@ -60,7 +60,7 @@ execution engine contradiction does.
 
 While the Inbox's latest checkpoint is S, the app reads the L2 SignalService and `EtnaStaking`
 proxies' implementation slots at S before it trusts the chain (SYNC-9-5a), with
-`eth_getStorageAt` pinned to S's hash from its `--l2.http` endpoint (SYNC-9-16). An endpoint
+`eth_getStorageValues` pinned to S's hash from its `--l2.http` endpoint (SYNC-9-16). An endpoint
 without S's state keeps the app's signing closed, and the app retries. The prover of the first
 landing opens both slots at S with `eth_getProof` (PROOF-6.2-46a); reth answers historical proofs
 only within `--rpc.eth-proof-window` blocks of its head, 0 by default. Until the first landing is

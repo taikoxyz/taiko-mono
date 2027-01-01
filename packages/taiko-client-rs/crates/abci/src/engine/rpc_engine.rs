@@ -6,7 +6,6 @@ use std::{collections::HashMap, path::Path, time::Duration};
 use alethia_reth_primitives::payload::attributes::TaikoPayloadAttributes;
 use alloy_consensus::Header;
 use alloy_eips::{BlockId, BlockNumberOrTag};
-use alloy_json_rpc::{Id, RequestPacket, Response, ResponsePacket, ResponsePayload};
 use alloy_primitives::{Address, B256, U256};
 use alloy_provider::{
     Provider, RootProvider,
@@ -23,7 +22,6 @@ use rpc::{
         build_jwt_http_provider, connect_http_with_timeout, http_timeout_for, read_jwt_secret,
     },
 };
-use tower::{Service, ServiceExt};
 use url::Url;
 
 use super::{Engine, EngineError, PayloadVerdict, block_from_payload, rebuild_attributes};
@@ -324,9 +322,9 @@ impl Engine for RpcEngine {
         self.header(BlockNumberOrTag::Latest).await
     }
 
-    /// One JSON-RPC batch of `eth_getStorageAt` at `{blockHash, requireCanonical: true}`, matched
-    /// by request id. A wrong-shaped answer is [`EngineError::BadReply`]; any JSON-RPC error or
-    /// transport failure is [`EngineError::Transport`].
+    /// One `eth_getStorageValues` at `{blockHash, requireCanonical: true}`. An answer without one
+    /// 32-byte word per slot is [`EngineError::BadReply`]; any JSON-RPC error or transport failure
+    /// is [`EngineError::Transport`].
     async fn storage_at(
         &self,
         address: Address,
@@ -336,66 +334,23 @@ impl Engine for RpcEngine {
         if slots.is_empty() {
             return Ok(Vec::new());
         }
-        let call = "eth_getStorageAt at l2.http";
-        let client = self.l2.client();
-        let at = BlockId::hash_canonical(hash);
-        let requests = slots
-            .iter()
-            .map(|slot| client.make_request("eth_getStorageAt", (address, *slot, at)).serialize())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| EngineError::BadReply(format!("{call}: {error}")))?;
-        let ids: Vec<Id> = requests.iter().map(|request| request.id().clone()).collect();
-        let mut transport = client.transport().clone();
-        let reply = async { transport.ready().await?.call(RequestPacket::Batch(requests)).await }
+        let call = format!("eth_getStorageValues({hash}) at l2.http");
+        let params = (HashMap::from([(address, slots)]), BlockId::hash_canonical(hash));
+        let mut answer: HashMap<Address, Vec<B256>> = self
+            .l2
+            .client()
+            .request("eth_getStorageValues", params)
             .await
-            .map_err(|error| transport_error(call.to_owned(), error))?;
-        let replies = match reply {
-            ResponsePacket::Batch(replies) => replies,
-            ResponsePacket::Single(Response {
-                payload: ResponsePayload::Failure(error), ..
-            }) => {
-                return Err(EngineError::Transport(format!(
-                    "{call}: the batch at {hash} answered JSON-RPC error {}: {}",
-                    error.code, error.message
-                )))
+            .map_err(|error| match transport_error(call.clone(), error) {
+                error @ EngineError::ErrorReply { .. } => EngineError::Transport(error.to_string()),
+                error => error,
+            })?;
+        match answer.remove(&address) {
+            Some(words) if words.len() == slots.len() => {
+                Ok(words.into_iter().map(Into::into).collect())
             }
-            ResponsePacket::Single(_) => {
-                return Err(EngineError::BadReply(format!(
-                    "{call}: one reply for a batch of {}",
-                    ids.len()
-                )))
-            }
-        };
-        if replies.len() != ids.len() {
-            return Err(EngineError::BadReply(format!(
-                "{call}: {} replies for {} requests",
-                replies.len(),
-                ids.len()
-            )));
+            _ => Err(EngineError::BadReply(format!("{call}: not one word per slot"))),
         }
-        let mut by_id = HashMap::with_capacity(replies.len());
-        for reply in replies {
-            if by_id.insert(reply.id, reply.payload).is_some() {
-                return Err(EngineError::BadReply(format!("{call}: two replies share an id")));
-            }
-        }
-        ids.iter()
-            .zip(slots)
-            .map(|(id, slot)| match by_id.remove(id) {
-                Some(ResponsePayload::Success(value)) => serde_json::from_str::<B256>(value.get())
-                    .map(|word| U256::from_be_bytes(word.0))
-                    .map_err(|error| {
-                        EngineError::BadReply(format!(
-                            "{call}: slot {slot} is no 32-byte word: {error}"
-                        ))
-                    }),
-                Some(ResponsePayload::Failure(error)) => Err(EngineError::Transport(format!(
-                    "{call}: slot {slot} at {hash} answered JSON-RPC error {}: {}",
-                    error.code, error.message
-                ))),
-                None => Err(EngineError::BadReply(format!("{call}: no reply for slot {slot}"))),
-            })
-            .collect()
     }
 
     async fn historical_state_available(&self, hash: B256) -> Result<bool, EngineError> {
@@ -575,19 +530,6 @@ mod tests {
         (url, received)
     }
 
-    /// Answers one JSON-RPC request on a local port; returns the endpoint and the request body.
-    async fn answer_rpc(
-        answer: impl FnOnce(&Value) -> Value + Send + 'static,
-    ) -> (Url, tokio::task::JoinHandle<Value>) {
-        let (url, mut next) = answer_rpc_with(1).await;
-        let body = tokio::spawn(async move {
-            let (body, reply) = next.recv().await.expect("one request");
-            reply.send(answer(&body)).unwrap();
-            body
-        });
-        (url, body)
-    }
-
     /// Import rebuilds the block on its parent from its own inputs, then sends the rebuilt
     /// payload, block access list included, with the standard Amsterdam arguments.
     #[tokio::test]
@@ -672,137 +614,93 @@ mod tests {
         }
     }
 
-    /// The test word at `slot`: the slot with its top byte set, so every bit is significant.
-    fn word_at(slot: B256) -> B256 {
-        let mut word = slot;
-        word.0[0] = 0xff;
-        word
-    }
-
-    /// Answers each request of a batch with [`word_at`] its slot, in reverse order.
-    fn reversed_words(batch: &Value) -> Vec<Value> {
-        batch
-            .as_array()
-            .expect("a batch")
-            .iter()
-            .rev()
-            .map(|request| {
-                let slot: B256 = serde_json::from_value(request["params"][1].clone()).unwrap();
-                json!({"jsonrpc":"2.0","id":request["id"],"result":word_at(slot)})
-            })
-            .collect()
-    }
-
     const STORAGE_ACCOUNT: Address = Address::repeat_byte(0x5a);
     const STORAGE_HASH: B256 = B256::repeat_byte(0x77);
+    const STORAGE_SLOTS: [B256; 3] =
+        [B256::with_last_byte(1), B256::with_last_byte(2), B256::repeat_byte(0xee)];
 
-    fn storage_slots() -> [B256; 3] {
-        [B256::with_last_byte(1), B256::with_last_byte(2), B256::repeat_byte(0xee)]
+    /// `words` keyed by [`STORAGE_ACCOUNT`], as `eth_getStorageValues` takes and answers them.
+    fn of_account(words: Value) -> Value {
+        serde_json::to_value(HashMap::from([(STORAGE_ACCOUNT, words)])).unwrap()
     }
 
-    /// One batch, by block hash with the canonical flag; answers matched by id in any order.
+    /// One request, by block hash with the canonical flag; the words come back in slot order.
     #[tokio::test]
-    async fn storage_reads_are_one_batch_pinned_to_the_hash() {
-        let (url, request) = answer_rpc(|batch| Value::Array(reversed_words(batch))).await;
-        let slots = storage_slots();
-        let words = over_http(&url).storage_at(STORAGE_ACCOUNT, &slots, STORAGE_HASH).await;
-        assert_eq!(words, Ok(slots.map(|slot| U256::from_be_bytes(word_at(slot).0)).to_vec()));
-
-        let batch = request.await.unwrap();
-        let batch = batch.as_array().expect("one batch");
-        assert_eq!(batch.len(), slots.len());
-        for (request, slot) in batch.iter().zip(slots) {
-            assert_eq!(request["method"], "eth_getStorageAt");
-            assert_eq!(
-                request["params"],
-                json!([STORAGE_ACCOUNT, slot, {"blockHash": STORAGE_HASH, "requireCanonical": true}])
-            );
-        }
+    async fn storage_reads_are_one_request_pinned_to_the_hash() {
+        let words = [B256::repeat_byte(0xff), B256::ZERO, B256::with_last_byte(7)];
+        let (url, requests) = record_rpcs(vec![of_account(json!(words))]).await;
+        assert_eq!(
+            over_http(&url).storage_at(STORAGE_ACCOUNT, &STORAGE_SLOTS, STORAGE_HASH).await,
+            Ok(vec![U256::MAX, U256::ZERO, U256::from(7)])
+        );
+        let request = &requests.await.unwrap()[0];
+        assert_eq!(request["method"], "eth_getStorageValues");
+        assert_eq!(
+            request["params"],
+            json!([
+                of_account(json!(STORAGE_SLOTS)),
+                {"blockHash": STORAGE_HASH, "requireCanonical": true}
+            ])
+        );
 
         let m = mocked();
         assert_eq!(m.engine.storage_at(STORAGE_ACCOUNT, &[], STORAGE_HASH).await, Ok(vec![]));
     }
 
-    /// A batch answer not exactly one 32-byte word per request is a bad reply, not retried.
+    /// An answer that is not exactly one 32-byte word per slot is a bad reply, not retried.
     #[tokio::test]
     async fn storage_replies_of_the_wrong_count_or_shape_are_bad_replies() {
-        type Answer = fn(&Value) -> Value;
-        let cases: [(&str, Answer); 7] = [
-            ("a missing reply", |b| {
-                let mut replies = reversed_words(b);
-                replies.pop();
-                Value::Array(replies)
-            }),
-            ("an extra reply", |b| {
-                let mut replies = reversed_words(b);
-                replies.push(json!({"jsonrpc":"2.0","id":99,"result":B256::ZERO}));
-                Value::Array(replies)
-            }),
-            ("a repeated reply", |b| {
-                let mut replies = reversed_words(b);
-                replies[2] = replies[0].clone();
-                Value::Array(replies)
-            }),
-            ("a foreign reply id", |b| {
-                let mut replies = reversed_words(b);
-                replies[1]["id"] = json!(99);
-                Value::Array(replies)
-            }),
-            ("one reply for the batch", |b| reversed_words(b).remove(0)),
-            ("a short word", |b| {
-                let mut replies = reversed_words(b);
-                replies[0]["result"] = json!("0x1");
-                Value::Array(replies)
-            }),
-            ("a null word", |b| {
-                let mut replies = reversed_words(b);
-                replies[1]["result"] = Value::Null;
-                Value::Array(replies)
-            }),
-        ];
-        for (case, answer) in cases {
-            let (url, _) = answer_rpc(answer).await;
-            let err = over_http(&url)
-                .storage_at(STORAGE_ACCOUNT, &storage_slots(), STORAGE_HASH)
+        let word = B256::ZERO;
+        for reply in [
+            of_account(json!([word, word])),
+            of_account(json!([word, word, word, word])),
+            of_account(json!([word, word, "0x1"])),
+            of_account(json!([word, word, null])),
+            json!({ Address::ZERO.to_string(): [word, word, word] }),
+            json!([word, word, word]),
+            Value::Null,
+        ] {
+            let m = mocked();
+            m.l2.push_success(&reply);
+            let err = m
+                .engine
+                .storage_at(STORAGE_ACCOUNT, &STORAGE_SLOTS, STORAGE_HASH)
                 .await
                 .unwrap_err();
             assert!(
-                matches!(&err, EngineError::BadReply(msg) if msg.contains("eth_getStorageAt")),
-                "{case}: {err:?}"
+                matches!(&err, EngineError::BadReply(msg) if msg.contains("eth_getStorageValues")),
+                "{reply}: {err:?}"
             );
-            assert!(!err.is_retryable(), "{case}");
+            assert!(!err.is_retryable(), "{reply}");
         }
     }
 
-    /// Any EL error or transport failure is retryable, never a value.
+    /// Any EL error or transport failure is retryable, never a value. That includes the codes
+    /// that are a verdict on an Engine API call.
     #[tokio::test]
     async fn storage_read_errors_are_retryable() {
-        let m = mocked();
-        m.l2.push_success(&B256::ZERO);
-        m.l2.push(alloy_transport::mock::MockResponse::Failure(
-            serde_json::from_value(json!({"code": -32001, "message": "block not found"})).unwrap(),
-        ));
-        m.l2.push_success(&B256::ZERO);
-        let err =
-            m.engine.storage_at(STORAGE_ACCOUNT, &storage_slots(), STORAGE_HASH).await.unwrap_err();
-        assert!(
-            matches!(&err, EngineError::Transport(msg)
-                if msg.contains("eth_getStorageAt") && msg.contains("-32001")),
-            "{err:?}"
-        );
-        assert!(err.is_retryable());
-
-        let (url, _) = answer_rpc(|_| {
-            json!({"jsonrpc":"2.0","id":null,"error":{"code":-32010,"message":"batch too large"}})
-        })
-        .await;
-        let html = http_reply("200 OK", "text/html", "<html><body>Sign in</body></html>").await;
-        let unreachable = mocked();
-        for engine in [over_http(&url), over_http(&html), unreachable.engine] {
-            let err = engine
-                .storage_at(STORAGE_ACCOUNT, &storage_slots(), STORAGE_HASH)
+        for code in [-32001, -32602, 4444] {
+            let m = mocked();
+            m.l2.push(alloy_transport::mock::MockResponse::Failure(
+                serde_json::from_value(json!({"code": code, "message": "no state"})).unwrap(),
+            ));
+            let err = m
+                .engine
+                .storage_at(STORAGE_ACCOUNT, &STORAGE_SLOTS, STORAGE_HASH)
                 .await
                 .unwrap_err();
+            assert!(
+                matches!(&err, EngineError::Transport(msg)
+                    if msg.contains("eth_getStorageValues") && msg.contains(&code.to_string())),
+                "{err:?}"
+            );
+            assert!(err.is_retryable());
+        }
+
+        let html = http_reply("200 OK", "text/html", "<html><body>Sign in</body></html>").await;
+        for engine in [over_http(&html), mocked().engine] {
+            let err =
+                engine.storage_at(STORAGE_ACCOUNT, &STORAGE_SLOTS, STORAGE_HASH).await.unwrap_err();
             assert!(matches!(&err, EngineError::Transport(_)), "{err:?}");
             assert!(err.is_retryable(), "{err:?}");
         }
