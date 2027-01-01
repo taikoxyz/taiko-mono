@@ -16,43 +16,51 @@ func (i *Indexer) setInitialIndexingBlockByMode(
 	mode SyncMode,
 	chainID *big.Int,
 ) error {
-	startingBlock, err := i.getShastaGenesisBlockHeight()
+	var (
+		startingBlock uint64
+		head          *types.Header
+		err           error
+	)
+
+	switch mode {
+	case Sync:
+		if head, err = i.sourceHeader(nil); err == nil {
+			startingBlock, err = i.syncStart(chainID.Uint64(), head.Number.Uint64())
+		}
+	case Resync:
+		startingBlock, err = i.getShastaGenesisBlockHeight()
+	default:
+		err = relayer.ErrInvalidMode
+	}
+
 	if err != nil {
 		return err
 	}
 
-	switch mode {
-	case Sync:
-		latest, err := i.latestCanonicalBlock(chainID.Uint64())
-		if err != nil {
-			return err
-		}
-
-		// Replay that block, because its last events may be missing.
-		if latest != 0 {
-			startingBlock = latest - 1
-		}
-	case Resync:
-	default:
-		return relayer.ErrInvalidMode
-	}
-
-	i.latestIndexedBlockNumber = startingBlock
-
-	return nil
+	return i.scanAfter(startingBlock)
 }
 
-// latestCanonicalBlock returns the newest indexed block that the source chain still holds,
-// or 0 if there is none. An Etna recovery can take the chain back by thousands of blocks, so
-// the head can be below the newest indexed block. The events of other blocks stay stored: the
-// chain can return to those blocks, and the replay can fail to save an event again.
-func (i *Indexer) latestCanonicalBlock(chainID uint64) (uint64, error) {
-	head, err := i.sourceHeader(nil)
+// syncStart returns the block to resume after, given the newest block that can be indexed already.
+func (i *Indexer) syncStart(chainID, maxBlockID uint64) (uint64, error) {
+	latest, err := i.latestCanonicalBlock(chainID, maxBlockID)
 	if err != nil {
 		return 0, err
 	}
 
-	for maxBlockID := head.Number.Uint64(); ; {
+	if latest == 0 {
+		return i.getShastaGenesisBlockHeight()
+	}
+
+	// Replay that block, because its last events may be missing.
+	return latest - 1, nil
+}
+
+// latestCanonicalBlock returns the newest indexed block up to maxBlockID that the source chain
+// still holds, or 0 if there is none. An Etna recovery can take the chain back by thousands of
+// blocks. The events of other blocks stay stored: the chain can return to those blocks, and the
+// replay can fail to save an event again.
+func (i *Indexer) latestCanonicalBlock(chainID, maxBlockID uint64) (uint64, error) {
+	for {
 		latest, err := i.eventRepo.FindLatestBlockIDUpTo(
 			i.ctx, i.eventName, chainID, i.destChainId.Uint64(), maxBlockID,
 		)

@@ -1029,6 +1029,68 @@ func TestProcessMessageProvesTheBlockThatHoldsTheTransactionNow(t *testing.T) {
 	}
 }
 
+// movingTransaction is a source chain that has moved the transaction once the claim reads its checkpoint.
+type movingTransaction struct {
+	mock.EthClient
+	receipt *types.Receipt
+}
+
+func (c *movingTransaction) TransactionReceipt(context.Context, common.Hash) (*types.Receipt, error) {
+	if c.receipt == nil {
+		return nil, ethereum.NotFound
+	}
+
+	return c.receipt, nil
+}
+
+// noProof has no signal in any block.
+type noProof struct {
+	mock.Caller
+}
+
+func (c *noProof) CallContext(_ context.Context, result any, _ string, _ ...any) error {
+	result.(*proof.StorageProof).StorageProof = []proof.StorageResult{{Value: proof.Bytes{0}}}
+	return nil
+}
+
+func TestProcessMessageRetriesAClaimWhoseTransactionMovedMeanwhile(t *testing.T) {
+	receipt := func(number int64, hash string) *types.Receipt {
+		return &types.Receipt{BlockNumber: big.NewInt(number), BlockHash: common.HexToHash(hash)}
+	}
+
+	for name, tt := range map[string]struct {
+		later *types.Receipt
+		retry bool
+	}{
+		"the same block":                   {receipt(9, "0xa"), false},
+		"a higher block":                   {receipt(10, "0xb"), true},
+		"another block at the same height": {receipt(9, "0xb"), true},
+		"no block":                         {nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newTestProcessor(false)
+			source := &movingTransaction{receipt: receipt(9, "0xa")}
+			messages := &recordingQueue{}
+			p.srcEthClient, p.srcCaller, p.queue = source, &noProof{}, messages
+			p.eventRepo = &mock.EventRepository{CheckpointSyncedEventByBlockNumberOrGreaterFunc: func(
+				_ context.Context, _, _, block uint64,
+			) (*relayer.Event, error) {
+				source.receipt = tt.later
+				return &relayer.Event{BlockID: block}, nil
+			}}
+
+			msg := queuedCopy(t, newProcessMessageEvent(1))
+			requeue, retried, err := p.processMessage(t.Context(), msg)
+			require.ErrorContains(t, err, "missing or empty signal storage proof")
+			assert.Equal(t, tt.retry, errors.Is(err, proof.ErrProofUnavailable))
+
+			p.handleProcessMessageResult(t.Context(), msg, requeue, retried, err)
+			assert.Equal(t, tt.retry, messages.publishedQueue != "")
+			assert.Equal(t, tt.retry, messages.nacked == 0)
+		})
+	}
+}
+
 func TestProcessMessageAcksAClaimAboveTheFullQuota(t *testing.T) {
 	p := newTestProcessor(false)
 	p.destQuotaManager = &stubQuotaManager{

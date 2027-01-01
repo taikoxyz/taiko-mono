@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"math"
 	"math/big"
@@ -188,12 +189,12 @@ func (p *Processor) processMessage(
 
 	encodedSignalProof, err := p.generateEncodedSignalProof(ctx, msgBody.Event)
 	if err != nil {
-		return false, msgBody.TimesRetried, err
+		return false, msgBody.TimesRetried, p.checkSourceBlock(ctx, msgBody.Event.Raw.TxHash, receipt, err)
 	}
 
 	_, err = p.sendProcessMessageCall(ctx, msgBody.ID, msgBody.Event, encodedSignalProof)
 	if err != nil {
-		return false, msgBody.TimesRetried, err
+		return false, msgBody.TimesRetried, p.checkSourceBlock(ctx, msgBody.Event.Raw.TxHash, receipt, err)
 	}
 
 	messageStatus, err := p.destBridge.MessageStatus(&bind.CallOpts{
@@ -225,6 +226,26 @@ func (p *Processor) processMessage(
 	}
 
 	return false, msgBody.TimesRetried, nil
+}
+
+// checkSourceBlock returns the error of a claim, and asks for a retry if the source transaction
+// is not known to be in the block that the claim was proven for.
+func (p *Processor) checkSourceBlock(
+	ctx context.Context,
+	txHash common.Hash,
+	proven *types.Receipt,
+	claimErr error,
+) error {
+	ctx, cancel := context.WithTimeout(ctx, p.ethClientTimeout)
+	defer cancel()
+
+	receipt, err := p.srcEthClient.TransactionReceipt(ctx, txHash)
+	if err == nil && receipt.BlockHash == proven.BlockHash && receipt.BlockNumber.Cmp(proven.BlockNumber) == 0 {
+		return claimErr
+	}
+
+	return fmt.Errorf("%w: the source transaction moved from block %d: %w",
+		proof.ErrProofUnavailable, proven.BlockNumber, claimErr)
 }
 
 // generateEncodedSignalProof takes a MessageSent event and calls a
