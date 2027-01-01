@@ -50,13 +50,28 @@ contract TestERC721Vault is BridgedERC721BeaconTestBase {
     }
 
     function test_721Vault_onMessageRecalled_721() public {
-        IBridge.Message memory message = _sendToTaiko(eNftA, Alice, Alice, _toArray(1));
+        vm.deal(Alice, FEE);
+        vm.deal(address(tBridge), FEE);
+        eNftA.mint(Alice, 1);
+
+        BaseNFTVault.BridgeTransferOp memory op =
+            _op(taikoChainId, Alice, address(eNftA), _toArray(1));
+        op.fee = FEE;
+        op.gasLimit = GAS_LIMIT;
+
+        vm.startPrank(Alice);
+        eNftA.approve(address(eVault), 1);
+        IBridge.Message memory message = eVault.sendToken{ value: FEE }(op);
+        vm.stopPrank();
         assertEq(eNftA.ownerOf(1), address(eVault));
 
         _failDelivery(message, tVault);
+        uint256 aliceBalance = Alice.balance;
         eBridge.recallMessage(message, "");
 
         assertEq(eNftA.ownerOf(1), Alice);
+        // The fee was for the delivery attempt, so the recall does not return it.
+        assertEq(Alice.balance, aliceBalance);
     }
 
     function test_721Vault_bridge_back_but_owner_is_different_now_721() public {

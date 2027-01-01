@@ -16,6 +16,10 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
 
     function test_constructor_RevertWhen_BridgedTokenImplHasNoCode() public {
         vm.expectRevert(BaseVault.VAULT_INVALID_BTOKEN_IMPL.selector);
+        new ERC20Vault(address(resolver), address(0), address(0));
+
+        // An EOA.
+        vm.expectRevert(BaseVault.VAULT_INVALID_BTOKEN_IMPL.selector);
         new ERC20Vault(address(resolver), address(0), Carol);
     }
 
@@ -544,6 +548,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         bytes32 separator = _domainSeparator(address(btoken), "Token A", "1");
         assertEq(btoken.DOMAIN_SEPARATOR(), separator);
 
+        vm.warp(block.timestamp + 90 days);
         _permit(btoken, Bob, 40 ether, 0);
         assertEq(btoken.allowance(Alice, Bob), 40 ether);
         assertEq(btoken.nonces(Alice), 1);

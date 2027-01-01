@@ -162,6 +162,9 @@ contract TaikoTokenTest is CommonTest {
         token.renounceVotingPower();
         _advance();
 
+        assertTrue(token.hasRenouncedVotingPower(Alice));
+        assertFalse(token.hasRenouncedVotingPower(Bob));
+
         uint256 t = block.timestamp - 1;
         assertEq(token.getVotes(Alice), 0);
         assertEq(token.getPastVotes(Alice, t), 0);

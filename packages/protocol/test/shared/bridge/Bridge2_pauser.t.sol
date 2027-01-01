@@ -19,13 +19,17 @@ contract TestBridgePauser is TestBridge2Base {
     }
 
     function test_bridge_pause_byOwner_stillWorks() public {
-        vm.prank(deployer);
-        eBridge.pause();
-        assertTrue(eBridge.paused());
+        // Bob did not deploy the bridge, so only `init` can have made him its owner.
+        bytes memory init = abi.encodeCall(Bridge.init, (Bob));
+        Bridge bridge = Bridge(payable(deploy("", eBridge.impl(), init)));
 
-        vm.prank(deployer);
-        eBridge.unpause();
-        assertFalse(eBridge.paused());
+        vm.prank(Bob);
+        bridge.pause();
+        assertTrue(bridge.paused());
+
+        vm.prank(Bob);
+        bridge.unpause();
+        assertFalse(bridge.paused());
     }
 
     function test_bridge_pause_RevertWhen_notOwnerOrPauser() public {

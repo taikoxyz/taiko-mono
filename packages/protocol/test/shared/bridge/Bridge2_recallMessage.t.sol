@@ -31,7 +31,8 @@ contract TestBridge2_recallMessage is TestBridge2Base {
         message.destOwner = Bob;
         message.destChainId = taikoChainId;
         message.value = 1 ether;
-        message.to = Zachary;
+        // The caller's own address is a valid target.
+        message.to = Carol;
 
         vm.expectRevert(Bridge.B_INVALID_CHAINID.selector);
         eBridge.recallMessage(message, FAKE_PROOF);

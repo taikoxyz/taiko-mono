@@ -49,15 +49,30 @@ contract TestERC1155Vault is BridgedERC1155BeaconTestBase {
     }
 
     function test_1155Vault_onMessageRecalled_1155() public {
-        IBridge.Message memory message = _sendToTaiko(eNftA, Alice, Alice, _toArray(1), _toArray(2));
+        vm.deal(Alice, FEE);
+        vm.deal(address(tBridge), FEE);
+        eNftA.mint(Alice, 1, 2);
+
+        BaseNFTVault.BridgeTransferOp memory op =
+            _op(taikoChainId, Alice, address(eNftA), _toArray(1), _toArray(2));
+        op.fee = FEE;
+        op.gasLimit = GAS_LIMIT;
+
+        vm.startPrank(Alice);
+        eNftA.setApprovalForAll(address(eVault), true);
+        IBridge.Message memory message = eVault.sendToken{ value: FEE }(op);
+        vm.stopPrank();
         assertEq(eNftA.balanceOf(Alice, 1), 0);
         assertEq(eNftA.balanceOf(address(eVault), 1), 2);
 
         _failDelivery(message, tVault);
+        uint256 aliceBalance = Alice.balance;
         eBridge.recallMessage(message, "");
 
         assertEq(eNftA.balanceOf(Alice, 1), 2);
         assertEq(eNftA.balanceOf(address(eVault), 1), 0);
+        // The fee was for the delivery attempt, so the recall does not return it.
+        assertEq(Alice.balance, aliceBalance);
     }
 
     function test_1155Vault_bridge_back_but_original_owner_cannot_claim_it_anymore_if_sold_1155()

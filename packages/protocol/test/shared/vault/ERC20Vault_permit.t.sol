@@ -220,7 +220,9 @@ contract TestERC20VaultPermit is CommonTest {
 
     function test_20Vault_permit2_bridges_without_a_prior_vault_approval() public {
         uint256 amount = 3 ether;
-        uint256 deadline = block.timestamp + 1 hours;
+        // No other test uses this nonce or this deadline, so the vault must have passed them on.
+        uint256 nonce = 42;
+        uint256 deadline = block.timestamp + 2 hours;
 
         // Alice approves Permit2 once, and never approves the vault itself.
         vm.prank(Alice);
@@ -230,10 +232,10 @@ contract TestERC20VaultPermit is CommonTest {
         uint256 aliceBefore = eToken.balanceOf(Alice);
         uint256 vaultBefore = eToken.balanceOf(address(eVault));
 
-        bytes memory sig = _signPermit2(AlicePK, amount, 0, deadline, address(eVault));
+        bytes memory sig = _signPermit2(AlicePK, amount, nonce, deadline, address(eVault));
 
         vm.prank(Alice);
-        eVault.sendTokenWithPermit2(_op(amount), 0, deadline, sig);
+        eVault.sendTokenWithPermit2(_op(amount), nonce, deadline, sig);
 
         assertEq(eToken.balanceOf(Alice), aliceBefore - amount);
         assertEq(eToken.balanceOf(address(eVault)), vaultBefore + amount);
@@ -520,9 +522,14 @@ contract TestERC20VaultPermit is CommonTest {
 
         (uint8 v, bytes32 r, bytes32 s) = _signPermit(AlicePK, Alice, amount, deadline);
 
-        vm.prank(Alice);
-        eVault.sendTokenWithPermit(_op(amount), deadline, v, r, s);
+        ERC20Vault.BridgeTransferOp memory op = _op(amount);
+        op.destOwner = Carol;
 
+        vm.prank(Alice);
+        IBridge.Message memory message = eVault.sendTokenWithPermit(op, deadline, v, r, s);
+
+        assertEq(message.srcOwner, Alice);
+        assertEq(message.destOwner, Carol);
         assertEq(eToken.balanceOf(Alice), aliceBefore - amount);
         assertEq(eToken.balanceOf(address(eVault)), vaultBefore + amount);
     }
