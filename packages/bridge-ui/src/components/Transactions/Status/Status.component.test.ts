@@ -28,6 +28,7 @@ vi.mock('$libs/polling/messageStatusPoller', async (importOriginal) => ({
   startPolling: (...args: unknown[]) => startPolling(...args),
 }));
 
+import { MessageStatus } from '$libs/bridge/types';
 import { MOCK_BRIDGE_TX_1 } from '$mocks';
 import { account } from '$stores/account';
 import { connectedSourceChain } from '$stores/network';
@@ -76,6 +77,33 @@ beforeEach(() => {
 });
 
 afterEach(() => target.remove());
+
+describe('Terminal message status after polling', () => {
+  it.each([
+    { processable: null, status: MessageStatus.DONE, label: 'claimed' },
+    { processable: false, status: MessageStatus.DONE, label: 'claimed' },
+    { processable: true, status: MessageStatus.DONE, label: 'claimed' },
+    { processable: null, status: MessageStatus.RECALLED, label: 'released' },
+    { processable: false, status: MessageStatus.RECALLED, label: 'released' },
+  ])('shows $label when processability is $processable', async ({ processable, status, label }) => {
+    isTransactionProcessable.mockResolvedValue(false);
+    const poller = makePoller();
+    startPolling.mockReturnValue(poller.handle);
+    const component = new Status({ target, props: { bridgeTx: { ...bridgeTx }, bridgeTxStatus: MessageStatus.NEW } });
+    await flush();
+    expect(target.textContent).toContain('transactions.status.processing.name');
+
+    const onStatus = poller.listeners.status[0] as (status: MessageStatus) => void;
+    (poller.listeners.processable[0] as (value: boolean | null) => void)(processable);
+    if (status === MessageStatus.RECALLED) onStatus(MessageStatus.FAILED);
+    onStatus(status);
+    await flush();
+
+    expect(target.textContent).toContain(`transactions.status.${label}.name`);
+    expect(target.querySelector('button')).toBeNull();
+    component.$destroy();
+  });
+});
 
 describe('FAILED message recall availability', () => {
   it('shows a neutral loading message until the first capability read settles', async () => {
