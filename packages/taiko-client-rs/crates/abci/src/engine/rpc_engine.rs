@@ -617,7 +617,7 @@ mod tests {
     const STORAGE_ACCOUNT: Address = Address::repeat_byte(0x5a);
     const STORAGE_HASH: B256 = B256::repeat_byte(0x77);
     const STORAGE_SLOTS: [B256; 3] =
-        [B256::with_last_byte(1), B256::with_last_byte(2), B256::repeat_byte(0xee)];
+        [B256::with_last_byte(2), B256::with_last_byte(1), B256::repeat_byte(0xee)];
 
     /// `words` keyed by [`STORAGE_ACCOUNT`], as `eth_getStorageValues` takes and answers them.
     fn of_account(words: Value) -> Value {
