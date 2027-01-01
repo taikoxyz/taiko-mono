@@ -137,5 +137,7 @@ contract TestQuotaManager is CommonTest {
         // A `_leap` near uint256 max must not overflow the `block.timestamp + _leap` addition.
         // The lookahead saturates at `quotaPeriod`, so the fully restored quota is reported.
         assertEq(qm.availableQuota(Ether, type(uint256).max), type(uint104).max);
+        // Nor is a `_leap` whose low bits are all zero cut to zero.
+        assertEq(qm.availableQuota(Ether, 1 << 160), type(uint104).max);
     }
 }
