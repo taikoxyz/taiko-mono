@@ -307,13 +307,15 @@ func (r *EventRepository) UpdateEmittedBlock(
 	id int,
 	emittedBlockID uint64,
 	data string,
-) error {
+) (bool, error) {
 	for _, e := range r.events {
 		if e.ID == id {
 			e.EmittedBlockID = emittedBlockID
 			e.Data = datatypes.JSON(data)
+
+			return true, nil
 		}
 	}
 
-	return nil
+	return false, nil
 }

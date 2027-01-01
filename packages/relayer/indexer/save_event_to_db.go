@@ -43,6 +43,18 @@ func (i *Indexer) saveEventToDB(
 		return 0, errors.Wrap(err, "i.findMessageEvent")
 	}
 
+	if existingEvent != nil && i.movedTo(existingEvent, raw) {
+		found, err := i.eventRepo.UpdateEmittedBlock(ctx, existingEvent.ID, raw.BlockNumber, string(marshalledEvent))
+		if err != nil {
+			return 0, errors.Wrap(err, "i.eventRepo.UpdateEmittedBlock")
+		}
+
+		// The start of another indexer can delete the events of the old block meanwhile.
+		if !found {
+			existingEvent = nil
+		}
+	}
+
 	var id int
 
 	// if we dont have an existing event, we want to create a database entry
@@ -79,13 +91,6 @@ func (i *Indexer) saveEventToDB(
 		// otherwise, we can use the existing event ID for the body.
 		id = existingEvent.ID
 
-		// After a reorg or a recovery, another block can hold the same message.
-		if existingEvent.EmittedBlockID != raw.BlockNumber || storedBlockHash(existingEvent) != raw.BlockHash {
-			if err := i.eventRepo.UpdateEmittedBlock(ctx, id, raw.BlockNumber, string(marshalledEvent)); err != nil {
-				return 0, errors.Wrap(err, "i.eventRepo.UpdateEmittedBlock")
-			}
-		}
-
 		// if indexing message sent event, we want to check if we need to
 		// update status.
 		if i.eventName == relayer.EventNameMessageSent {
@@ -107,6 +112,23 @@ func (i *Indexer) saveEventToDB(
 	}
 
 	return id, nil
+}
+
+// movedTo returns whether the source chain holds the log of a stored event in another block now,
+// as after a reorg or a recovery. A log can also arrive late, from a block that was replaced.
+func (i *Indexer) movedTo(event *relayer.Event, raw *types.Log) bool {
+	if event.EmittedBlockID == raw.BlockNumber && storedBlockHash(event) == raw.BlockHash {
+		return false
+	}
+
+	header, err := i.sourceHeader(new(big.Int).SetUint64(raw.BlockNumber))
+	if err != nil {
+		slog.Warn("could not check the block of a stored event", "id", event.ID, "block", raw.BlockNumber, "error", err)
+
+		return false
+	}
+
+	return header.Hash() == raw.BlockHash
 }
 
 // storedBlockHash returns the block hash that an event was stored with, or the zero hash.

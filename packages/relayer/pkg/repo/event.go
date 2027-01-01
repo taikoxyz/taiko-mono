@@ -317,7 +317,9 @@ func (r *EventRepository) DeleteOrphanedEvents(
 		return nil
 	}
 
-	return db.Delete(&relayer.Event{}, ids).Error
+	// Another indexer can move a row to its new block meanwhile.
+	return db.Where("emitted_block_id = ? AND data->>'$.Raw.blockHash' <> ?", emittedBlockID, canonicalHash.Hex()).
+		Delete(&relayer.Event{}, ids).Error
 }
 
 // FindLatestBlockID get latest block id
@@ -366,8 +368,24 @@ func (r *EventRepository) HasEventInBlock(
 	return count > 0, err
 }
 
-// UpdateEmittedBlock moves a stored event to the block that holds it now.
-func (r *EventRepository) UpdateEmittedBlock(ctx context.Context, id int, emittedBlockID uint64, data string) error {
-	return r.db.GormDB().WithContext(ctx).Model(&relayer.Event{}).Where("id = ?", id).
-		Updates(map[string]any{"emitted_block_id": emittedBlockID, "data": datatypes.JSON(data)}).Error
+// UpdateEmittedBlock moves a stored event to the block that holds it now. It returns false if the event is gone.
+func (r *EventRepository) UpdateEmittedBlock(
+	ctx context.Context,
+	id int,
+	emittedBlockID uint64,
+	data string,
+) (bool, error) {
+	db := r.db.GormDB().WithContext(ctx).Model(&relayer.Event{}).Where("id = ?", id).Session(&gorm.Session{})
+
+	res := db.Updates(map[string]any{"emitted_block_id": emittedBlockID, "data": datatypes.JSON(data)})
+	if res.Error != nil || res.RowsAffected > 0 {
+		return res.RowsAffected > 0, res.Error
+	}
+
+	// MySQL does not count a row that had these values already.
+	var count int64
+
+	err := db.Count(&count).Error
+
+	return count > 0, err
 }

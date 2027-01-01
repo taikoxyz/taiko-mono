@@ -182,5 +182,5 @@ type EventRepository interface {
 		srcChainID, destChainID, emittedBlockID uint64,
 		blockHash common.Hash,
 	) (bool, error)
-	UpdateEmittedBlock(ctx context.Context, id int, emittedBlockID uint64, data string) error
+	UpdateEmittedBlock(ctx context.Context, id int, emittedBlockID uint64, data string) (bool, error)
 }

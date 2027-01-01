@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/go-playground/assert.v1"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/db"
@@ -700,6 +701,20 @@ func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {
 	checkReplay()
 	save(processed, 1, 2, height, 0, orphan)
 	checkReplay()
+
+	// Another indexer moves the rows between the lookup and the deletion.
+	higher, same := save(processed, 1, 2, height, 0, orphan), save(processed, 1, 2, height, 0, orphan)
+	keep = append(keep, higher, same)
+	data := fmt.Sprintf(`{"Raw":{"blockHash":"%s"}}`, canonical.Hex())
+
+	require.NoError(t, db.GormDB().Callback().Delete().Before("gorm:delete").Register("move", func(tx *gorm.DB) {
+		for id, block := range map[int]uint64{higher: height + 10, same: height} {
+			found, err := r.UpdateEmittedBlock(t.Context(), id, block, data)
+			require.NoError(t, err)
+			require.True(t, found)
+		}
+	}))
+	checkReplay()
 }
 
 func TestIntegration_Event_EmittedBlock(t *testing.T) {
@@ -752,7 +767,17 @@ func TestIntegration_Event_EmittedBlock(t *testing.T) {
 		require.Equal(t, want, has, "block %d", block)
 	}
 
-	require.NoError(t, r.UpdateEmittedBlock(t.Context(), moved, 110, data(canonical.Hex())))
+	// The second call changes nothing, but the event is there.
+	for range 2 {
+		found, err := r.UpdateEmittedBlock(t.Context(), moved, 110, data(canonical.Hex()))
+		require.NoError(t, err)
+		require.True(t, found)
+	}
+
+	found, err := r.UpdateEmittedBlock(t.Context(), moved+1000, 110, data(canonical.Hex()))
+	require.NoError(t, err)
+	require.False(t, found)
+
 	require.Equal(t, uint64(110), latest(math.MaxInt64))
 
 	has, err := r.HasEventInBlock(t.Context(), sent, 1, 2, 110, canonical)

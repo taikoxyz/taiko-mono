@@ -100,7 +100,7 @@ func (i *Indexer) latestCanonicalBlock(chainID uint64) (uint64, error) {
 			return latest, nil
 		}
 
-		slog.Warn("the source chain replaced an indexed block", "chainID", chainID, "block", latest)
+		slog.Warn("no stored event of this block matches the source chain", "chainID", chainID, "block", latest)
 
 		maxBlockID = latest - 1
 	}
