@@ -20,7 +20,6 @@ import { isUserRejection } from './permit/sendFailure';
 import { hasTokenSentLog } from './tokenSentLog';
 import type { ERC20BridgeTransferOp, SubmittedBatch } from './types';
 
-// The final EIP-5792 v2 wire format, including mandatory atomicity and an opaque batch ID.
 type Capabilities = Record<Hex, { atomic?: { status: string } }>;
 type Call = { to: Address; data: Hex; value?: Hex };
 type BatchStatus = {

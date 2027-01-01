@@ -21,14 +21,8 @@ export function createTransports(chains: readonly Chain[]) {
   const transports = chains.reduce(
     (acc, chain) => {
       const { id } = chain;
-      // Pass the resolved URL, never undefined: viem 2.9.31 shared one batch scheduler between
-      // transports built without a URL, which sent one chain's reads to another chain's endpoint.
-      // An explicit URL does not depend on how viem keys its batches.
       const url = chain.rpcUrls.default.http[0];
 
-      // Fail while the config is built, not at the first read: checkForPausedContracts treats an
-      // unreadable `paused` as paused, so a chain without an endpoint would show every user an
-      // uncloseable "bridge is paused" modal.
       if (!url) throw new Error(`Chain ${id} has no RPC URL configured; batched transports need one per chain`);
 
       return { ...acc, [id]: http(url, { batch: RPC_BATCH_CONFIG }) };

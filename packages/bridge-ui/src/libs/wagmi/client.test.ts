@@ -51,7 +51,6 @@ describe('createTransports', () => {
   });
 
   it('refuses to build a transport for a chain with no RPC URL', () => {
-    // An empty `http` array resolves to undefined. Fail here, not at the first read.
     expect(() =>
       createTransports([{ id: 1, rpcUrls: { default: { http: [] } } }] as unknown as readonly Chain[]),
     ).toThrow(/no RPC URL/);

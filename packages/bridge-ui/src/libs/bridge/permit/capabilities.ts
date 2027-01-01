@@ -62,8 +62,7 @@ const contractAnswered = (error: unknown): boolean => {
   );
   if (!(cause instanceof ContractFunctionRevertedError)) return cause !== null;
   // viem builds this class for rpc code 3 and for -32603 alike, so a gateway's internal error
-  // arrives wearing a revert's class. What still tells them apart: revert bytes came back, or
-  // the node's own revert wording, where a gateway says "Internal error"
+  // arrives wearing a revert's class.
   const hasRevertData = !!cause.raw && cause.raw !== '0x';
   return hasRevertData || /revert/i.test(cause.reason ?? '');
 };
