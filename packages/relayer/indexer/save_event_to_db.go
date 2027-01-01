@@ -14,7 +14,8 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 )
 
-// saveEventToDB is used to save any type of event to the database
+// saveEventToDB is used to save any type of event to the database. receipt is the confirmed one of
+// the event's transaction, or nil if the caller did not wait for it.
 func (i *Indexer) saveEventToDB(
 	ctx context.Context,
 	marshalledEvent []byte,
@@ -25,6 +26,7 @@ func (i *Indexer) saveEventToDB(
 	eventData []byte,
 	eventValue *big.Int,
 	raw *types.Log,
+	receipt *types.Receipt,
 ) (int, error) {
 	eventType, canonicalToken, amount, err := relayer.DecodeMessageData(eventData, eventValue)
 	if err != nil {
@@ -41,6 +43,15 @@ func (i *Indexer) saveEventToDB(
 	existingEvent, err := i.findMessageEvent(ctx, msgHash, raw)
 	if err != nil {
 		return 0, errors.Wrap(err, "i.findMessageEvent")
+	}
+
+	// After a reorg, another transaction can hold the message, and the bridge UI needs its hash to claim.
+	if existingEvent != nil && receipt != nil && receipt.BlockHash == raw.BlockHash {
+		if err := i.eventRepo.ReplaceTransaction(
+			ctx, existingEvent.ID, raw.TxHash, raw.BlockNumber, string(marshalledEvent),
+		); err != nil {
+			return 0, errors.Wrap(err, "i.eventRepo.ReplaceTransaction")
+		}
 	}
 
 	var id int

@@ -231,6 +231,23 @@ func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int,
 	return nil
 }
 
+func (r *EventRepository) ReplaceTransaction(
+	ctx context.Context,
+	id int,
+	txHash common.Hash,
+	emittedBlockID uint64,
+	data string,
+) error {
+	for _, e := range r.events {
+		if e.ID == id {
+			e.EmittedBlockID = emittedBlockID
+			e.Data = datatypes.JSON(data)
+		}
+	}
+
+	return nil
+}
+
 func (r *EventRepository) Delete(
 	ctx context.Context,
 	id int,

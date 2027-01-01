@@ -8,6 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/pkg/errors"
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/bindings/bridge"
@@ -43,6 +44,8 @@ func (i *Indexer) handleMessageProcessedEvent(
 		return nil
 	}
 
+	var receipt *types.Receipt
+
 	if waitForConfirmations {
 		// we need to wait for confirmations to confirm this event is not being reverted,
 		// removed, or reorged now.
@@ -50,7 +53,8 @@ func (i *Indexer) handleMessageProcessedEvent(
 
 		defer confCtxCancel()
 
-		if _, err := relayer.WaitConfirmations(
+		var err error
+		if receipt, err = relayer.WaitConfirmations(
 			confCtx,
 			i.srcEthClient,
 			i.confirmations,
@@ -86,6 +90,7 @@ func (i *Indexer) handleMessageProcessedEvent(
 		message.Data,
 		message.Value,
 		&event.Raw,
+		receipt,
 	); err != nil {
 		return errors.Wrap(err, "i.saveEventToDB")
 	}

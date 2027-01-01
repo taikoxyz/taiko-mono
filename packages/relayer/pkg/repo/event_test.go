@@ -685,3 +685,49 @@ func TestIntegration_Event_EmittedBlock(t *testing.T) {
 		require.Equal(t, want, has, "block %d", block)
 	}
 }
+
+func TestIntegration_Event_ReplaceTransaction(t *testing.T) {
+	db, closeDB, err := testMysql(t)
+	require.NoError(t, err)
+	defer closeDB()
+
+	r, err := NewEventRepository(db)
+	require.NoError(t, err)
+
+	sent := relayer.EventNameMessageSent
+	oldTx, newTx := common.HexToHash("0x0a"), common.HexToHash("0x0b")
+	data := func(tx common.Hash, block string) string {
+		return fmt.Sprintf(`{"Raw": {"blockHash": "%s", "transactionHash": "%s"}}`, block, tx.Hex())
+	}
+
+	var ids []int
+
+	for _, msgHash := range []string{testMsgHash, testSecondMsgHash} {
+		e, err := r.Save(t.Context(), &relayer.SaveEventOpts{
+			Name: sent, Event: sent, ChainID: big.NewInt(1), DestChainID: big.NewInt(2), MsgHash: msgHash,
+			Status: relayer.EventStatusDone, EmittedBlockID: 150, Data: data(oldTx, "0x1a"),
+		})
+		require.NoError(t, err)
+
+		ids = append(ids, e.ID)
+	}
+
+	requireStored := func(msgHash string, id int, block uint64, data string) {
+		t.Helper()
+
+		e, err := r.FirstByEventAndMsgHash(t.Context(), sent, msgHash)
+		require.NoError(t, err)
+		require.Equal(t, id, e.ID)
+		require.Equal(t, relayer.EventStatusDone, e.Status)
+		require.Equal(t, block, e.EmittedBlockID)
+		require.JSONEq(t, data, string(e.Data))
+	}
+
+	require.NoError(t, r.ReplaceTransaction(t.Context(), ids[0], newTx, 110, data(newTx, "0x1b")))
+	requireStored(testMsgHash, ids[0], 110, data(newTx, "0x1b"))
+	requireStored(testSecondMsgHash, ids[1], 150, data(oldTx, "0x1a"))
+
+	// The same transaction in another block
+	require.NoError(t, r.ReplaceTransaction(t.Context(), ids[0], newTx, 120, data(newTx, "0x1c")))
+	requireStored(testMsgHash, ids[0], 110, data(newTx, "0x1b"))
+}

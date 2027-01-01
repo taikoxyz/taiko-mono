@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/assert"
@@ -266,4 +267,81 @@ func TestInitFromConfigRejectsZeroBlockBatchSize(t *testing.T) {
 	})
 
 	require.EqualError(t, err, "blockBatchSize must be greater than zero")
+}
+
+// reorgedChain has each transaction in the block that receipts gives for it.
+type reorgedChain struct {
+	mock.EthClient
+	receipts map[common.Hash]common.Hash
+}
+
+func (c *reorgedChain) TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error) {
+	blockHash, ok := c.receipts[txHash]
+	if !ok {
+		return nil, ethereum.NotFound
+	}
+
+	return &types.Receipt{BlockNumber: big.NewInt(1), BlockHash: blockHash}, nil
+}
+
+func TestStoredEventTakesTheTransactionThatHoldsItsMessageAfterAReorg(t *testing.T) {
+	oldTx, newTx := common.HexToHash("0x0a"), common.HexToHash("0x0b")
+	oldBlock, newBlock, otherBlock := common.HexToHash("0x1a"), common.HexToHash("0x1b"), common.HexToHash("0x1c")
+
+	for _, name := range []string{relayer.EventNameMessageSent, relayer.EventNameMessageProcessed} {
+		t.Run(name, func(t *testing.T) {
+			svc, _ := newTestService(Sync, FilterAndSubscribe)
+			repo := svc.eventRepo.(*mock.EventRepository)
+			svc.eventName = name
+			svc.cfg = &Config{ConfirmationTimeout: time.Second}
+
+			handle := func(tx, block common.Hash, number uint64) {
+				t.Helper()
+
+				msgHash := mock.SuccessMsgHash
+				message := bridge.IBridgeMessage{DestChainId: mock.MockChainID.Uint64(), Value: new(big.Int)}
+				raw := types.Log{TxHash: tx, BlockHash: block, BlockNumber: number}
+
+				if name == relayer.EventNameMessageSent {
+					event := &bridge.BridgeMessageSent{MsgHash: msgHash, Message: message, Raw: raw}
+					require.NoError(t, svc.handleMessageSentEvent(t.Context(), svc.srcChainId, event, true))
+				} else {
+					event := &bridge.BridgeMessageProcessed{MsgHash: msgHash, Message: message, Raw: raw}
+					require.NoError(t, svc.handleMessageProcessedEvent(t.Context(), svc.srcChainId, event, true))
+				}
+			}
+
+			requireStored := func(tx, block common.Hash, number uint64) {
+				t.Helper()
+
+				var data struct {
+					Raw struct{ TransactionHash, BlockHash common.Hash }
+				}
+
+				events := repo.SavedEvents()
+				require.Len(t, events, 1)
+				require.NoError(t, json.Unmarshal(events[0].Data, &data))
+				require.Equal(t, tx, data.Raw.TransactionHash)
+				require.Equal(t, block, data.Raw.BlockHash)
+				require.Equal(t, number, events[0].EmittedBlockID)
+			}
+
+			svc.srcEthClient = &reorgedChain{receipts: map[common.Hash]common.Hash{oldTx: oldBlock}}
+			handle(oldTx, oldBlock, 150)
+			requireStored(oldTx, oldBlock, 150)
+
+			saved := *repo.SavedEvents()[0]
+
+			// After the reorg the old transaction sends another message, in another block.
+			svc.srcEthClient = &reorgedChain{receipts: map[common.Hash]common.Hash{newTx: newBlock, oldTx: otherBlock}}
+			handle(newTx, newBlock, 110)
+			requireStored(newTx, newBlock, 110)
+			require.Equal(t, saved.ID, repo.SavedEvents()[0].ID)
+			require.Equal(t, saved.Status, repo.SavedEvents()[0].Status)
+
+			// A late log of the old chain changes nothing.
+			handle(oldTx, oldBlock, 150)
+			requireStored(newTx, newBlock, 110)
+		})
+	}
 }
