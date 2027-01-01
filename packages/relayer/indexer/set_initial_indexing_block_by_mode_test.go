@@ -251,18 +251,18 @@ func (c *noFinalizedBlock) HeaderByNumber(ctx context.Context, number *big.Int) 
 	return c.chain.HeaderByNumber(ctx, number)
 }
 
-type rpcAnswer struct{ error }
-
-func (rpcAnswer) ErrorCode() int { return -32000 }
-
 func TestSyncUsesTheHeadOnlyIfTheNodeHasNoFinalizedBlock(t *testing.T) {
 	svc, _ := newTestService(Sync, FilterAndSubscribe)
 
-	svc.srcEthClient = &noFinalizedBlock{&chain{head: 50}, rpcAnswer{errors.New("finalized block not found")}}
-	require.NoError(t, svc.setInitialIndexingBlockByMode(Sync, svc.srcChainId))
+	for _, err := range []error{ethereum.NotFound, errors.New("finalized block not found")} {
+		svc.srcEthClient = &noFinalizedBlock{&chain{head: 50}, err}
+		require.NoError(t, svc.setInitialIndexingBlockByMode(Sync, svc.srcChainId))
+	}
 
-	svc.srcEthClient = &noFinalizedBlock{&chain{head: 50}, context.DeadlineExceeded}
-	require.ErrorIs(t, svc.setInitialIndexingBlockByMode(Sync, svc.srcChainId), context.DeadlineExceeded)
+	for _, err := range []error{context.DeadlineExceeded, errors.New("limit exceeded")} {
+		svc.srcEthClient = &noFinalizedBlock{&chain{head: 50}, err}
+		require.ErrorIs(t, svc.setInitialIndexingBlockByMode(Sync, svc.srcChainId), err)
+	}
 }
 
 // The chain can leave a block and come back to it, and the replay can fail to save an event.

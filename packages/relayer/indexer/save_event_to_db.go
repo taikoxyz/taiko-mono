@@ -79,8 +79,16 @@ func (i *Indexer) saveEventToDB(
 		// otherwise, we can use the existing event ID for the body.
 		id = existingEvent.ID
 
-		if err := i.replaceTransaction(ctx, existingEvent, marshalledEvent, raw); err != nil {
-			return 0, errors.Wrap(err, "i.replaceTransaction")
+		// The crawler and the indexer can both have stored the message.
+		stored, err := i.eventRepo.FindAllByEventAndMsgHash(ctx, i.eventName, msgHash)
+		if err != nil {
+			return 0, errors.Wrap(err, "i.eventRepo.FindAllByEventAndMsgHash")
+		}
+
+		for _, event := range stored {
+			if err := i.replaceTransaction(ctx, event, marshalledEvent, raw); err != nil {
+				return 0, errors.Wrap(err, "i.replaceTransaction")
+			}
 		}
 
 		// if indexing message sent event, we want to check if we need to

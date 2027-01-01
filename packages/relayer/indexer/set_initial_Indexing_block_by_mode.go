@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"math/big"
+	"strings"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -44,9 +45,8 @@ func (i *Indexer) setInitialIndexingBlockByMode(
 func (i *Indexer) syncStart(chainID uint64) (uint64, error) {
 	limit, err := i.sourceHeader(big.NewInt(rpc.FinalizedBlockNumber.Int64()))
 
-	// A young chain has no finalized block. Some nodes answer that with an error.
-	var answer rpc.Error
-	if errors.Is(err, ethereum.NotFound) || errors.As(err, &answer) {
+	// A young chain has no finalized block. Some nodes answer null, and geth answers with an error.
+	if err != nil && strings.Contains(err.Error(), ethereum.NotFound.Error()) {
 		slog.Warn("no finalized block, using the head instead", "chainID", chainID, "error", err)
 
 		limit, err = i.sourceHeader(nil)

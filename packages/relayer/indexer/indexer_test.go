@@ -324,12 +324,12 @@ func TestStoredEventTakesTheTransactionThatHoldsItsMessageAfterAReorg(t *testing
 					Raw struct{ TransactionHash, BlockHash common.Hash }
 				}
 
-				events := repo.SavedEvents()
-				require.Len(t, events, 1)
-				require.NoError(t, json.Unmarshal(events[0].Data, &data))
-				require.Equal(t, tx, data.Raw.TransactionHash)
-				require.Equal(t, block, data.Raw.BlockHash)
-				require.Equal(t, number, events[0].EmittedBlockID)
+				for _, event := range repo.SavedEvents() {
+					require.NoError(t, json.Unmarshal(event.Data, &data))
+					require.Equal(t, tx, data.Raw.TransactionHash)
+					require.Equal(t, block, data.Raw.BlockHash)
+					require.Equal(t, number, event.EmittedBlockID)
+				}
 			}
 
 			oldChain := map[common.Hash]common.Hash{oldTx: oldBlock}
@@ -342,6 +342,17 @@ func TestStoredEventTakesTheTransactionThatHoldsItsMessageAfterAReorg(t *testing
 			requireStored(oldTx, oldBlock, 150)
 
 			saved := *repo.SavedEvents()[0]
+
+			// The crawler stored the message at the same time.
+			_, err := repo.Save(t.Context(), &relayer.SaveEventOpts{
+				Data:           string(saved.Data),
+				ChainID:        svc.srcChainId,
+				DestChainID:    svc.destChainId,
+				MsgHash:        saved.MsgHash,
+				Event:          name,
+				EmittedBlockID: saved.EmittedBlockID,
+			})
+			require.NoError(t, err)
 
 			svc.srcEthClient = &reorgedChain{receipts: newChain}
 
@@ -357,6 +368,8 @@ func TestStoredEventTakesTheTransactionThatHoldsItsMessageAfterAReorg(t *testing
 				handle(oldTx, oldBlock, 150)
 				requireStored(newTx, newBlock, 110)
 			}
+
+			require.Len(t, repo.SavedEvents(), 2)
 		})
 	}
 }
