@@ -4,10 +4,6 @@
 #
 # Configures the SGX verifier's trusted MRENCLAVE/MRSIGNER allowlist, registers
 # SGX instances from raw Intel DCAP quotes, and toggles local-report enforcement.
-#
-# NOTE: TCB info and QE identity are NO LONGER configured here. They are sourced
-# from Automata's on-chain PCCS through the DCAP attestation entrypoint, so the
-# old --qeid / --tcb flags (and ATTESTATION_ADDRESS) have been removed.
 
 set -e
 
@@ -106,13 +102,13 @@ load_env() {
     echo "Loaded environment: $1 (SGX_VERIFIER_ADDRESS=$SGX_VERIFIER_ADDRESS)"
 }
 
-# Parse arguments
-SET_MRENCLAVE=false
-SET_MRSIGNER=false
-REGISTER_INSTANCE=false
-TOGGLE_CHECK=false
-MRENCLAVE_ENABLE=true
-MRSIGNER_ENABLE=true
+# Parse arguments into the flags that ConfigureSgxVerifier.s.sol reads from the environment
+export SET_MRENCLAVE=false
+export SET_MRSIGNER=false
+export REGISTER_INSTANCE=false
+export TOGGLE_CHECK=false
+export MRENCLAVE_ENABLE=true
+export MRSIGNER_ENABLE=true
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -169,19 +165,6 @@ done
 [[ -z "$PRIVATE_KEY" ]] && { echo "Error: PRIVATE_KEY not set"; exit 1; }
 [[ -z "$FORK_URL" ]] && { echo "Error: FORK_URL not set"; exit 1; }
 [[ -z "$SGX_VERIFIER_ADDRESS" ]] && { echo "Error: SGX_VERIFIER_ADDRESS not set (pass --env NAME or export it)"; exit 1; }
-
-# Warn about removed variables that may linger in the environment from older workflows.
-if [[ -n "${ATTESTATION_ADDRESS:-}" || -n "${PEM_CERTCHAIN_ADDRESS:-}" ]]; then
-    echo "WARNING: ATTESTATION_ADDRESS/PEM_CERTCHAIN_ADDRESS are no longer used and will be ignored."
-fi
-
-# Export configuration flags consumed by ConfigureSgxVerifier.s.sol
-export SET_MRENCLAVE=$SET_MRENCLAVE
-export SET_MRSIGNER=$SET_MRSIGNER
-export REGISTER_INSTANCE=$REGISTER_INSTANCE
-export TOGGLE_CHECK=$TOGGLE_CHECK
-export MRENCLAVE_ENABLE=$MRENCLAVE_ENABLE
-export MRSIGNER_ENABLE=$MRSIGNER_ENABLE
 
 echo "=== Configuration ==="
 echo "RPC: $FORK_URL"

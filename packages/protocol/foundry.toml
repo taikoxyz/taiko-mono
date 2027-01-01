@@ -11,12 +11,9 @@ solc_version = "0.8.30"
 # Taiko L2 is also on Osaka, but the two chains can fork independently again, so the L2 profiles
 # (layer2, shared, genesis) below set `evm_version` explicitly instead of inheriting this value.
 evm_version = "osaka"
-# Fuzzing configuration (updated for newer Foundry versions)
 fuzz = { runs = 200, show_logs = false }
 # Exclude genesis tests - they require special setup via genesis.test.sh
 no_match_path = "test/genesis/*"
-
-# Note: yul is not a standard Foundry config option in newer versions
 
 remappings = [
     "openzeppelin/=node_modules/@openzeppelin/",
@@ -50,19 +47,14 @@ remappings = [
     "script/=script/",
 ]
 
-# Do not change the block_gas_limit value, TaikoL2.t.sol depends on it.
-# For mainnet_mock tokenomics test we need a huge value to run lots of iterations.
-# Use 30M for TaikoL2.t.sol related tests, only use this number with mainnet simulation.
 block_gas_limit = 80_000_000
 
 fs_permissions = [
     { access = "read", path = "./out" },
     { access = "read-write", path = "./deployments" },
-    { access = "read-write", path = "./gas-reports" },
     { access = "read-write", path = "./script/layer1/proposals/" },
     { access = "read", path = "./test" },
     { access = "read", path = "./script/" },
-    { access = "read", path = "./genesis" },
     { access = "read", path = "../../testdata/etna_vectors" },
     { access = "read", path = "../../testdata/etna_current_conformance" },
 ]
@@ -110,7 +102,6 @@ exclude_lints = [
     "unwrapped-modifier-logic",
     "mixed-case-function",
     "unsafe-cheatcode",
-    "max-line-length"
 ]
 
 [profile.layer1]

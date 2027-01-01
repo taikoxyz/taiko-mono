@@ -88,13 +88,13 @@ def blank_strings(code: str) -> str:
     return "".join(out)
 
 
-def balanced(code: str, open_at: int) -> int:
-    """Returns the index of the parenthesis that closes the one at `open_at`."""
+def balanced(code: str, open_at: int, pair: str = "()") -> int:
+    """Returns the index of the bracket of `pair` that closes the one at `open_at`."""
     depth = 0
     for i in range(open_at, len(code)):
-        if code[i] == "(":
+        if code[i] == pair[0]:
             depth += 1
-        elif code[i] == ")":
+        elif code[i] == pair[1]:
             depth -= 1
             if depth == 0:
                 return i
@@ -130,23 +130,10 @@ def is_string_reason(expr: str) -> bool:
     return bool(REASON_STRING.match(expr))
 
 
-def braced(code: str, open_at: int) -> int:
-    """Returns the index of the brace that closes the one at `open_at`."""
-    depth = 0
-    for i in range(open_at, len(code)):
-        if code[i] == "{":
-            depth += 1
-        elif code[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return i
-    return len(code)
-
-
 def check_error_placement(path: str, code: str) -> list[tuple[str, str]]:
     found = []
     for m in re.finditer(r"\b(contract|library|interface)\s+(\w+)[^{;]*\{", code):
-        body = code[m.end() : braced(code, m.end() - 1)]
+        body = code[m.end() : balanced(code, m.end() - 1, "{}")]
         functions = re.finditer(r"\b(function\s+\w+|constructor|modifier|receive|fallback)\b", body)
         last_function = max((f.start() for f in functions), default=-1)
         for error in re.finditer(r"\berror\s+(\w+)\s*\(", body):
@@ -224,8 +211,6 @@ def collect(root: Path) -> collections.Counter:
 
 
 def read_baseline() -> collections.Counter:
-    if not BASELINE.exists():
-        return collections.Counter()
     lines = BASELINE.read_text().splitlines()
     return collections.Counter(l for l in lines if l and not l.startswith("#"))
 

@@ -1,4 +1,3 @@
-/* eslint node/no-unsupported-features/es-builtins: 0 */
 // Taken from
 // https://github.com/defi-wonderland/smock/blob/dev/src/utils/storage.ts
 const { ethers } = require("ethers");
@@ -44,7 +43,7 @@ export async function getStorageLayout(
     name: string,
 ): Promise<SolidityStorageLayout> {
     const artifactPath =
-        name === "RegularERC20" || name === "CheckpointManager"
+        name === "RegularERC20"
             ? `../../../out/shared/${name}.sol/${name}.json`
             : `../../../out/layer2/${name}.sol/${name}.json`;
     const artifact = require(artifactPath);
@@ -155,9 +154,6 @@ export function computeStorageSlots(
  * @returns the string without "0x".
  */
 export const remove0x = (str: string): string => {
-    if (str === undefined) {
-        return str;
-    }
     return str.startsWith("0x") ? str.slice(2) : str;
 };
 
@@ -210,16 +206,6 @@ function encodeVariable(
                 },
             ];
         } else if (variableType.label === "bool") {
-            // Do some light parsing here to make sure "true" and "false" are recognized.
-            if (typeof variable === "string") {
-                if (variable === "false") {
-                    variable = false;
-                }
-                if (variable === "true") {
-                    variable = true;
-                }
-            }
-
             if (typeof variable !== "boolean") {
                 throw new Error(`invalid bool type: ${variable}`);
             }
@@ -255,18 +241,10 @@ function encodeVariable(
                     ),
                 },
             ];
-        } else if (
-            variableType.label.startsWith("uint") ||
-            variableType.label.startsWith("int")
-        ) {
-            let valueLength = remove0x(
+        } else if (variableType.label.startsWith("uint")) {
+            const valueLength = remove0x(
                 ethers.BigNumber.from(variable).toHexString(),
             ).length;
-            if (variableType.label.startsWith("int")) {
-                valueLength = remove0x(
-                    ethers.BigNumber.from(variable).toHexString().slice(1),
-                ).length;
-            }
 
             if (valueLength / 2 > parseInt(variableType.numberOfBytes, 10)) {
                 throw new Error(
@@ -308,11 +286,7 @@ function encodeVariable(
             );
         }
 
-        // `string` types are converted to utf8 bytes, `bytes` are left as-is (assuming 0x prefixed).
-        const bytes =
-            storageObj.type === "string"
-                ? ethers.utils.toUtf8Bytes(variable)
-                : fromHexString(variable);
+        const bytes = fromHexString(variable);
 
         // ref: https://docs.soliditylang.org/en/v0.8.4/internals/layout_in_storage.html#bytes-and-string
         if (bytes.length < 32) {
@@ -334,38 +308,6 @@ function encodeVariable(
                     ),
                 },
             ];
-        } else {
-            let slots: StorageSlotPair[] = [];
-            // According to the solidity docs (https://docs.soliditylang.org/en/v0.8.4/internals/layout_in_storage.html#bytes-and-string)
-            // For bytes or strings that store data which is 32 or more bytes long, the main slot p stores length * 2 + 1
-            // and the data is stored as usual in keccak256(p)
-            slots = slots.concat({
-                key: slotKey,
-                val: padNumHexSlotValue(bytes.length * 2 + 1, 0),
-            });
-
-            // Each storage slot has 32 bytes so we make sure to slice the large bytes into 32bytes chunks
-            for (let i = 0; i * 32 < bytes.length; i++) {
-                // We calculate the Storage Slot key based on the solidity docs (see above link)
-                const key = ethers.BigNumber.from(
-                    ethers.utils.keccak256(slotKey),
-                )
-                    .add(ethers.BigNumber.from(i.toString(16)))
-                    .toHexString();
-                slots = slots.concat({
-                    key,
-                    val: ethers.utils.hexlify(
-                        ethers.utils
-                            .concat([
-                                bytes.slice(i * 32, i * 32 + 32),
-                                ethers.constants.HashZero,
-                            ])
-                            .slice(0, 32),
-                    ),
-                });
-            }
-
-            return slots;
         }
     } else if (variableType.encoding === "mapping") {
         if (
@@ -427,77 +369,6 @@ function encodeVariable(
             );
         }
         return slots;
-    } else if (variableType.encoding === "dynamic_array") {
-        if (variableType.base === undefined) {
-            // Should never happen in practice but required to maintain proper typing.
-            throw new Error(
-                `variable is an array but has no base: ${variableType}`,
-            );
-        }
-        // In slotKey we save the length of the array
-        let slots: StorageSlotPair[] = [
-            {
-                key: slotKey,
-                val: padNumHexSlotValue(variable.length, 0),
-            },
-        ];
-
-        let numberOfBytes: number = 0;
-        let nextBaseSlotKey = ethers.BigNumber.from(
-            ethers.utils.keccak256(slotKey),
-        );
-
-        // We need to find the number of bytes the base type has.
-        // The `numberOfBytes` variable will help us deal with packed arrays.
-        // We should only care for packed values only if the `numberOfBytes` is less than 16 otherwise there is no packing.
-        if (variableType.base.startsWith("t_bool")) {
-            numberOfBytes = 1;
-        } else if (
-            variableType.base.startsWith("t_uint") ||
-            variableType.base.startsWith("t_int")
-        ) {
-            // We find the number of bits from the base and divide it with 8 to get the number of bytes
-            numberOfBytes = Number(variableType.base.replace(/\D/g, "")) / 8;
-            // If we have more than 16Bytes for each value then we don't care about packed variables.
-            numberOfBytes > 16 ? 0 : numberOfBytes;
-        }
-
-        let offset: number = -numberOfBytes;
-        for (let i = 0; i < variable.length; i++) {
-            // If the values are packed then we need to keep track of the offset and when to change slot
-            if (numberOfBytes > 0) {
-                offset += numberOfBytes;
-                if (offset >= 32) {
-                    offset = 0;
-                    nextBaseSlotKey = nextBaseSlotKey.add(
-                        ethers.BigNumber.from(1),
-                    );
-                }
-            } else {
-                offset = 0;
-                nextBaseSlotKey = ethers.BigNumber.from(
-                    ethers.utils.keccak256(slotKey),
-                ).add(ethers.BigNumber.from(i.toString(16)));
-            }
-
-            slots = slots.concat(
-                encodeVariable(
-                    variable[i],
-                    {
-                        label: "",
-                        offset,
-                        slot: "0",
-                        type: variableType.base,
-                        astId: 0,
-                        contract: "",
-                    },
-                    storageTypes,
-                    nestedSlotOffset,
-                    nextBaseSlotKey.toHexString(),
-                ),
-            );
-        }
-        return slots;
     }
 
     throw new Error(
@@ -506,23 +377,26 @@ function encodeVariable(
 }
 
 /**
- * Takes number slot value (in hex), left-pads it with zeros or f (when negative),
- * and displaces it by a given offset.
+ * Encodes a non-negative number or an address as a 32-byte word.
+ */
+export function word(value: any): string {
+    return ethers.utils.hexZeroPad(
+        ethers.BigNumber.from(value).toHexString(),
+        32,
+    );
+}
+
+/**
+ * Takes number slot value, left-pads it with zeros, and displaces it by a given offset.
  *
- * @param val Number to pad.
+ * @param val Number to pad; a negative one is refused.
  * @param offset Number of bytes to offset from the right.
  * @return Padded hex string.
  */
 function padNumHexSlotValue(val: any, offset: number): string {
-    const bn = ethers.BigNumber.from(val);
-
-    return (
-        "0x" +
-        bigNumberToHex(bn)
-            .padStart(64 - offset * 2, bn.isNegative() ? "f" : "0") // Pad the start with 64 - offset bytes
-            .padEnd(64, "0") // Pad the end (up to 64 bytes) with zero bytes.
-            .toLowerCase() // Making this lower case makes assertions more consistent later.
-    );
+    return ethers.utils
+        .hexZeroPad(ethers.BigNumber.from(val).toHexString(), 32 - offset)
+        .padEnd(66, "0"); // Pad the end (up to 32 bytes) with zero bytes.
 }
 
 /**
@@ -554,48 +428,3 @@ export const fromHexString = (inp: Buffer | string): Buffer => {
 
     return Buffer.from(inp);
 };
-
-/**
- * Turn big numbers into hex (positive and negative)
- * Source: https://coolaj86.com/articles/convert-decimal-to-hex-with-js-bigints/
- * @param bn big number to parse
- * @returns hex representation of the big number
- */
-export function bigNumberToHex(bn: any) {
-    let bi = BigInt(bn.toBigInt());
-
-    let pos = true;
-    if (bi < 0) {
-        pos = false;
-        bi = bitnot(bi);
-    }
-
-    let hex = bi.toString(16);
-    if (hex.length % 2) {
-        hex = "0" + hex;
-    }
-
-    if (pos && 0x80 & parseInt(hex.slice(0, 2), 16)) {
-        hex = "00" + hex;
-    }
-
-    return hex;
-}
-
-function bitnot(bi: BigInt) {
-    let bin = (-bi).toString(2);
-    let prefix = "";
-    while (bin.length % 8) {
-        bin = "0" + bin;
-    }
-    if (bin[0] === "1" && bin.slice(1).indexOf("1") !== -1) {
-        prefix = "11111111";
-    }
-    bin = bin
-        .split("")
-        .map(function (i) {
-            return i === "0" ? "1" : "0";
-        })
-        .join("");
-    return BigInt("0b" + prefix + bin) + BigInt(1);
-}

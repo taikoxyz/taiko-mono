@@ -49,10 +49,6 @@ module.exports = {
       EtnaStaking: getConstantAddress(this.chainId, 10003),
     };
   },
-  // L2 EIP-1559 baseFee calculation related fields.
-  param1559: {
-    gasExcess: 1,
-  },
   // Option to pre-deploy an ERC-20 token.
   predeployERC20: true,
   remoteSignalService: "0x0000000000000000000000000000000000000000",

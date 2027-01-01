@@ -14,7 +14,7 @@ export async function deployERC20(
     config: any,
     result: Result,
 ): Promise<Result> {
-    const { contractOwner, chainId, seedAccounts } = config;
+    const { seedAccounts } = config;
 
     const alloc: any = {};
     const storageLayouts: any = {};
@@ -25,19 +25,10 @@ export async function deployERC20(
 
     artifact.contractName = "RegularERC20";
 
-    let address: string;
-    if (
-        config.contractAddresses &&
-        ethers.utils.isAddress(config.contractAddresses[artifact.contractName])
-    ) {
-        address = config.contractAddresses[artifact.contractName];
-    } else {
-        address = ethers.utils.getCreate2Address(
-            contractOwner,
-            ethers.utils.keccak256(
-                ethers.utils.toUtf8Bytes(`${chainId}${artifact.contractName}`),
-            ),
-            ethers.utils.keccak256(ethers.utils.toUtf8Bytes(artifact.bytecode)),
+    const address = config.contractAddresses.RegularERC20;
+    if (!ethers.utils.isAddress(address)) {
+        throw new Error(
+            "genesis config: contractAddresses.RegularERC20 must be an address",
         );
     }
 
