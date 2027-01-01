@@ -255,9 +255,9 @@ contract TestBridge2_signalServiceControl is TestBridge2MerkleProofBase {
     /// @notice A signal service that rejects the control has only shown that it verifies. What it
     /// verified still has to pass: bytes that are no proof, the proof of another message, no proof
     /// for a signal that is not cached, and any proof while the signal service is paused are all
-    /// rejected, and cost the message nothing.
+    /// rejected, and cost the message nothing. Here Bob bridges Ether to himself.
     function test_processMessage_RevertWhen_ProofInvalidOrMissingOrSignalServicePaused() public {
-        (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
+        (IBridge.Message memory sent, bytes32 hash) = _send(Bob);
         (, bytes32 otherHash) = _send(Zachary);
         bytes memory proof = _checkpointAndProveMessageSignal(hash);
         bytes memory otherProof = _checkpointAndProveMessageSignal(otherHash);
@@ -276,14 +276,19 @@ contract TestBridge2_signalServiceControl is TestBridge2MerkleProofBase {
 
         assertTrue(taikoBridge.messageStatus(hash) == IBridge.Status.NEW);
         assertEq(address(taikoBridge).balance, bridgeBalance);
-        assertEq(Zachary.balance, 0);
+        assertEq(Bob.balance, 0);
 
         assertTrue(taikoBridge.isMessageReceived(sent, proof));
         vm.prank(Carol);
         (IBridge.Status status,) = taikoBridge.processMessage(sent, proof);
         assertTrue(status == IBridge.Status.DONE);
-        assertEq(Zachary.balance, VALUE);
+        assertEq(Bob.balance, VALUE);
+
+        // The proof stays valid; the message status is what rejects a second claim.
         assertTrue(taikoBridge.isMessageReceived(sent, proof));
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(Carol);
+        taikoBridge.processMessage(sent, proof);
     }
 
     /// @notice The same for a recall: none of these gets a message refunded, and its genuine
@@ -315,6 +320,9 @@ contract TestBridge2_signalServiceControl is TestBridge2MerkleProofBase {
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RECALLED);
         assertEq(Bob.balance, VALUE);
         assertTrue(eBridge.isMessageFailed(sent, proof));
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(Carol);
+        eBridge.recallMessage(sent, proof);
     }
 
     // ---------------------------------------------------------------

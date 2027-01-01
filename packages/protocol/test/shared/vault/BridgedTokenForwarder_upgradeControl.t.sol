@@ -335,11 +335,19 @@ abstract contract ForwarderUpgradeControlTests is ForwarderKit {
         address dedicated = _newImpl(9);
         bytes memory denied = _error(BridgedTokenForwarder.BTF_ACCESS_DENIED.selector);
 
-        // A transfer of ownership that was only started changes nothing.
+        // Only the owner starts a transfer of ownership, and that alone changes nothing.
+        vm.prank(Frank);
+        vm.expectRevert(bytes(NOT_OWNER));
+        BridgedTokenBase(token).transferOwnership(Frank);
         vm.prank(deployer);
         BridgedTokenBase(token).transferOwnership(Emma);
         assertEq(_ownerSlot(token), deployer);
         _assertUpgradeRefused(token, Emma, dedicated, denied);
+
+        // Nobody accepts it in place of the new owner.
+        vm.prank(Frank);
+        vm.expectRevert("Ownable2Step: caller is not the new owner");
+        BridgedTokenBase(token).acceptOwnership();
 
         // Once it is accepted, the new owner upgrades and the previous one does not.
         vm.prank(Emma);

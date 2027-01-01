@@ -26,9 +26,16 @@ contract TestERC1155Vault is BridgedERC1155BeaconTestBase {
         // A collection without a name and a symbol, which ERC1155 does not require.
         CanonicalERC1155Token token = new CanonicalERC1155Token("", "");
         token.mint(Alice, 1, 10);
+        token.mint(Alice, 2, 10);
 
+        uint256[] memory tokenIds = new uint256[](2);
+        tokenIds[0] = 1;
+        tokenIds[1] = 2;
+        uint256[] memory amounts = new uint256[](2);
+        amounts[0] = 2;
+        amounts[1] = 5;
         BaseNFTVault.BridgeTransferOp memory op =
-            _op(taikoChainId, David, address(token), _toArray(1), _toArray(2));
+            _op(taikoChainId, David, address(token), tokenIds, amounts);
         op.destOwner = address(0);
         op.fee = FEE;
         op.gasLimit = GAS_LIMIT;
@@ -40,11 +47,13 @@ contract TestERC1155Vault is BridgedERC1155BeaconTestBase {
         assertEq(message.destOwner, Alice);
         assertEq(token.balanceOf(Alice, 1), 8);
         assertEq(token.balanceOf(address(eVault), 1), 2);
+        assertEq(token.balanceOf(address(eVault), 2), 5);
 
         _deliver(message);
 
         address btoken = tVault.canonicalToBridged(ethereumChainId, address(token));
         assertEq(ERC1155(btoken).balanceOf(David, 1), 2);
+        assertEq(ERC1155(btoken).balanceOf(David, 2), 5);
         assertEq(David.balance, etherValue - FEE);
     }
 

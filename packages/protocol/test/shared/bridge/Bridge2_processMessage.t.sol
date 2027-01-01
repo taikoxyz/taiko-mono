@@ -296,6 +296,16 @@ contract TestBridge2_processMessage is TestBridge2Base {
         // handful of opcodes below it (57 gas as measured).
         assertLe(wallet.recordedBudget(), _EXPECTED_SEND_BUDGET);
         assertGe(wallet.recordedBudget(), _EXPECTED_SEND_BUDGET - 100);
+
+        // The refund of an unused fee, after an invocation that succeeds, gets the same allowance.
+        MessageReceiver_RecordingGasBudget refundWallet = new MessageReceiver_RecordingGasBudget();
+        IBridge.Message memory message = _l2ToL1Message(address(refundWallet), 2 ether);
+        message.to = David;
+        message.fee = 5_000_000;
+        eBridge.processMessage(message, FAKE_PROOF);
+
+        assertLe(refundWallet.recordedBudget(), _EXPECTED_SEND_BUDGET);
+        assertGe(refundWallet.recordedBudget(), _EXPECTED_SEND_BUDGET - 100);
     }
 
     /// @dev Self-claim (msg.sender == destOwner) with an invocable `to`: processMessage forwards

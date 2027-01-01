@@ -106,8 +106,11 @@ abstract contract ForwarderForwardingTests is ForwarderKit {
             assertTrue(IERC165(forwarded).supportsInterface(interfaceIds[i]));
             assertTrue(IERC165(viaBeacon).supportsInterface(interfaceIds[i]));
         }
-        assertFalse(IERC165(forwarded).supportsInterface(0xffffffff));
-        assertFalse(IERC165(viaBeacon).supportsInterface(0xffffffff));
+        bytes4[2] memory unsupported = [bytes4(0xffffffff), bytes4(keccak256("no interface"))];
+        for (uint256 i; i < unsupported.length; ++i) {
+            assertFalse(IERC165(forwarded).supportsInterface(unsupported[i]));
+            assertFalse(IERC165(viaBeacon).supportsInterface(unsupported[i]));
+        }
 
         TokenCall[] memory forwardedCalls = _calls(forwarded);
         TokenCall[] memory beaconCalls = _calls(viaBeacon);
