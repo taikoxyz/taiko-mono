@@ -9,7 +9,7 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 /// @dev The block-start call. Penalty cases scale the spec's examples by m = minStake.
 contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
-    /// @dev K_i is the key of private key i; K9's prefix is 0x03.
+    /// @dev K_i is key number i.
     uint256 private constant _K1 = 1;
     uint256 private constant _K2 = 2;
     uint256 private constant _K3 = 3;
@@ -70,9 +70,9 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         _blockStart(0, 1 << 4);
         _blockStart(0, 1 << 4);
         assertEq(staking.missCount(4), 2, "bond A in seat 4 at count 2");
-        (, bytes32 xA) = EtnaTestKeys.fallbackKey(_K1);
-        (, bytes32 xB) = EtnaTestKeys.fallbackKey(_K2);
-        assertEq(bytes32(_word(3 + 2 * 4)), xA, "record 4 holds A");
+        (bytes32 headA,) = EtnaTestKeys.fallbackKey(_K1);
+        (bytes32 headB,) = EtnaTestKeys.fallbackKey(_K2);
+        assertEq(bytes32(_word(3 + 2 * 4)), headA, "record 4 holds A");
 
         _requestExit(a);
         uint256 b = _register(_K2, David, _M);
@@ -80,7 +80,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(staking.missCount(4), 0, "B starts at count 0");
         assertEq(_keySeatWord(EtnaTestKeys.ckAddr(_K1)), bytes32(0), "A's key word is zero");
         assertEq(_keySeatWord(EtnaTestKeys.ckAddr(_K2)), bytes32(uint256(0x0401)), "B's key word");
-        assertEq(bytes32(_word(3 + 2 * 4)), xA, "record 4 still holds A within the block");
+        assertEq(bytes32(_word(3 + 2 * 4)), headA, "record 4 still holds A within the block");
 
         _blockStart(0, 0);
         assertEq(staking.missCount(4), 0, "a clear bit leaves count 0");
@@ -88,7 +88,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         vm.roll(127);
         _blockStart(0, 0);
         _assertRecord(4, _K2, _M / VP_UNIT, "record 4 holds B at the boundary");
-        assertEq(bytes32(_word(3 + 2 * 4)), xB, "record 4 word 1 is B's X");
+        assertEq(bytes32(_word(3 + 2 * 4)), headB, "record 4 word 1 is B's head");
         _blockStart(0, 1 << 4);
         assertEq(staking.missCount(4), 1, "B's own first miss");
     }
@@ -528,7 +528,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         uint256 limit = (2 ** 64) * cfg.vpUnit;
         _topUp(a, limit - 1 - _M);
         _blockStart(1, 0x2);
-        assertEq(_word(4) >> 8, type(uint64).max, "the largest power fits");
+        assertEq(_word(4) >> 64, type(uint64).max, "the largest power fits");
         assertEq(staking.missCount(1), 1, "seat 1 at count 1");
 
         _topUp(a, 1);
@@ -686,7 +686,7 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         assertEq(_words(0, _FIXED_WORDS), before, "the fixed staking words are unchanged");
     }
 
-    /// @dev Record word 1 at T + 3 + 2s is ckX; word 2 at T + 4 + 2s is ckPrefix | power << 8.
+    /// @dev Record word 1 at T + 3 + 2s is ckHead; word 2 at T + 4 + 2s is ckTail | power << 64.
     function _assertRecord(
         uint256 _seat,
         uint256 _pk,
@@ -694,13 +694,14 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         string memory _label
     )
         private
+        view
     {
-        (uint8 prefix, bytes32 x) = EtnaTestKeys.fallbackKey(_pk);
-        assertEq(bytes32(_word(3 + 2 * _seat)), x, string.concat(_label, ": ckX"));
+        (bytes32 ckHead, bytes8 ckTail) = EtnaTestKeys.fallbackKey(_pk);
+        assertEq(bytes32(_word(3 + 2 * _seat)), ckHead, string.concat(_label, ": ckHead"));
         assertEq(
             _word(4 + 2 * _seat),
-            uint256(prefix) | _power << 8,
-            string.concat(_label, ": ckPrefix and power")
+            uint64(ckTail) | _power << 64,
+            string.concat(_label, ": ckTail and power")
         );
     }
 
@@ -725,12 +726,13 @@ contract EtnaStakingOnBlockStartTest is EtnaStakingTestBase {
         uint256 _power
     )
         private
+        pure
     {
-        (uint8 prefix, bytes32 x) = EtnaTestKeys.fallbackKey(_pk);
+        (bytes32 ckHead, bytes8 ckTail) = EtnaTestKeys.fallbackKey(_pk);
         string memory label = string.concat("member in seat ", vm.toString(_seat));
         assertEq(_member.seat, _seat, string.concat(label, ": seat"));
-        assertEq(_member.ckPrefix, prefix, string.concat(label, ": ckPrefix"));
-        assertEq(_member.ckX, x, string.concat(label, ": ckX"));
+        assertEq(_member.ckHead, ckHead, string.concat(label, ": ckHead"));
+        assertEq(bytes32(_member.ckTail), bytes32(ckTail), string.concat(label, ": ckTail"));
         assertEq(_member.power, _power, string.concat(label, ": power"));
     }
 

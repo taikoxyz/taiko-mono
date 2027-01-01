@@ -1,49 +1,33 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import { Vm } from "forge-std/src/Vm.sol";
-import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
-
 /// @title EtnaTestKeys
-/// @notice Builds Etna consensus keys and their signatures from test private keys.
+/// @notice Numbers the Etna consensus keys of the tests.
+/// @dev Nobody holds these keys. A test names the signatures that a transaction proves instead of
+/// making them.
 library EtnaTestKeys {
-    Vm private constant _VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
-
-    /// @dev Returns the 33-byte compressed public key of `_pk`.
-    /// @param _pk The private key, in [1, n).
-    /// @return The compressed key.
-    function publicKey(uint256 _pk) internal returns (bytes memory) {
-        (uint8 ckPrefix, bytes32 ckX) = fallbackKey(_pk);
-        return abi.encodePacked(ckPrefix, ckX);
+    /// @dev Returns the 40-byte public key number `_pk`.
+    /// @param _pk The key's number, in [1, 2^128).
+    /// @return The public key.
+    function publicKey(uint256 _pk) internal pure returns (bytes memory) {
+        (bytes32 ckHead, bytes8 ckTail) = fallbackKey(_pk);
+        return bytes.concat(ckHead, ckTail);
     }
 
-    /// @dev Returns the key of `_pk` as an Inbox fallback key.
-    /// @param _pk The private key, in [1, n).
-    /// @return ckPrefix_ The SEC1 prefix, `0x02 | (y & 1)`.
-    /// @return ckX_ The X coordinate.
-    function fallbackKey(uint256 _pk) internal returns (uint8 ckPrefix_, bytes32 ckX_) {
-        Vm.Wallet memory wallet = _VM.createWallet(_pk);
-        ckPrefix_ = uint8(2 + (wallet.publicKeyY & 1));
-        ckX_ = bytes32(wallet.publicKeyX);
+    /// @dev Returns key number `_pk` as an Inbox fallback key. The keys ascend with their numbers.
+    /// @param _pk The key's number, in [1, 2^128).
+    /// @return ckHead_ The first 32 bytes.
+    /// @return ckTail_ The last 8 bytes.
+    function fallbackKey(uint256 _pk) internal pure returns (bytes32 ckHead_, bytes8 ckTail_) {
+        bytes32 hash = keccak256(abi.encode("etna test key", _pk));
+        ckHead_ = bytes32(_pk << 128 | uint256(hash) >> 128);
+        ckTail_ = bytes8(hash << 128);
     }
 
-    /// @dev Returns the key address of `_pk`, which is its Ethereum address.
-    /// @param _pk The private key, in [1, n).
+    /// @dev Returns the address of key number `_pk`.
+    /// @param _pk The key's number, in [1, 2^128).
     /// @return The key address.
     function ckAddr(uint256 _pk) internal pure returns (address) {
-        return _VM.addr(_pk);
-    }
-
-    /// @dev Signs `_digest` with `_pk`, normalizing S to the lower half of the order.
-    /// @param _pk The private key.
-    /// @param _digest The digest.
-    /// @return The signature `R ‖ S ‖ V`.
-    function sig65(uint256 _pk, bytes32 _digest) internal pure returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = _VM.sign(_pk, _digest);
-        if (uint256(s) > LibEtnaKeys.N / 2) {
-            s = bytes32(LibEtnaKeys.N - uint256(s));
-            v = v == 27 ? 28 : 27;
-        }
-        return abi.encodePacked(r, s, v - 27);
+        return address(uint160(uint256(keccak256(publicKey(_pk)))));
     }
 }

@@ -147,6 +147,10 @@ cache_path = "cache/layer2"
 # pinned to a different fork than L1 whenever the two chains diverge again.
 evm_version = "osaka"
 
+[profile.layer2.lint]
+# The linter reads `HasClaim.yul` as Solidity and fails the build.
+lint_on_build = false
+
 [profile.shared]
 src = "contracts/shared"
 test = "test/shared"
@@ -169,3 +173,7 @@ evm_version = "osaka"
 # `--match-path test/genesis/GenerateGenesis.g.sol` would then match nothing and pass. Override it
 # with a path no test uses.
 no_match_path = "test/genesis/__none__/*"
+
+[profile.genesis.lint]
+# As in profile.layer2.
+lint_on_build = false

@@ -6,7 +6,7 @@ The Etna fork includes two designs, both in this directory:
   header commits to its L1 anchor block instead: the anchor block's execution
   state root in `parentBeaconBlockRoot` and its number in `extraData`.
 - **PoS + ZK**: a committee of TAIKO stakers on L2, refreshed every 128 blocks,
-  produces blocks with stock CometBFT and finalizes them instantly; while their
+  produces blocks with CometBFT and finalizes them instantly; while their
   total stake is below a threshold the DAO sets on L1, a fallback key set the DAO
   also sets there signs instead. Anyone can land a proven batch on L1, and funds
   on L1 recognize only landed checkpoints. The target is Stage 0.
@@ -65,7 +65,8 @@ The Etna block-production and validation rules are in
 ### Key review points
 
 - **Snapshot startup:** EL-only backends, validators and full nodes may start from authenticated checkpoint snapshots at launch or later. An app node's EL syncs to a landed checkpoint s from its peers or is installed there, and the app derives its state from it and its own finalized L1. The node starts two blocks below s, so it can also join a chain that has halted at s: CometBFT's offline bootstrap takes the state after s − 2 from headers its light client verifies from the Comet hash that this L1 view holds for s, without consensus history at or below s − 2, and the node then block-syncs from s − 1. Validators also keep their signing state. A validator that restarts with its stores intact resumes through stock WAL replay. After its consensus stores are rebuilt, its key signs again only once the node has committed the last height that the key signed (8.2). Blocks carry zero evidence bytes; vote collectors retain conflicting votes for slashing in the L2 staking contract (3.1, 9.1). `app_hash` is the EL block hash, which stock CometBFT compares at every block. Keep genesis and the current generation start publicly recoverable, keep the full consensus history archived, and preserve the EL snapshots or peers and the consensus data that a new node needs to reach the latest checkpoint; full genesis blob replay is optional (5.3, 5.4, 6.2, 8.4, 9.1).
-- **Consensus and signing:** stock CometBFT v0.40.1 with secp256k1eth keys, a
+- **Consensus and signing:** CometBFT v0.40.1 with one added key type, leanSPHINCS,
+  whose signatures EIP-8141 proof frames can prove to the staking contract, a
   signing domain bound to the deployment and recovery generation, and a
   validator key that CometBFT gets only after the node authenticates the latest L1
   checkpoint. Every block H decides the set that signs H + 2 (4.3): the bonds
@@ -102,12 +103,12 @@ The Etna block-production and validation rules are in
   Staking alone adds at most four commits for 300 blocks. Each remaining block is
   bound to those through the headers' `last_block_id` links.
 - **Execution and fees:** the EL executes every listed transaction in order
-  under the Amsterdam EVM rules. Execution gas and state gas each have the full
-  block gas limit. The larger total sets the header’s `gasUsed`. Receipts track
-  the gas charged to senders after refunds and the calldata floor. All L2 base
-  fees and tips go to each block’s beneficiary. Etna blocks use the Amsterdam
-  header and payload formats with zero `difficulty`, the block number as
-  `slotNumber` and the hash of the block access list that execution rebuilds.
+  under the Bogotá EVM rules, which add frame transactions. Execution gas and
+  state gas each have the full block gas limit. The larger total sets the
+  header’s `gasUsed`. Receipts track the gas charged after refunds and the
+  calldata floor. All L2 base fees and tips go to each block’s beneficiary.
+  Headers and payloads have Amsterdam's fields, with zero `difficulty`, the
+  block number as `slotNumber` and the hash of the block access list that execution rebuilds.
   The Engine API carries the list. Comet and landing carry only its hash in the header.
   Landing earns no protocol reward. Proposers can omit transactions indefinitely.
 - **Staking and economic security:** stake is TAIKO bridged to L2 and held by

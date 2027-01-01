@@ -23,7 +23,7 @@ import { SignalService } from "src/shared/signal/SignalService.sol";
 ///   nothing on chain checks.
 /// - Step 3: INBOX_PROXY, an output of step 1.
 /// - Step 3: GENESIS_BLOCK_HASH, GENESIS_STATE_ROOT: L2 block 0.
-/// - Step 3: ETNA_FALLBACK_KEYS: comma-separated 33-byte compressed keys in hex, ascending.
+/// - Step 3: ETNA_FALLBACK_KEYS: comma-separated 40-byte leanSPHINCS keys in hex, ascending.
 /// - Step 3: ETNA_MIN_TOTAL_STAKE (token base units).
 /// ETNA_STAKING and U enter the config hash, so the L2 genesis must use the same values.
 /// @custom:security-contact security@taiko.xyz
@@ -155,12 +155,12 @@ contract DeployEtnaDevnet is Script {
         keys_ = new IEtnaInbox.FallbackKey[](encoded.length);
         for (uint256 i; i < encoded.length; ++i) {
             bytes memory key = encoded[i];
-            require(key.length == 33, InvalidFallbackKeyLength());
-            bytes32 x;
+            require(key.length == 40, InvalidFallbackKeyLength());
+            bytes32 tail;
             assembly ("memory-safe") {
-                x := mload(add(key, 33))
+                tail := mload(add(key, 64))
             }
-            keys_[i] = IEtnaInbox.FallbackKey({ ckPrefix: uint8(key[0]), ckX: x });
+            keys_[i] = IEtnaInbox.FallbackKey({ ckHead: bytes32(key), ckTail: bytes8(tail) });
         }
     }
 

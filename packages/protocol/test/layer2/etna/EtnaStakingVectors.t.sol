@@ -7,14 +7,15 @@ import { Vm } from "forge-std/src/Vm.sol";
 import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { LibCometVote } from "src/layer2/etna/libs/LibCometVote.sol";
-import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 import { LibEtnaVectorAbi } from "test/shared/etna/LibEtnaVectorAbi.sol";
 import { EtnaVectorReader, LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
 /// @title EtnaStakingVectorsTest
 /// @notice Pins the staking contract to `testdata/etna_vectors/vectors.json`.
-/// @dev Tests that compare digests or proofs of possession etch the proxy at the vector address.
+/// @dev The vectors' keys are secp256k1 keys. The tests take their keys from `EtnaTestKeys` instead
+/// and pin what holds a key to literals. Tests that compare registration messages etch the proxy at
+/// the vector address.
 contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     /// @dev getConstantAddress("0167001", 10003).
     address private constant _VECTOR_IMPL = 0x0167001000000000000000000000000000010003;
@@ -22,11 +23,17 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     bytes32 private constant _IMPLEMENTATION_SLOT =
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
 
-    /// @dev X of the compressed keys of private keys 1 and 2 (prefix 0x02).
-    bytes32 private constant _K1_X =
-        0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798;
-    bytes32 private constant _K2_X =
-        0xc6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5;
+    /// @dev The key numbers 1 and 2.
+    bytes32 private constant _K1_HEAD =
+        0x00000000000000000000000000000001076088ce46fd506d808282df3073669b;
+    bytes8 private constant _K1_TAIL = 0xd86ebc0945281fe8;
+    bytes32 private constant _K2_HEAD =
+        0x00000000000000000000000000000002b5c7823c7f8516eb2876d9c291301d27;
+    bytes8 private constant _K2_TAIL = 0x2346fd4e75d03933;
+
+    /// @dev What a key signs to be registered by `_OWNER_AA` at the vector address.
+    bytes private constant _REGISTER_MESSAGE_AA =
+        hex"e8ec20c62c22fecba2d4243619d62dc4e2ed3f26afbf3a5256dd5a195685fd25cf23e6281a2ff215";
 
     bytes32 private constant _INCIDENT_ID = bytes32(uint256(42));
     uint256 private constant _VALID_UNTIL = 1_700_000_123;
@@ -37,10 +44,10 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     address private constant _OWNER_AA = 0xaAaAaAaaAaAaAaaAaAAAAAAAAaaaAaAaAaaAaaAa;
 
     // ---------------------------------------------------------------
-    // Registration digest and proof of possession
+    // Registration message
     // ---------------------------------------------------------------
 
-    function test_registerDigest_MatchesAtTheVectorAddress() external {
+    function test_registerMessage_MatchesAtTheVectorAddress() external {
         string memory j = LibEtnaVectors.load();
         _etchVectorStaking(j);
         bytes32 domainSeparator = keccak256(
@@ -56,7 +63,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         );
 
         uint256 n = LibEtnaVectors.lengthAt(j, ".register_digests");
-        assertEq(n, 2 * LibEtnaVectors.lengthAt(j, ".keys"), "two owners per key");
+        assertEq(n, 12, "cases");
         for (uint256 i; i < n; ++i) {
             string memory p = _at(".register_digests", i);
             string memory name = _string(j, p, "name");
@@ -67,80 +74,25 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
                 abi.encode(keccak256("Register(address owner)"), _address(j, p, "owner"))
             );
             assertEq(_bytes32(j, p, "struct_hash"), structHash, name);
-            bytes32 digest = staking.registerDigest(_address(j, p, "owner"));
-            assertEq(digest, _bytes32(j, p, "digest"), name);
+            bytes memory data = abi.encodePacked(hex"1901", domainSeparator, structHash);
+            assertEq(keccak256(data), _bytes32(j, p, "digest"), name);
             assertEq(
-                digest, keccak256(abi.encodePacked(hex"1901", domainSeparator, structHash)), name
-            );
-            string memory key = _at(".keys", i / 2);
-            assertEq(_bytes(j, p, "key"), _bytes(j, key, "public_key"), name);
-            assertEq(
-                LibEtnaKeys.recoverSigner(digest, _bytes(j, p, "pop_sig")),
-                _address(j, key, "ck_addr"),
+                staking.registerMessage(_address(j, p, "owner")),
+                abi.encodePacked(
+                    keccak256(bytes.concat(hex"00", data)),
+                    bytes8(keccak256(bytes.concat(hex"01", data)))
+                ),
                 name
             );
         }
-    }
-
-    function test_register_AcceptsVectorPop() external {
-        string memory j = LibEtnaVectors.load();
-        _etchVectorStaking(j);
-        uint256 n = LibEtnaVectors.lengthAt(j, ".register_digests");
-        assertEq(n, 12, "cases");
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(".register_digests", i);
-            string memory name = _string(j, p, "name");
-            string memory key = _at(".keys", i / 2);
-            address owner = _address(j, p, "owner");
-            uint256 fresh = vm.snapshotState();
-            _fund(owner, _MIN_STAKE);
-
-            vm.prank(owner);
-            assertEq(
-                staking.register(_bytes(j, p, "key"), _MIN_STAKE, _bytes(j, p, "pop_sig")), 0, name
-            );
-            IEtnaStaking.Bond memory bond = staking.bondAt(0);
-            assertEq(bond.owner, owner, name);
-            assertEq(bond.ckPrefix, _uint(j, key, "ck_prefix"), name);
-            assertEq(bond.ckX, _bytes32(j, key, "ck_x"), name);
-            _assertBondForKey(_address(j, key, "ck_addr"), true, 0, name);
-            _assertSeatOfBond(0, true, 0, name);
-            vm.revertToState(fresh);
-        }
-    }
-
-    /// @dev The control registration afterwards shows the rejections are not a domain mismatch.
-    function test_register_RevertWhen_VectorPopInvalid() external {
-        string memory j = LibEtnaVectors.load();
-        _etchVectorStaking(j);
-        uint256 n = LibEtnaVectors.lengthAt(j, ".pop_rejections");
-        assertEq(n, 14, "cases");
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(".pop_rejections", i);
-            address owner = _address(j, p, "owner");
-            _fund(owner, _MIN_STAKE);
-            bytes memory publicKey = _bytes(j, p, "public_key");
-            bytes memory pop = _bytes(j, p, "pop_sig");
-            vm.expectRevert(LibEtnaKeys.InvalidSignature.selector);
-            vm.prank(owner);
-            staking.register(publicKey, _MIN_STAKE, pop);
-        }
-        assertEq(_bondCount(), 0, "no bond issued");
-
-        string memory control = ".register_digests[0].";
-        assertEq(_bytes(j, control, "key"), _bytes(j, ".keys[0].", "public_key"), "key a1");
-        assertEq(_address(j, control, "owner"), _OWNER_AA, "owner 0xaa");
-        _fund(_OWNER_AA, _MIN_STAKE);
-        vm.prank(_OWNER_AA);
-        staking.register(_bytes(j, control, "key"), _MIN_STAKE, _bytes(j, control, "pop_sig"));
-        assertEq(staking.bondAt(0).owner, _OWNER_AA, "control registered");
+        assertEq(staking.registerMessage(_OWNER_AA), _REGISTER_MESSAGE_AA, "owner 0xaa");
     }
 
     // ---------------------------------------------------------------
     // Storage layout
     // ---------------------------------------------------------------
 
-    /// @dev Keys a1-a5 take seats 0-4 and K1 seat 5, the state the vector words describe.
+    /// @dev K11 to K15 take seats 0-4 and K1 seat 5, the state the vector words describe.
     function test_stakingLayout_SlotsAndWordsMatchContractStorage() external {
         string memory j = LibEtnaVectors.load();
         string memory s = ".staking_layout.";
@@ -161,35 +113,19 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
 
         _assertRecordSlots(j, s);
         _assertKeySeatWords(j, s);
-        _assertRecordWords(j, s);
 
         for (uint256 k; k < 5; ++k) {
-            string memory p = _at(".register_digests", 2 * k);
-            assertEq(_bytes(j, p, "key"), _bytes(j, _at(".keys", k), "public_key"), "key order");
-            address owner = _address(j, p, "owner");
-            _fund(owner, _MIN_STAKE);
-            vm.prank(owner);
-            staking.register(_bytes(j, p, "key"), _MIN_STAKE, _bytes(j, p, "pop_sig"));
-            _assertSeatOfBond(k, true, uint8(k), "vector key seat");
+            _assertSeatOfBond(_register(11 + k, Bob, _MIN_STAKE), true, uint8(k), "seat k");
         }
         uint256 k1 = _register(1, Bob, _MIN_STAKE);
         _assertSeatOfBond(k1, true, 5, "K1 takes seat 5");
 
-        string memory slots = string.concat(s, "key_seat_slots");
-        assertEq(LibEtnaVectors.lengthAt(j, slots), 6, "key slots");
-        assertEq(_address(j, _at(slots, 0), "ck_addr"), EtnaTestKeys.ckAddr(1), "K1");
-        assertEq(_address(j, _at(slots, 1), "ck_addr"), EtnaTestKeys.ckAddr(2), "K2");
-        bytes32 k1Slot = _bytes32(j, _at(slots, 0), "slot");
-        assertEq(vm.load(address(staking), k1Slot), _bytes32(j, s, "key_seat_words[0].word"));
+        assertEq(_keySeatWord(EtnaTestKeys.ckAddr(1)), _bytes32(j, s, "key_seat_words[0].word"));
         assertEq(_uint(j, s, "key_seat_words[0].seat"), 5, "the K1 word names seat 5");
-        assertEq(vm.load(address(staking), _bytes32(j, _at(slots, 1), "slot")), 0, "K2 is unused");
-        for (uint256 k; k < 4; ++k) {
-            string memory p = _at(slots, 2 + k);
-            assertEq(_address(j, p, "ck_addr"), _address(j, _at(".keys", k), "ck_addr"), "a_k");
+        assertEq(_keySeatWord(EtnaTestKeys.ckAddr(2)), 0, "K2 is unused");
+        for (uint256 k; k < 5; ++k) {
             assertEq(
-                vm.load(address(staking), _bytes32(j, p, "slot")),
-                bytes32((k << 8) | 1),
-                "a_k holds seat k"
+                _keySeatWord(EtnaTestKeys.ckAddr(11 + k)), bytes32((k << 8) | 1), "holds seat k"
             );
         }
 
@@ -202,18 +138,18 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         );
         string memory seat5 = string.concat(s, "record_slots[1].");
         assertEq(_uint(j, seat5, "seat"), 5, "record slots of seat 5");
-        assertEq(vm.load(address(staking), _bytes32(j, seat5, "word1")), _K1_X, "seat 5 ckX");
+        assertEq(vm.load(address(staking), _bytes32(j, seat5, "word1")), _K1_HEAD, "seat 5 head");
         assertEq(
             uint256(vm.load(address(staking), _bytes32(j, seat5, "word2"))),
-            2 | ((_MIN_STAKE / VP_UNIT) << 8),
-            "seat 5 prefix and power"
+            0xd86ebc0945281fe8 | ((_MIN_STAKE / VP_UNIT) << 64),
+            "seat 5 tail and power"
         );
         string memory seat127 = string.concat(s, "record_slots[2].");
         assertEq(vm.load(address(staking), _bytes32(j, seat127, "word1")), 0, "seat 127 empty");
         assertEq(vm.load(address(staking), _bytes32(j, seat127, "word2")), 0, "seat 127 empty");
 
         _requestExit(k1);
-        assertEq(vm.load(address(staking), k1Slot), 0, "K1 has no seat after its exit");
+        assertEq(_keySeatWord(EtnaTestKeys.ckAddr(1)), 0, "K1 has no seat after its exit");
     }
 
     // ---------------------------------------------------------------
@@ -297,10 +233,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     function test_votes_SignBytesMatch() external {
         vm.pauseGasMetering();
         string memory j = LibEtnaVectors.load();
-        string memory key = ".votes.key.";
-        address signer = _address(j, key, "signer");
-        assertEq(EtnaTestKeys.publicKey(_uint(j, key, "private_key")), _bytes(j, key, "public_key"));
-
         string[] memory names = _voteNames(j);
         assertEq(names.length, 29, "vote cases");
         for (uint256 i; i < names.length; ++i) {
@@ -309,7 +241,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             IEtnaStaking.Vote memory vote = _vectorVote(j, names, names[i]);
             bytes memory signBytes = LibCometVote.signBytes(vote, bytes(_string(j, p, "chain_id")));
             assertEq(signBytes, _bytes(j, p, "sign_bytes"), names[i]);
-            assertEq(LibEtnaKeys.recoverSigner(keccak256(signBytes), vote.signature), signer);
             _releaseMemory(mark);
         }
     }
@@ -378,8 +309,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             cfg.forfeitBps = bps;
             staking = _deploy(cfg);
             uint256 bondId = _register(0xC0A, Alice, _MIN_STAKE);
-            bytes32 word2 = bytes32(uint256(keccak256(abi.encode(bondId, uint256(T) + 260))) + 2);
-            vm.store(address(staking), word2, bytes32(balance));
+            _setEffStake(bondId, balance);
             if (balance > _MIN_STAKE) token.mint(address(staking), balance - _MIN_STAKE);
 
             vm.recordLogs();
@@ -415,16 +345,14 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         assertEq(labelled, 4, "staking events");
 
         string memory g = ".governance_abi.";
-        string memory reg = ".register_digests[0].";
-        LibEtnaVectorAbi.assertCall(
-            j,
-            string.concat(g, "register"),
-            "staking",
-            IEtnaStaking.register.selector,
-            abi.encodeCall(
-                IEtnaStaking.register,
-                (_bytes(j, reg, "key"), _MIN_STAKE, _bytes(j, reg, "pop_sig"))
-            )
+        assertEq(
+            abi.encodeCall(IEtnaStaking.register, (EtnaTestKeys.publicKey(1), _MIN_STAKE)),
+            hex"8e760660" hex"0000000000000000000000000000000000000000000000000000000000000040"
+            hex"00000000000000000000000000000000000000000000d3c21bcecceda1000000"
+            hex"0000000000000000000000000000000000000000000000000000000000000028"
+            hex"00000000000000000000000000000001076088ce46fd506d808282df3073669b"
+            hex"d86ebc0945281fe8000000000000000000000000000000000000000000000000",
+            "register"
         );
         LibEtnaVectorAbi.assertCall(
             j,
@@ -476,24 +404,21 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             abi.encodeCall(IEtnaStaking.onBlockStart, (1, 5))
         );
         string[] memory names = _voteNames(j);
-        LibEtnaVectorAbi.assertCall(
-            j,
-            string.concat(g, "slash_double_sign"),
-            "staking",
-            IEtnaStaking.slashDoubleSign.selector,
-            abi.encodeCall(
-                IEtnaStaking.slashDoubleSign,
-                (
-                    uint48(_uint(j, ".votes.slash_abi.", "generation")),
-                    _vectorVote(j, names, _string(j, ".votes.slash_abi.", "a")),
-                    _vectorVote(j, names, _string(j, ".votes.slash_abi.", "b"))
-                )
+        bytes memory slash = abi.encodeCall(
+            IEtnaStaking.slashDoubleSign,
+            (
+                7,
+                uint48(_uint(j, ".votes.slash_abi.", "generation")),
+                _vectorVote(j, names, _string(j, ".votes.slash_abi.", "a")),
+                _vectorVote(j, names, _string(j, ".votes.slash_abi.", "b"))
             )
         );
+        assertEq(bytes4(slash), bytes4(0x6d7f8024), "slashDoubleSign selector");
+        // The hash of what `cast calldata` gives for the same arguments.
         assertEq(
-            _bytes(j, string.concat(g, "slash_double_sign."), "calldata"),
-            _bytes(j, ".votes.slash_abi.", "calldata"),
-            "the votes section's slash call"
+            keccak256(slash),
+            0x0e3ec065e9f25d2262706b1125007c792f5540119b681bf2f0206ed6e34bbd5a,
+            "slashDoubleSign"
         );
 
         string memory v = ".view_abi.";
@@ -519,12 +444,10 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
             IEtnaStaking.snapshot.selector,
             abi.encodeCall(IEtnaStaking.snapshot, ())
         );
-        LibEtnaVectorAbi.assertCall(
-            j,
-            string.concat(v, "register_digest"),
-            "staking",
-            IEtnaStaking.registerDigest.selector,
-            abi.encodeCall(IEtnaStaking.registerDigest, (_OWNER_AA))
+        assertEq(
+            abi.encodeCall(IEtnaStaking.registerMessage, (_OWNER_AA)),
+            hex"1cdbeeee000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "registerMessage"
         );
         LibEtnaVectorAbi.assertCall(
             j,
@@ -566,7 +489,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         );
     }
 
-    /// @dev `two_seats` is K1 in seat 0 and K2 in seat 2 with seat 1 empty, at block 10.
+    /// @dev The two seats of the last snapshot are K1's seat 0 and K2's seat 2, at block 10.
     function test_views_ReturnTheVectorEncodings() external {
         string memory j = LibEtnaVectors.load();
         _etchVectorStaking(j);
@@ -578,16 +501,21 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         );
         LibEtnaVectorAbi.assertViewResult(j, "snapshot", "staking", "empty", address(staking));
         LibEtnaVectorAbi.assertViewResult(j, "min_stake", "staking", "deployment", address(staking));
-        LibEtnaVectorAbi.assertViewResult(
-            j, "register_digest", "staking", "owner_aa", address(staking)
+        assertEq(
+            _view(abi.encodeCall(IEtnaStaking.registerMessage, (_OWNER_AA))),
+            bytes.concat(
+                bytes32(uint256(0x20)), bytes32(uint256(40)), _REGISTER_MESSAGE_AA, new bytes(24)
+            ),
+            "register_message"
         );
         uint256 fresh = vm.snapshotState();
 
-        string memory control = ".register_digests[0].";
-        _fund(_OWNER_AA, _MIN_STAKE);
-        vm.prank(_OWNER_AA);
-        staking.register(_bytes(j, control, "key"), _MIN_STAKE, _bytes(j, control, "pop_sig"));
-        LibEtnaVectorAbi.assertViewResult(j, "bond_for_key", "staking", "bond_0", address(staking));
+        _register(1, _OWNER_AA, _MIN_STAKE);
+        assertEq(
+            _view(abi.encodeCall(IEtnaStaking.bondForKey, (EtnaTestKeys.ckAddr(1)))),
+            _bytes(j, ".view_abi.bond_for_key.", "results[0].data"),
+            "bond_for_key: bond_0"
+        );
         LibEtnaVectorAbi.assertViewResult(j, "bond_in_seat", "staking", "bond_0", address(staking));
         vm.revertToState(fresh);
 
@@ -600,14 +528,14 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         vm.roll(10);
         vm.prank(SYSTEM_CALLER);
         staking.onBlockStart(0, 0);
-        LibEtnaVectorAbi.assertViewResult(j, "snapshot", "staking", "two_seats", address(staking));
-        IEtnaStaking.SeatMember[] memory members = new IEtnaStaking.SeatMember[](2);
-        members[0] = IEtnaStaking.SeatMember({ seat: 0, ckPrefix: 2, ckX: _K1_X, power: 100_000 });
-        members[1] = IEtnaStaking.SeatMember({ seat: 2, ckPrefix: 2, ckX: _K2_X, power: 250_000 });
         assertEq(
-            abi.encode(uint256(10), uint256(350_000 * VP_UNIT), members),
-            _bytes(j, ".view_abi.snapshot.", "results[0].data"),
-            "two_seats values"
+            _view(abi.encodeCall(IEtnaStaking.snapshot, ())),
+            bytes.concat(
+                abi.encode(10, 350_000 * VP_UNIT, 0x60, 2),
+                abi.encode(0, _K1_HEAD, _K1_TAIL, 100_000),
+                abi.encode(2, _K2_HEAD, _K2_TAIL, 250_000)
+            ),
+            "snapshot: two_seats"
         );
     }
 
@@ -647,9 +575,16 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         assertEq(staking.owner(), STAKING_OWNER, "owner");
     }
 
-    /// @dev Plants `_effStake` in word 2 of the bond record at keccak256(abi.encode(id, T + 260)).
+    /// @dev Returns what the call `_data` to the staking contract returns.
+    function _view(bytes memory _data) private view returns (bytes memory result_) {
+        bool ok;
+        (ok, result_) = address(staking).staticcall(_data);
+        assertTrue(ok, "the view succeeds");
+    }
+
+    /// @dev Plants `_effStake` in word 3 of the bond record at keccak256(abi.encode(id, T + 260)).
     function _setEffStake(uint256 _bondId, uint256 _effStake) private {
-        bytes32 slot = bytes32(uint256(keccak256(abi.encode(_bondId, uint256(T) + 260))) + 2);
+        bytes32 slot = bytes32(uint256(keccak256(abi.encode(_bondId, uint256(T) + 260))) + 3);
         vm.store(address(staking), slot, bytes32(_effStake));
     }
 
@@ -657,7 +592,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
     // Helpers: layout
     // ---------------------------------------------------------------
 
-    /// @dev Record s sits at T + 3 + 2s (ckX) and T + 4 + 2s (prefix and power).
+    /// @dev Record s sits at T + 3 + 2s (head) and T + 4 + 2s (tail and power).
     function _assertRecordSlots(string memory _j, string memory _s) private view {
         string memory records = string.concat(_s, "record_slots");
         uint256 n = LibEtnaVectors.lengthAt(_j, records);
@@ -708,19 +643,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
                 _uint(_j, p, "holds_seat") | (_uint(_j, p, "seat") << 8),
                 "packed key-to-seat word"
             );
-        }
-    }
-
-    function _assertRecordWords(string memory _j, string memory _s) private pure {
-        string memory rows = string.concat(_s, "record_word2");
-        for (uint256 i; i < 2; ++i) {
-            string memory p = _at(rows, i);
-            string memory q = _at(".packed_words.staking_record_word2", i);
-            uint256 word = uint256(_bytes32(_j, p, "word"));
-            assertEq(word, _uint(_j, p, "ck_prefix") | (_uint(_j, p, "power") << 8), "packing");
-            assertEq(word >> 72, 0, "bits from 72 up");
-            assertLe(_uint(_j, p, "power"), type(uint64).max, "a 64-bit power");
-            assertEq(bytes32(word), _bytes32(_j, q, "word"), "the packed-word item");
         }
     }
 
@@ -822,7 +744,6 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         for (uint256 i; i < count_; ++i) {
             string memory r = _at(list, i);
             assertEq(_uint(_j, r, "bond_id"), i, _name);
-            assertEq(_uint(_j, r, "private_key"), 0x100 + i, _name);
             uint256 bondId = _register(0x100 + i, Alice, _uint(_j, r, "amount"));
             assertEq(bondId, i, _name);
             _assertSeatOfBond(bondId, true, uint8(_uint(_j, r, "seat")), _name);
@@ -915,6 +836,7 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         }
     }
 
+    /// @dev Seat s holds key 0x100 + s. The vectors pack a power above their key's 8-bit prefix.
     function _assertCaseRecords(
         string memory _j,
         string memory _e,
@@ -930,8 +852,9 @@ contract EtnaStakingVectorsTest is EtnaStakingTestBase, EtnaVectorReader {
         for (uint256 i; i < n; ++i) {
             string memory r = _at(list, i);
             uint256 seat = _uint(_j, r, "seat");
-            word1[seat] = _bytes32(_j, r, "word1");
-            word2[seat] = _bytes32(_j, r, "word2");
+            (bytes32 ckHead, bytes8 ckTail) = EtnaTestKeys.fallbackKey(0x100 + seat);
+            word1[seat] = ckHead;
+            word2[seat] = bytes32(uint64(ckTail) | (uint256(_bytes32(_j, r, "word2")) >> 8) << 64);
         }
         for (uint256 s; s < 128; ++s) {
             assertEq(

@@ -9,7 +9,7 @@ import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 /// @dev `setUp` deploys a staking proxy whose registrar is `_REGISTRAR`.
 contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
-    /// @dev K_i is the key of private key i.
+    /// @dev K_i is key number i.
     uint256 private constant _K1 = 1;
     uint256 private constant _K2 = 2;
 
@@ -109,11 +109,11 @@ contract EtnaStakingRegistrarTest is EtnaStakingTestBase {
         _allowKey(_K2);
         _fund(Bob, _M);
         bytes memory publicKey = EtnaTestKeys.publicKey(_K1);
-        bytes memory pop = EtnaVoteKeys.popSig(_K1, staking, Bob);
+        EtnaVoteKeys.proveRegistration(_K1, staking, Bob);
 
         vm.expectRevert(EtnaStaking.KeyNotAllowed.selector);
         vm.prank(Bob);
-        staking.register(publicKey, _M, pop);
+        staking.register(publicKey, _M);
         assertEq(_bondCount(), 0, "no bond issued");
         _assertBondForKey(EtnaTestKeys.ckAddr(_K1), false, 0, "the key stays unused");
         assertEq(token.balanceOf(Bob), _M, "nothing pulled");

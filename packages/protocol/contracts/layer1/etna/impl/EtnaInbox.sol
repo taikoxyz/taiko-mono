@@ -5,7 +5,6 @@ import { IEtnaInbox } from "../iface/IEtnaInbox.sol";
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
-import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { ISignalService } from "src/shared/signal/ISignalService.sol";
 
@@ -650,21 +649,21 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
         );
     }
 
-    /// @dev Checks 1 to 128 valid keys in strictly ascending order.
+    /// @dev Checks 1 to 128 keys in strictly ascending order. The order starts above the zero key,
+    /// which is invalid.
     /// @param _keys The fallback key list.
-    function _checkFallbackKeys(FallbackKey[] calldata _keys) private view {
+    function _checkFallbackKeys(FallbackKey[] calldata _keys) private pure {
         uint256 count = _keys.length;
         require(count != 0 && count <= _MAX_FALLBACK_KEYS, InvalidFallbackKeys());
+        FallbackKey memory previous;
         for (uint256 i; i < count; ++i) {
-            FallbackKey calldata key = _keys[i];
-            LibEtnaKeys.decompress(key.ckPrefix, key.ckX);
-            if (i == 0) continue;
-            FallbackKey calldata previous = _keys[i - 1];
+            FallbackKey memory key = _keys[i];
             require(
-                key.ckPrefix > previous.ckPrefix
-                    || (key.ckPrefix == previous.ckPrefix && key.ckX > previous.ckX),
+                key.ckHead > previous.ckHead
+                    || (key.ckHead == previous.ckHead && key.ckTail > previous.ckTail),
                 InvalidFallbackKeys()
             );
+            previous = key;
         }
     }
 
@@ -672,8 +671,7 @@ contract EtnaInbox is IEtnaInbox, EssentialContract {
     function _storeFallbackKeys(FallbackKey[] calldata _keys) private {
         delete _fallbackKeys;
         for (uint256 i; i < _keys.length; ++i) {
-            FallbackKey calldata key = _keys[i];
-            _fallbackKeys.push(FallbackKey({ ckPrefix: key.ckPrefix, ckX: key.ckX }));
+            _fallbackKeys.push(_keys[i]);
         }
         bytes32 hash = keccak256(abi.encode(_FALLBACK_KEYS_TAG, _keys));
         _fallbackKeysHash = hash;

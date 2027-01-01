@@ -3,13 +3,13 @@ pragma solidity ^0.8.26;
 
 import { IEtnaStaking } from "./iface/IEtnaStaking.sol";
 import { LibCometVote } from "./libs/LibCometVote.sol";
+import { LibEtnaKeys } from "./libs/LibEtnaKeys.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import { LibBit } from "solady/src/utils/LibBit.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
-import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 
 import "./EtnaStaking_Layout.sol"; // DO NOT DELETE
 
@@ -29,8 +29,8 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     struct SnapshotRecord {
-        bytes32 ckX;
-        uint8 ckPrefix;
+        bytes32 ckHead;
+        bytes8 ckTail;
         uint64 power;
     }
 
@@ -190,22 +190,17 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @inheritdoc IEtnaStaking
     function register(
         bytes calldata _publicKey,
-        uint256 _amount,
-        bytes calldata _popSig
+        uint256 _amount
     )
         external
         nonReentrant
         returns (uint256 bondId_)
     {
         require(_amount >= _stakingStorage().minStake, StakeTooLow());
-        (uint8 prefix, bytes32 x, bytes32 y) = LibEtnaKeys.parsePublicKey(_publicKey);
-        address ckAddr = LibEtnaKeys.ckAddr(x, y);
-        require(
-            LibEtnaKeys.recoverSigner(registerDigest(msg.sender), _popSig) == ckAddr,
-            LibEtnaKeys.InvalidSignature()
-        );
+        (bytes32 ckHead, bytes8 ckTail) = LibEtnaKeys.parsePublicKey(_publicKey);
+        LibEtnaKeys.requireSigned(ckHead, ckTail, registerMessage(msg.sender));
 
-        bondId_ = _issueBond(prefix, x, ckAddr, _amount);
+        bondId_ = _issueBond(ckHead, ckTail, _amount);
         IERC20(token).safeTransferFrom(msg.sender, address(this), _amount);
     }
 
@@ -259,6 +254,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
 
     /// @inheritdoc IEtnaStaking
     function slashDoubleSign(
+        uint256 _bondId,
         uint48 _generation,
         Vote calldata _voteA,
         Vote calldata _voteB
@@ -278,8 +274,12 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         StakingStorage storage $ = _stakingStorage();
         require(_generation <= $.lastGeneration, FutureGeneration());
 
-        (address signer, uint256 bondId) = _doubleSigner($, a, b, _generation);
-        Bond storage bond = $.bonds[bondId];
+        Bond storage bond = $.bonds[_bondId];
+        bytes memory cometChainId = LibCometVote.chainId(
+            LibCometVote.chainDomain(l1ChainId, block.chainid, inbox, _generation)
+        );
+        _requireVoteSigned(bond, a, cometChainId);
+        _requireVoteSigned(bond, b, cometChainId);
         uint256 slashed = bond.effStake;
         require(slashed != 0, NothingToSlash());
 
@@ -287,9 +287,9 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         _forceExit(bond);
         uint256 bounty = Math.mulDiv(slashed, slashBountyBps, _BPS);
         emit DoubleSignSlashed(
-            bondId, msg.sender, slashed, _generation, a.height, a.round, a.voteType
+            _bondId, msg.sender, slashed, _generation, a.height, a.round, a.voteType
         );
-        if (bond.holdsSeat) emit SeatReleased(bondId, _releaseSeat($, bond, signer));
+        if (bond.holdsSeat) emit SeatReleased(_bondId, _releaseSeat($, bond, _ckAddrOf(bond)));
 
         if (bounty != 0) IERC20(token).safeTransfer(msg.sender, bounty);
         IERC20(token).safeTransfer(slashSink, slashed - bounty);
@@ -374,9 +374,9 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         uint256 count;
         for (uint256 seat; seat < MAX_SEATS; ++seat) {
             SnapshotRecord memory record = $.records[seat];
-            if (record.ckX == 0 && record.ckPrefix == 0 && record.power == 0) continue;
+            if (record.ckHead == 0 && record.ckTail == 0 && record.power == 0) continue;
             members_[count++] = SeatMember({
-                seat: uint8(seat), ckPrefix: record.ckPrefix, ckX: record.ckX, power: record.power
+                seat: uint8(seat), ckHead: record.ckHead, ckTail: record.ckTail, power: record.power
             });
         }
         assembly ("memory-safe") {
@@ -405,12 +405,12 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @inheritdoc IEtnaStaking
-    function registerDigest(address _owner) public view returns (bytes32) {
+    function registerMessage(address _owner) public view returns (bytes memory) {
         bytes32 domainSeparator = keccak256(
             abi.encode(_DOMAIN_TYPEHASH, _NAME_HASH, _VERSION_HASH, block.chainid, address(this))
         );
         bytes32 structHash = keccak256(abi.encode(_REGISTER_TYPEHASH, _owner));
-        return keccak256(abi.encodePacked(hex"1901", domainSeparator, structHash));
+        return LibEtnaKeys.signedMessage(abi.encodePacked(hex"1901", domainSeparator, structHash));
     }
 
     // ---------------------------------------------------------------
@@ -442,32 +442,31 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     }
 
     /// @dev Issues the next bond id to a key never registered before and seats it.
-    /// @param _ckPrefix The key's SEC1 prefix.
-    /// @param _ckX The key's X coordinate.
-    /// @param _ckAddr The key's address.
+    /// @param _ckHead The key's first 32 bytes.
+    /// @param _ckTail The key's last 8 bytes.
     /// @param _amount The stake, at least `minStake`.
     /// @return bondId_ The new bond id.
     function _issueBond(
-        uint8 _ckPrefix,
-        bytes32 _ckX,
-        address _ckAddr,
+        bytes32 _ckHead,
+        bytes8 _ckTail,
         uint256 _amount
     )
         private
         returns (uint256 bondId_)
     {
         StakingStorage storage $ = _stakingStorage();
-        require($.keyBond[_ckAddr] == 0, KeyAlreadyUsed());
+        address ckAddr = LibEtnaKeys.ckAddr(_ckHead, _ckTail);
+        require($.keyBond[ckAddr] == 0, KeyAlreadyUsed());
         bondId_ = $.bondCount++;
-        $.keyBond[_ckAddr] = bondId_ + 1;
+        $.keyBond[ckAddr] = bondId_ + 1;
         Bond storage bond = $.bonds[bondId_];
         bond.owner = msg.sender;
-        bond.ckPrefix = _ckPrefix;
         bond.exitHeight = NO_EXIT;
-        bond.ckX = _ckX;
+        bond.ckHead = _ckHead;
+        bond.ckTail = _ckTail;
         bond.effStake = _amount;
-        uint8 seat = _takeSeat($, bondId_, bond, _ckAddr);
-        emit Registered(bondId_, msg.sender, _ckAddr, _ckPrefix, _ckX, _amount, seat);
+        uint8 seat = _takeSeat($, bondId_, bond, ckAddr);
+        emit Registered(bondId_, msg.sender, ckAddr, _ckHead, _ckTail, _amount, seat);
     }
 
     /// @dev Gives a seatless bond the lowest empty seat.
@@ -605,7 +604,9 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
             uint256 effStake = bond.effStake;
             totalStake += effStake;
             $.records[seat] = SnapshotRecord({
-                ckX: bond.ckX, ckPrefix: bond.ckPrefix, power: SafeCast.toUint64(effStake / vpUnit)
+                ckHead: bond.ckHead,
+                ckTail: bond.ckTail,
+                power: SafeCast.toUint64(effStake / vpUnit)
             });
         }
         $.snapshotTotalStake = totalStake;
@@ -617,50 +618,22 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
         if (block.number < _bond.exitHeight) _bond.exitHeight = uint48(block.number);
     }
 
-    /// @dev Returns the key that signed both votes under generation `_generation`'s chain id and
-    /// the bond that key registered.
-    /// @param $ The staking storage.
-    /// @param _a One vote.
-    /// @param _b The other vote.
-    /// @param _generation The recovery generation of the chain id.
-    /// @return signer_ The key's address.
-    /// @return bondId_ The bond id.
-    function _doubleSigner(
-        StakingStorage storage $,
-        Vote memory _a,
-        Vote memory _b,
-        uint48 _generation
-    )
-        private
-        view
-        returns (address signer_, uint256 bondId_)
-    {
-        bytes memory cometChainId = LibCometVote.chainId(
-            LibCometVote.chainDomain(l1ChainId, block.chainid, inbox, _generation)
-        );
-        signer_ = _voteSigner(_a, cometChainId);
-        uint256 bondIdPlusOne = $.keyBond[signer_];
-        require(
-            _voteSigner(_b, cometChainId) == signer_ && bondIdPlusOne != 0,
-            LibEtnaKeys.InvalidSignature()
-        );
-        bondId_ = bondIdPlusOne - 1;
-    }
-
-    /// @dev Returns the address that signed a vote under `_cometChainId`.
+    /// @dev Reverts unless the transaction proves that a bond's key signed a vote.
+    /// @param _bond The bond.
     /// @param _vote The vote.
     /// @param _cometChainId The CometBFT chain id the vote must be signed under.
-    /// @return The signer, never zero.
-    function _voteSigner(
+    function _requireVoteSigned(
+        Bond storage _bond,
         Vote memory _vote,
         bytes memory _cometChainId
     )
         private
-        pure
-        returns (address)
+        view
     {
-        return LibEtnaKeys.recoverSigner(
-            keccak256(LibCometVote.signBytes(_vote, _cometChainId)), _vote.signature
+        LibEtnaKeys.requireSigned(
+            _bond.ckHead,
+            _bond.ckTail,
+            LibEtnaKeys.signedMessage(LibCometVote.signBytes(_vote, _cometChainId))
         );
     }
 
@@ -668,8 +641,7 @@ contract EtnaStaking is EssentialContract, IEtnaStaking {
     /// @param _bond The bond.
     /// @return The key address.
     function _ckAddrOf(Bond storage _bond) private view returns (address) {
-        bytes32 x = _bond.ckX;
-        return LibEtnaKeys.ckAddr(x, LibEtnaKeys.decompress(_bond.ckPrefix, x));
+        return LibEtnaKeys.ckAddr(_bond.ckHead, _bond.ckTail);
     }
 
     /// @dev Decodes a stored bond id + 1.

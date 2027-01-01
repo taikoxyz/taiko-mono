@@ -4,23 +4,19 @@ pragma solidity ^0.8.26;
 import { EtnaInboxTestBase } from "./EtnaInboxTestBase.sol";
 import { Vm } from "forge-std/src/Vm.sol";
 import { IEtnaInbox } from "src/layer1/etna/iface/IEtnaInbox.sol";
-import { EtnaInbox } from "src/layer1/etna/impl/EtnaInbox.sol";
 import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
-import { LibEtnaKeys } from "src/shared/etna/LibEtnaKeys.sol";
 import { LibEtnaVectorAbi } from "test/shared/etna/LibEtnaVectorAbi.sol";
 import { EtnaVectorReader, LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 
 /// @title EtnaVectorsTest
 /// @notice Pins the Etna Inbox storage layout and encodings to
 /// `testdata/etna_vectors/vectors.json`, the file the Etna node and guests read.
-/// @dev Each test loads the file into memory (`j`); it is too large to keep in storage.
+/// @dev The file's fallback keys are secp256k1 keys, so `EtnaInboxFallbackKeys.t.sol` pins the
+/// encoding and the hash of a key list to literals instead.
+/// Each test loads the file into memory (`j`); it is too large to keep in storage.
 contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     bytes32 private constant _CONFIG_TAG = bytes32("ETNA_CONFIG_V1");
-
-    /// @dev The X of K2, the compressed key of private key 2.
-    bytes32 private constant _K2_X =
-        0xc6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5;
 
     IEtnaInbox internal inbox;
 
@@ -200,16 +196,10 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             LibEtnaVectorAbi.assertViewResult(j, names[i], "inbox", "deployment", inboxProxy);
         }
 
-        string[2] memory events = ["fallback_keys_updated", "min_total_stake_updated"];
-        uint256 next;
-        for (uint256 i; i < logs.length && next < events.length; ++i) {
-            if (logs[i].emitter != inboxProxy) continue;
-            string memory e = string.concat(".governance_events.", events[next], ".");
-            if (logs[i].topics[0] != _bytes32(j, e, "topic0")) continue;
-            LibEtnaVectorAbi.assertEvent(j, events[next], "inbox", logs[i]);
-            ++next;
-        }
-        assertEq(next, events.length, "the two events, in order");
+        string memory e = ".governance_events.min_total_stake_updated.";
+        Vm.Log memory log = LibEtnaVectorAbi.logWithTopic(logs, _bytes32(j, e, "topic0"));
+        assertEq(log.emitter, inboxProxy, "the Inbox's event");
+        LibEtnaVectorAbi.assertEvent(j, "min_total_stake_updated", "inbox", log);
     }
 
     // ---------------------------------------------------------------
@@ -338,101 +328,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
     }
 
     // ---------------------------------------------------------------
-    // Fallback keys
-    // ---------------------------------------------------------------
-
-    function test_fallbackKeys_AcceptedListsHashAndEmitTheVectorEvent() external {
-        string memory j = LibEtnaVectors.load();
-        assertEq(
-            LibEtnaVectors.tagAt(j, ".fallback_keys.tag"), FALLBACK_KEYS_TAG, "fallback key tag"
-        );
-        inbox.activate(_defaultInitParams());
-        string memory list = ".fallback_keys.accepted";
-        uint256 n = LibEtnaVectors.lengthAt(j, list);
-        assertEq(n, 4, "accepted lists");
-        bool sawViewList;
-        for (uint256 i; i < n; ++i) {
-            uint256 mark = _freeMemory();
-            string memory p = _at(list, i);
-            string memory name = _string(j, p, "name");
-            IEtnaInbox.FallbackKey[] memory keys = _vectorKeys(j, string.concat(p, "keys"));
-            bytes memory preimage = abi.encode(FALLBACK_KEYS_TAG, keys);
-            assertEq(preimage.length, 32 * (3 + 2 * keys.length), name);
-            assertEq(preimage, _bytes(j, p, "preimage"), name);
-            bytes32 hash = keccak256(preimage);
-            assertEq(hash, _bytes32(j, p, "hash"), name);
-            _assertSigners(j, p, keys, name);
-
-            assertEq(_bytes32(j, p, "event.topic0"), IEtnaInbox.FallbackKeysUpdated.selector, name);
-            vm.recordLogs();
-            inbox.setFallbackKeys(keys);
-            Vm.Log[] memory logs = vm.getRecordedLogs();
-            assertEq(logs.length, 1, name);
-            assertEq(logs[0].emitter, inboxProxy, name);
-            assertEq(logs[0].topics.length, 2, name);
-            assertEq(logs[0].topics[0], _bytes32(j, p, "event.topic0"), name);
-            assertEq(logs[0].topics[1], _bytes32(j, p, "event.topic1"), name);
-            assertEq(logs[0].topics[1], hash, name);
-            assertEq(logs[0].data, _bytes(j, p, "event.data"), name);
-
-            assertEq(inbox.fallbackKeysHash(), hash, name);
-            assertEq(vm.load(inboxProxy, bytes32(FALLBACK_KEYS_HASH_SLOT)), hash, name);
-            assertEq(abi.encode(inbox.getFallbackKeys()), abi.encode(keys), name);
-
-            if (keccak256(bytes(name)) == keccak256("two_keys")) {
-                sawViewList = true;
-                LibEtnaVectorAbi.assertViewResult(j, "get_fallback_keys", "inbox", name, inboxProxy);
-                LibEtnaVectorAbi.assertViewResult(
-                    j, "fallback_keys_hash", "inbox", name, inboxProxy
-                );
-            }
-            _releaseMemory(mark);
-        }
-        assertTrue(sawViewList, "the view_abi list is accepted");
-    }
-
-    function test_fallbackKeys_RejectedListsRevertForTheirReason() external {
-        string memory j = LibEtnaVectors.load();
-        string memory list = ".fallback_keys.rejected";
-        uint256 n = LibEtnaVectors.lengthAt(j, list);
-        assertEq(n, 8, "rejected lists");
-        bytes4[] memory errors = new bytes4[](n);
-        IEtnaInbox.FallbackKey[][] memory lists = new IEtnaInbox.FallbackKey[][](n);
-        uint256[3] memory counts;
-        for (uint256 i; i < n; ++i) {
-            string memory p = _at(list, i);
-            lists[i] = _vectorKeys(j, string.concat(p, "keys"));
-            bytes32 reason = keccak256(bytes(_string(j, p, "reason")));
-            if (reason == keccak256("count")) {
-                errors[i] = EtnaInbox.InvalidFallbackKeys.selector;
-                ++counts[0];
-            } else if (reason == keccak256("order")) {
-                errors[i] = EtnaInbox.InvalidFallbackKeys.selector;
-                ++counts[1];
-            } else if (reason == keccak256("key")) {
-                errors[i] = LibEtnaKeys.InvalidPublicKey.selector;
-                ++counts[2];
-            } else {
-                revert(string.concat("unknown reason ", _string(j, p, "reason")));
-            }
-            IEtnaInbox.InitParams memory params = _defaultInitParams();
-            params.fallbackKeys = lists[i];
-            vm.expectRevert(errors[i]);
-            inbox.activate(params);
-        }
-        assertEq(counts[0], 2, "count");
-        assertEq(counts[1], 3, "order");
-        assertEq(counts[2], 3, "key");
-
-        inbox.activate(_defaultInitParams());
-        for (uint256 i; i < n; ++i) {
-            vm.expectRevert(errors[i]);
-            inbox.setFallbackKeys(lists[i]);
-        }
-        assertEq(inbox.fallbackKeysHash(), DEFAULT_FALLBACK_KEYS_HASH, "the list is unchanged");
-    }
-
-    // ---------------------------------------------------------------
     // Encoding literals
     // ---------------------------------------------------------------
 
@@ -442,7 +337,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
         string memory a = ".appendix_a_examples.";
 
         _assertConfigLiterals(j, string.concat(a, "enc_a_36_a."), string.concat(a, "enc_a_36_f."));
-        _assertFallbackKeyLiterals(j, a);
     }
 
     // ---------------------------------------------------------------
@@ -496,59 +390,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             "dynamic config literal"
         );
         assertEq(keccak256(dynamicTag), _bytes32(_j, _rejected, "hash"), "dynamic config hash");
-    }
-
-    function _assertFallbackKeyLiterals(string memory _j, string memory _a) private view {
-        IEtnaInbox.FallbackKey[] memory one = _defaultFallbackKeys();
-        IEtnaInbox.FallbackKey[] memory two = new IEtnaInbox.FallbackKey[](2);
-        two[0] = one[0];
-        two[1] = IEtnaInbox.FallbackKey({ ckPrefix: 2, ckX: _K2_X });
-
-        string memory p = string.concat(_a, "enc_a_36a_a.");
-        bytes memory preimage = abi.encode(FALLBACK_KEYS_TAG, one);
-        assertEq(preimage.length, 160, "[K1] preimage");
-        assertEq(preimage, _bytes(_j, p, "preimage"), "[K1] preimage file");
-        assertEq(abi.encode(_vectorKeys(_j, string.concat(p, "keys"))), abi.encode(one), "[K1]");
-        assertEq(keccak256(preimage), DEFAULT_FALLBACK_KEYS_HASH, "[K1] literal");
-        assertEq(keccak256(preimage), _bytes32(_j, p, "hash"), "[K1] file");
-
-        p = string.concat(_a, "enc_a_36a_b.");
-        preimage = abi.encode(FALLBACK_KEYS_TAG, two);
-        assertEq(preimage.length, 224, "[K1, K2] preimage");
-        assertEq(preimage, _bytes(_j, p, "preimage"), "[K1, K2] preimage file");
-        assertEq(abi.encode(_vectorKeys(_j, string.concat(p, "keys"))), abi.encode(two), "[K1, K2]");
-        assertEq(
-            keccak256(preimage),
-            0x2bc20cdc8e87ed785fc8f8012165afba944fd223ecf8973e165e41f4cddf0cea,
-            "[K1, K2] literal"
-        );
-        assertEq(keccak256(preimage), _bytes32(_j, p, "hash"), "[K1, K2] file");
-
-        p = string.concat(_a, "enc_a_36a_g.");
-        bytes memory dynamicTag = abi.encode("ETNA_FALLBACK_KEYS_V1", one);
-        assertEq(dynamicTag.length, 224, "dynamic [K1] preimage");
-        assertEq(dynamicTag, _bytes(_j, p, "preimage"), "dynamic [K1] file");
-        assertEq(keccak256(dynamicTag), _bytes32(_j, p, "hash"), "dynamic [K1] hash");
-        assertNotEq(keccak256(dynamicTag), DEFAULT_FALLBACK_KEYS_HASH, "differs from [K1]");
-    }
-
-    function _assertSigners(
-        string memory _j,
-        string memory _p,
-        IEtnaInbox.FallbackKey[] memory _keyList,
-        string memory _name
-    )
-        private
-        view
-    {
-        string memory validators = string.concat(_p, "validators");
-        assertEq(LibEtnaVectors.lengthAt(_j, validators), _keyList.length, _name);
-        for (uint256 k; k < _keyList.length; ++k) {
-            string memory v = _at(validators, k);
-            bytes32 y = LibEtnaKeys.decompress(_keyList[k].ckPrefix, _keyList[k].ckX);
-            assertEq(_address(_j, v, "ck_addr"), LibEtnaKeys.ckAddr(_keyList[k].ckX, y), _name);
-            assertEq(_uint(_j, v, "power"), 1, _name);
-        }
     }
 
     /// @dev Returns whether the case's leaf list is empty.
@@ -622,23 +463,6 @@ contract EtnaVectorsTest is EtnaInboxTestBase, EtnaVectorReader {
             lastStateRoot: _bytes32(_j, _in, "last_state_root"),
             l1ReferenceBlockNumber: _uint(_j, _in, "l1_reference_block_number")
         });
-    }
-
-    function _vectorKeys(
-        string memory _j,
-        string memory _list
-    )
-        private
-        view
-        returns (IEtnaInbox.FallbackKey[] memory keys_)
-    {
-        keys_ = new IEtnaInbox.FallbackKey[](LibEtnaVectors.lengthAt(_j, _list));
-        for (uint256 k; k < keys_.length; ++k) {
-            string memory p = _at(_list, k);
-            keys_[k] = IEtnaInbox.FallbackKey({
-                ckPrefix: uint8(_uint(_j, p, "ck_prefix")), ckX: _bytes32(_j, p, "ck_x")
-            });
-        }
     }
 
     // ---------------------------------------------------------------

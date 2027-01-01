@@ -205,9 +205,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
     }
 
     function _activationReadsFallbackKeysAndMinTotalStake() private withEnvironment {
-        uint256[] memory pks = new uint256[](2);
-        (pks[0], pks[1]) = (1, 2);
-        IEtnaInbox.FallbackKey[] memory keys = _keys(pks);
+        IEtnaInbox.FallbackKey[] memory keys = _sortedKeys(2);
         vm.setEnv("ETNA_FALLBACK_KEYS", string.concat(_hexKey(keys[0]), ",", _hexKey(keys[1])));
         vm.setEnv("ETNA_MIN_TOTAL_STAKE", "1000000000000000000000000000");
 
@@ -217,8 +215,17 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
         assertEq(EtnaInbox(proxy).minTotalStake(), 1e27, "10^27");
 
         proxy = _deployProxy();
-        vm.setEnv("ETNA_FALLBACK_KEYS", string.concat(_hexKey(keys[0]), ",", vm.toString(K1_X)));
-        _expectActivationRejected(proxy, DeployEtnaDevnet.InvalidFallbackKeyLength.selector);
+        bytes[2] memory wrongLengths = [
+            abi.encodePacked(keys[1].ckHead, bytes7(keys[1].ckTail)),
+            abi.encodePacked(keys[1].ckHead, keys[1].ckTail, bytes1(0))
+        ];
+        for (uint256 i; i < wrongLengths.length; ++i) {
+            vm.setEnv(
+                "ETNA_FALLBACK_KEYS",
+                string.concat(_hexKey(keys[0]), ",", vm.toString(wrongLengths[i]))
+            );
+            _expectActivationRejected(proxy, DeployEtnaDevnet.InvalidFallbackKeyLength.selector);
+        }
     }
 
     // ---------------------------------------------------------------
@@ -226,7 +233,7 @@ contract DeployEtnaDevnetTest is EtnaInboxTestBase {
     // ---------------------------------------------------------------
 
     function _hexKey(IEtnaInbox.FallbackKey memory _key) private pure returns (string memory) {
-        return vm.toString(abi.encodePacked(_key.ckPrefix, _key.ckX));
+        return vm.toString(abi.encodePacked(_key.ckHead, _key.ckTail));
     }
 
     /// @dev Runs `deployInboxProxy()` and exports INBOX_PROXY.

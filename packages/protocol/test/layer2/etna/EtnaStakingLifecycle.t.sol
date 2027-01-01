@@ -9,7 +9,7 @@ import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
-    /// @dev K_i is the key of private key i.
+    /// @dev K_i is key number i.
     uint256 private constant _K1 = 1;
     uint256 private constant _K2 = 2;
 
@@ -33,8 +33,8 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         IEtnaStaking.Bond memory bond = staking.bondAt(bondId);
         assertEq(bond.effStake, MIN_STAKE + a, "effStake grows at once");
         assertEq(bond.owner, Bob, "owner unchanged");
-        assertEq(bond.ckPrefix, before.ckPrefix, "prefix unchanged");
-        assertEq(bond.ckX, before.ckX, "x unchanged");
+        assertEq(bond.ckHead, before.ckHead, "head unchanged");
+        assertEq(bytes32(bond.ckTail), bytes32(before.ckTail), "tail unchanged");
         assertEq(bond.exitHeight, NO_EXIT, "no exit");
         _assertSeatOfBond(bondId, true, 0, "seat unchanged");
         _assertBondForKey(EtnaTestKeys.ckAddr(_K1), true, bondId, "key unchanged");
@@ -147,8 +147,8 @@ contract EtnaStakingLifecycleTest is EtnaStakingTestBase {
         assertEq(bond.owner, address(0), "owner cleared");
         assertEq(bond.effStake, 0, "effStake zero");
         assertEq(bond.exitHeight, exitAt, "exit height kept");
-        assertEq(bond.ckPrefix, before.ckPrefix, "prefix kept");
-        assertEq(bond.ckX, before.ckX, "x kept");
+        assertEq(bond.ckHead, before.ckHead, "head kept");
+        assertEq(bytes32(bond.ckTail), bytes32(before.ckTail), "tail kept");
         assertFalse(bond.holdsSeat, "no seat");
         _assertBondForKey(EtnaTestKeys.ckAddr(_K1), true, bondId, "key registration kept");
         assertFalse(_forfeited(bondId), "forfeiture flag kept");

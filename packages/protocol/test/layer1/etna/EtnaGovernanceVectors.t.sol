@@ -11,12 +11,9 @@ import { LibEtnaVectors } from "test/shared/etna/LibEtnaVectors.sol";
 /// @title EtnaGovernanceVectorsTest
 /// @notice Pins the Inbox's calldata and event encodings to the `inbox` and `unzen_inbox` entries
 /// of `testdata/etna_vectors/vectors.json`.
-/// @dev `EtnaStakingVectors.t.sol` reads the staking entries, so the two suites cover every entry.
+/// @dev `EtnaStakingVectors.t.sol` reads the staking entries, so the two suites cover every entry
+/// that encodes no key. `EtnaInboxFallbackKeys.t.sol` pins fallback key encodings to literals.
 contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
-    /// @dev The X of K2, the compressed key of private key 2.
-    bytes32 private constant _K2_X =
-        0xc6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5;
-
     uint256 private constant _VALID_UNTIL = 1_700_000_123;
 
     function test_vectors_InboxSelectorsAndCalldataMatchSolidityAbi() external view {
@@ -66,13 +63,6 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         );
         LibEtnaVectorAbi.assertCall(
             j,
-            ".governance_abi.set_fallback_keys",
-            "inbox",
-            IEtnaInbox.setFallbackKeys.selector,
-            abi.encodeCall(IEtnaInbox.setFallbackKeys, (_twoKeys()))
-        );
-        LibEtnaVectorAbi.assertCall(
-            j,
             ".governance_abi.set_min_total_stake",
             "inbox",
             IEtnaInbox.setMinTotalStake.selector,
@@ -107,7 +97,6 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         assertEq(unzenEvents, 0, "every event names the Inbox or the staking contract");
 
         vm.recordLogs();
-        emit IEtnaInbox.FallbackKeysUpdated(DEFAULT_FALLBACK_KEYS_HASH, _defaultFallbackKeys());
         emit IEtnaInbox.MinTotalStakeUpdated(type(uint256).max);
         emit IEtnaInbox.RecoveryNonceInvalidated(7);
         // The packed slot 260 word of the ordinary `inbox_260` item.
@@ -120,8 +109,7 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
         emit IEtnaInbox.Recovered(2, 12);
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
-        string[7] memory names = [
-            "fallback_keys_updated",
+        string[6] memory names = [
             "min_total_stake_updated",
             "recovery_nonce_invalidated",
             "rules_schedule_updated",
@@ -176,12 +164,5 @@ contract EtnaGovernanceVectorsTest is EtnaInboxTestBase {
     function _call(bytes memory _calldata) private {
         (bool ok, bytes memory reason) = inboxProxy.call(_calldata);
         assertTrue(ok, string(reason));
-    }
-
-    /// @dev [K1, K2]: both prefixes are 0x02 and K1's X is smaller.
-    function _twoKeys() private pure returns (IEtnaInbox.FallbackKey[] memory keys_) {
-        keys_ = new IEtnaInbox.FallbackKey[](2);
-        keys_[0] = IEtnaInbox.FallbackKey({ ckPrefix: K1_PREFIX, ckX: K1_X });
-        keys_[1] = IEtnaInbox.FallbackKey({ ckPrefix: 2, ckX: _K2_X });
     }
 }

@@ -2,9 +2,11 @@
 pragma solidity ^0.8.26;
 
 import { EtnaVoteKeys } from "./EtnaVoteKeys.sol";
+import { MockHasClaim } from "./MockHasClaim.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
+import { LibEtnaKeys } from "src/layer2/etna/libs/LibEtnaKeys.sol";
 import { TestERC20 } from "test/mocks/TestERC20.sol";
 import { CommonTest } from "test/shared/CommonTest.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
@@ -50,6 +52,7 @@ abstract contract EtnaStakingTestBase is CommonTest {
     function setUp() public virtual override {
         super.setUp();
         vm.chainId(L2_CHAIN_ID);
+        vm.etch(LibEtnaKeys.HAS_CLAIM, type(MockHasClaim).runtimeCode);
         token = new TestERC20("Bridged Taiko Token", "TAIKO");
         staking = _deploy(_config());
     }
@@ -131,9 +134,9 @@ abstract contract EtnaStakingTestBase is CommonTest {
     {
         _fund(_owner, _amount);
         bytes memory publicKey = EtnaTestKeys.publicKey(_pk);
-        bytes memory pop = EtnaVoteKeys.popSig(_pk, staking, _owner);
+        EtnaVoteKeys.proveRegistration(_pk, staking, _owner);
         vm.prank(_owner);
-        bondId_ = staking.register(publicKey, _amount, pop);
+        bondId_ = staking.register(publicKey, _amount);
     }
 
     /// @dev Returns the raw key-to-seat word of `_ckAddr`, at keccak256(abi.encode(ckAddr, T + 2)).
@@ -195,8 +198,7 @@ abstract contract EtnaStakingTestBase is CommonTest {
             ++i;
         }
         require(i < _names.length, string.concat("no vote case named ", _name));
-        string memory p = LibEtnaVectors.itemAt(".votes.cases", i);
-        string memory q = string.concat(p, "vote.");
+        string memory q = string.concat(LibEtnaVectors.itemAt(".votes.cases", i), "vote.");
         v_.voteType = uint8(LibEtnaVectors.uintAt(_j, string.concat(q, "voteType")));
         v_.height = uint64(LibEtnaVectors.uintAt(_j, string.concat(q, "height")));
         v_.round = uint32(LibEtnaVectors.uintAt(_j, string.concat(q, "round")));
@@ -207,7 +209,6 @@ abstract contract EtnaStakingTestBase is CommonTest {
         v_.timestampSeconds =
             uint64(LibEtnaVectors.uintAt(_j, string.concat(q, "timestampSecondsU64")));
         v_.timestampNanos = uint32(LibEtnaVectors.uintAt(_j, string.concat(q, "timestampNanos")));
-        v_.signature = LibEtnaVectors.bytesAt(_j, string.concat(p, "signature"));
     }
 
     /// @dev `keccak256(abi.encode(uint256(keccak256(_namespace)) - 1)) & ~0xff`.

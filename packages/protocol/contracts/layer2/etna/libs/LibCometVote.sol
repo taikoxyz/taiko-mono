@@ -7,8 +7,7 @@ import { Base64 } from "solady/src/utils/Base64.sol";
 /// @title LibCometVote
 /// @notice The Etna CometBFT chain id and vote sign bytes, from which the staking contract checks
 /// double-sign evidence.
-/// @dev A secp256k1eth vote signature is over keccak256 of the sign bytes, so `ecrecover`
-/// recovers the validator's key address on L2.
+/// @dev A vote signature is over `LibEtnaKeys.signedMessage` of the sign bytes.
 /// @custom:security-contact security@taiko.xyz
 library LibCometVote {
     // ---------------------------------------------------------------
@@ -92,7 +91,7 @@ library LibCometVote {
 
     /// @dev The CometBFT `VoteSignBytes` of a vote: the uvarint-length-prefixed protobuf
     /// `CanonicalVote`. A present all-zero hash is distinct from an empty one.
-    /// @param _vote The vote; its signature is not encoded.
+    /// @param _vote The vote.
     /// @param _chainId The chain id the vote is signed under, as returned by `chainId`.
     /// @return The sign bytes.
     function signBytes(

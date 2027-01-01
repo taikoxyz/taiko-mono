@@ -30,12 +30,10 @@ interface IEtnaInbox {
         uint256 maxAnchorAge;
     }
 
-    /// @notice A DAO fallback key: a SEC1 compressed secp256k1 key `ckPrefix ‖ ckX`.
+    /// @notice A DAO fallback key: a 40-byte leanSPHINCS key `ckHead ‖ ckTail`.
     struct FallbackKey {
-        /// @notice 0x02 for an even Y, 0x03 for an odd Y.
-        uint8 ckPrefix;
-        /// @notice The X coordinate, big-endian and below the field prime.
-        bytes32 ckX;
+        bytes32 ckHead;
+        bytes8 ckTail;
     }
 
     /// @notice The inputs of `activate`.
@@ -208,7 +206,8 @@ interface IEtnaInbox {
     function scheduleStop(uint48 _expectedGeneration, uint48 _time) external;
 
     /// @notice Replaces the DAO fallback key set.
-    /// @dev Owner only; applies at once. 1 to 128 keys, strictly ascending by `ckPrefix ‖ ckX`.
+    /// @dev Owner only; applies at once. 1 to 128 nonzero keys, strictly ascending by
+    /// `ckHead ‖ ckTail`. Nothing checks that somebody holds a key.
     /// @param _keys The new list.
     function setFallbackKeys(FallbackKey[] calldata _keys) external;
 

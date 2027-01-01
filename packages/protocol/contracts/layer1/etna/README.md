@@ -24,6 +24,8 @@ These contracts implement the [Etna specification][spec].
 - U and the `EtnaStaking` address are Inbox immutables with views, so `activate` computes the config
   hash from them instead of taking it as an input, and a value outside their bounds cannot be
   stored.
+- solc has no HASCLAIM, so `EtnaStaking` calls it through `HasClaim`, a Yul contract at a fixed
+  address. It goes away once solc supports the instruction.
 - `onBlockStart` adds up the penalties of one call and sends them to `slashSink` in one transfer,
   made last. A failing transfer reverts the whole call. Each success updates the snapshot height.
   The first call of a generation and every 128th block also copy the live seats and stake. A failed
@@ -50,6 +52,16 @@ Deploy the Unzen implementation with `new Inbox(config, ETNA_FORK_TIME)`. The cu
 immutable L1 timestamp. Verify it through `proposeCutoff()` on the upgraded proxy. The switch
 assumes that forced inclusion is already disabled on the Unzen Inbox and that its queue is empty.
 The default mainnet and devnet deployments pass zero to keep proposals open.
+
+On L2, `EtnaStaking` needs `HasClaim` at a fixed address, and rejects every registration and every
+slash while that address has no code. Compile it with the default settings, send the init code in
+`out/layer2/HasClaim.yul/HasClaim.json` to the deterministic deployment proxy
+`0x4e59b44847b379578588920cA78FbF26c0B4956C` with a zero salt, then check the result:
+
+```bash
+# Must print 0x36601f19018060205f375f8035b45f5260205ff3.
+cast code --rpc-url "$L2_RPC" 0xd5b43CaA86dc62a3eA56960E19F8A74fc73d5d32
+```
 
 ### New network
 
@@ -82,6 +94,7 @@ The L2 genesis of a new network needs the Etna L2 predeploys:
   `0x1670010000000000000000000000000000000007` and `0x0167001000000000000000000000000000000007`.
   The EL, the nodes and both guests build in the staking proxy address for the L2 chain id, and the
   Inbox's config hash commits it. A switching network deploys `EtnaStaking` instead.
+- `HasClaim` is a genesis predeploy at `0xd5b43CaA86dc62a3eA56960E19F8A74fc73d5d32`.
 - The bridged TAIKO predeploy is `BridgedTaikoToken`, which the L2 ERC20Vault maps to the L1 TAIKO
   token given to the genesis builder. Its `canonical()` is a constant that reports mainnet TAIKO
   (`0x10dea67478c5F8C5E2D90e5E9B26dBe60c54d800` on chain 1) on every chain, devnets included; on a

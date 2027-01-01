@@ -8,6 +8,7 @@ import "forge-std/src/console2.sol";
 import "src/layer2/core/Anchor.sol";
 import { EtnaStaking } from "src/layer2/etna/EtnaStaking.sol";
 import { IEtnaStaking } from "src/layer2/etna/iface/IEtnaStaking.sol";
+import { LibEtnaKeys } from "src/layer2/etna/libs/LibEtnaKeys.sol";
 import { BridgedTaikoToken } from "src/layer2/mainnet/BridgedTaikoToken.sol";
 import "src/shared/bridge/Bridge.sol";
 import "src/shared/common/DefaultResolver.sol";
@@ -21,6 +22,7 @@ import "src/shared/vault/ERC1155Vault.sol";
 import "src/shared/vault/ERC20Vault.sol";
 import "src/shared/vault/ERC721Vault.sol";
 import { EtnaVoteKeys } from "test/layer2/etna/EtnaVoteKeys.sol";
+import { MockHasClaim } from "test/layer2/etna/MockHasClaim.sol";
 import { EtnaTestKeys } from "test/shared/etna/EtnaTestKeys.sol";
 
 /// @notice The generator output that both genesis suites read, and the helpers they share.
@@ -512,18 +514,27 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
         assertTrue(signalService.usesBeaconRoots());
     }
 
+    /// @dev `EtnaStaking` asks `HasClaim` for every signature. The code is that of `HasClaim.yul`.
+    function test_hasClaim_IsWhereEtnaStakingCallsIt() public view {
+        assertEq(LibEtnaKeys.HAS_CLAIM.code, hex"36601f19018060205f375f8035b45f5260205ff3");
+        assertEq(vm.getNonce(LibEtnaKeys.HAS_CLAIM), 0);
+        assertEq(LibEtnaKeys.HAS_CLAIM.balance, 0);
+    }
+
     function test_etnaStaking_RegisterThenBlockStartRoundTrip() public {
         (address seed,) = premintAt(0);
         uint256 minStake = staking.minStake();
         bytes memory publicKey = EtnaTestKeys.publicKey(1);
-        bytes memory pop = EtnaVoteKeys.popSig(1, staking, seed);
         // The example configuration's registrar admits the key.
         vm.prank(staking.registrar());
         staking.setKeyAllowed(EtnaTestKeys.ckAddr(1), true);
+        // The node proves no claims, so the mock answers for the predeploy.
+        vm.etch(LibEtnaKeys.HAS_CLAIM, type(MockHasClaim).runtimeCode);
+        EtnaVoteKeys.proveRegistration(1, staking, seed);
 
         vm.startPrank(seed);
         btoken.approve(address(staking), minStake);
-        uint256 bondId = staking.register(publicKey, minStake, pop);
+        uint256 bondId = staking.register(publicKey, minStake);
         vm.stopPrank();
 
         assertEq(bondId, 0);
@@ -539,14 +550,14 @@ contract TestGenerateEtnaGenesis is GenerateGenesisTestBase {
         vm.prank(systemCaller);
         staking.onBlockStart(0, 0);
 
-        (uint8 ckPrefix, bytes32 ckX) = EtnaTestKeys.fallbackKey(1);
+        (bytes32 ckHead, bytes8 ckTail) = EtnaTestKeys.fallbackKey(1);
         uint256 power = minStake / staking.vpUnit();
         assertEq(uint256(vm.load(address(staking), T)), block.number);
         assertEq(uint256(vm.load(address(staking), bytes32(uint256(T) + 1))), minStake);
-        assertEq(vm.load(address(staking), bytes32(uint256(T) + 3)), ckX);
+        assertEq(vm.load(address(staking), bytes32(uint256(T) + 3)), ckHead);
         assertEq(
             uint256(vm.load(address(staking), bytes32(uint256(T) + 4))),
-            uint256(ckPrefix) | (power << 8)
+            uint64(ckTail) | (power << 64)
         );
     }
 

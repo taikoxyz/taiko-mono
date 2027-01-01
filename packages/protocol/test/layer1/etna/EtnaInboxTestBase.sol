@@ -87,17 +87,13 @@ abstract contract EtnaInboxTestBase is CommonTest {
     bytes32 internal constant GENESIS_BLOCK_HASH = keccak256("Etna L2 genesis block");
     bytes32 internal constant GENESIS_STATE_ROOT = keccak256("Etna L2 genesis state");
     uint256 internal constant MAX_ANCHOR_AGE = 2 hours;
-    /// @dev K1, the compressed key of private key 1.
-    uint8 internal constant K1_PREFIX = 0x02;
-    bytes32 internal constant K1_X =
-        0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798;
     /// @dev Nonzero so that slot 256 shows the write.
     uint256 internal constant MIN_TOTAL_STAKE = 100_000_000 ether;
 
     bytes32 internal constant FALLBACK_KEYS_TAG = bytes32("ETNA_FALLBACK_KEYS_V1");
-    /// @dev The spec literal for [K1].
+    /// @dev The literal for [K1], where K1 is key number 1.
     bytes32 internal constant DEFAULT_FALLBACK_KEYS_HASH =
-        0x9dd1f7298a08cbe8d9579af09f0c713fc35137e6c534a74f8c439b63252f046f;
+        0xac9159a759827ffb7dcb59351554925bf124a69c1264d627efd90d041e6850ac;
 
     MockLandProofVerifier internal landVerifier;
     address internal inboxProxy;
@@ -191,45 +187,31 @@ abstract contract EtnaInboxTestBase is CommonTest {
     }
 
     function _defaultFallbackKeys() internal pure returns (IEtnaInbox.FallbackKey[] memory keys_) {
-        keys_ = new IEtnaInbox.FallbackKey[](1);
-        keys_[0] = IEtnaInbox.FallbackKey({ ckPrefix: K1_PREFIX, ckX: K1_X });
+        keys_ = _sortedKeys(1);
     }
 
-    function _keys(uint256[] memory _pks) internal returns (IEtnaInbox.FallbackKey[] memory keys_) {
+    function _keys(uint256[] memory _pks)
+        internal
+        pure
+        returns (IEtnaInbox.FallbackKey[] memory keys_)
+    {
         keys_ = new IEtnaInbox.FallbackKey[](_pks.length);
         for (uint256 i; i < _pks.length; ++i) {
-            (keys_[i].ckPrefix, keys_[i].ckX) = EtnaTestKeys.fallbackKey(_pks[i]);
+            (keys_[i].ckHead, keys_[i].ckTail) = EtnaTestKeys.fallbackKey(_pks[i]);
         }
     }
 
-    /// @dev The keys of private keys 1 to `_count`, sorted as `setFallbackKeys` requires.
-    function _sortedKeys(uint256 _count) internal returns (IEtnaInbox.FallbackKey[] memory keys_) {
+    /// @dev Keys 1 to `_count`, in the ascending order that `setFallbackKeys` requires.
+    function _sortedKeys(uint256 _count)
+        internal
+        pure
+        returns (IEtnaInbox.FallbackKey[] memory keys_)
+    {
         uint256[] memory pks = new uint256[](_count);
         for (uint256 i; i < _count; ++i) {
             pks[i] = i + 1;
         }
         keys_ = _keys(pks);
-        for (uint256 i = 1; i < _count; ++i) {
-            IEtnaInbox.FallbackKey memory key = keys_[i];
-            uint256 j = i;
-            while (j != 0 && _sortsAfter(keys_[j - 1], key)) {
-                keys_[j] = keys_[j - 1];
-                --j;
-            }
-            keys_[j] = key;
-        }
-    }
-
-    /// @dev By the 33-byte value `ckPrefix ‖ ckX`.
-    function _sortsAfter(
-        IEtnaInbox.FallbackKey memory _a,
-        IEtnaInbox.FallbackKey memory _b
-    )
-        internal
-        pure
-        returns (bool)
-    {
-        return _a.ckPrefix > _b.ckPrefix || (_a.ckPrefix == _b.ckPrefix && _a.ckX > _b.ckX);
     }
 
     function _fallbackKeysHash(IEtnaInbox.FallbackKey[] memory _entries)

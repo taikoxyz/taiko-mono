@@ -22,6 +22,8 @@ contract EtnaInboxReplayTest is EtnaInboxTestBase, EtnaConformanceReader {
     address private constant _HISTORY = 0x0000F90827F1C53a10cb7A02335B175320002935;
     address private constant _GENESIS_SETTER = address(0x5AFE);
     uint256 private constant _SIGNAL_CHECKPOINTS_SLOT = 254;
+    /// @dev The keys at these first indexes are valid, and so is the last key.
+    uint256 private constant _VALID_KEYS = 129;
 
     /// @dev The number by which a run names a hash.
     mapping(bytes32 word => uint256 number) private _numbers;
@@ -35,7 +37,8 @@ contract EtnaInboxReplayTest is EtnaInboxTestBase, EtnaConformanceReader {
     MockUnzenInbox private _unzen;
     bool private _switching;
     uint256 private _minTotalStake;
-    /// @dev The keys that a run names by index, 34 bytes each, and the ABI encoding of the first list.
+    /// @dev The keys that a run names by index, 34 bytes each: a 2-byte prefix and a 32-byte X.
+    /// Then the ABI encoding of the first list.
     bytes private _keyList;
     bytes private _firstKeys;
 
@@ -312,18 +315,23 @@ contract EtnaInboxReplayTest is EtnaInboxTestBase, EtnaConformanceReader {
         }
     }
 
-    /// @dev Returns the ABI encoding of the next key list, a prefix above 255 included, and names the
-    /// list's hash.
+    /// @dev Returns the ABI encoding of the next key list, and names the list's hash. A valid key
+    /// is `prefix ‖ X ‖ 7 zero bytes` with a 1-byte prefix, which keeps the order. An invalid key is
+    /// the zero key.
     function _nextKeys(Reader memory _r) private returns (bytes memory) {
         uint256 count = _next(_r);
         uint256 digest = _add(0, count);
         bytes memory list = abi.encode(count);
         Reader memory keys = Reader(_keyList, 0);
         for (uint256 i; i < count; ++i) {
-            keys.next = 34 * _next(_r);
-            (uint256 ckPrefix, uint256 ckX) = (_read(keys, 2), _read(keys, 32));
-            digest = _add(_add(digest, ckPrefix), ckX);
-            list = bytes.concat(list, abi.encode(ckPrefix, ckX));
+            uint256 index = _next(_r);
+            keys.next = 34 * index;
+            (uint256 prefix, uint256 x) = (_read(keys, 2), _read(keys, 32));
+            digest = _add(_add(digest, prefix), x);
+            bool valid = index < _VALID_KEYS || keys.next == keys.data.length;
+            list = bytes.concat(
+                list, valid ? abi.encode(prefix << 248 | x >> 8, x << 248) : new bytes(64)
+            );
         }
         bytes32 hash = keccak256(bytes.concat(FALLBACK_KEYS_TAG, bytes32(uint256(64)), list));
         _numbers[hash] = digest + 2 ** 32;
@@ -353,8 +361,11 @@ contract EtnaInboxReplayTest is EtnaInboxTestBase, EtnaConformanceReader {
         uint256 count = uint256(_word(FALLBACK_KEYS_SLOT));
         digest_ = _add(digest_, count);
         uint256 list = uint256(keccak256(abi.encode(FALLBACK_KEYS_SLOT)));
-        for (uint256 i; i < 2 * count; ++i) {
-            digest_ = _add(digest_, uint256(_word(list + i)));
+        for (uint256 i; i < count; ++i) {
+            (uint256 head, uint256 tail) =
+                (uint256(_word(list + 2 * i)), uint256(_word(list + 2 * i + 1)));
+            assertEq(tail & type(uint56).max, 0, "the last 7 bytes of a key");
+            digest_ = _add(_add(digest_, head >> 248), head << 8 | tail >> 56);
         }
         assertEq(_word(list + 2 * count), 0, "the word after the key list");
     }

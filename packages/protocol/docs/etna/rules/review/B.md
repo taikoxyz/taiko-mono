@@ -14,7 +14,7 @@ Under the convention in [../README.md](../README.md), a statement with an ID is 
 
 **Read-side validation of packed words**
 
-**Text.** "ckPrefix, holdsSeat and seat take 8 bits, power 64 bits and every other field 48 bits; unused high bits are zero. Writing a value wider than its field reverts."
+**Text.** "holdsSeat and seat take 8 bits, ckTail, as a big-endian integer, and power 64 bits and every other field 48 bits; unused high bits are zero. Writing a value wider than its field reverts."
 
 **Why it matters.** The rule governs writes and states that unused high bits are zero, but the reader is not told what to do with a word whose high bits are nonzero or whose field exceeds its width: reject it, mask it, or assume it cannot happen. The write-side revert makes the state unreachable through this Inbox, but not through an upgraded or replaced one, and a guest reading a witness has to choose. The choices differ observably on a crafted witness, and the appendix states a layout that a reader must be able to validate. For the staking contract's words the text now answers this: a nonzero unused bit in a snapshot seat record makes the candidate unusable (STOR-B-21a, COMM-4.3-8), and a key-to-seat value that is not well formed gives its key no seat when 3.4 sets a block's missBitmap (CONS-3.4-7a). The Inbox's packed words have no such rule.
 

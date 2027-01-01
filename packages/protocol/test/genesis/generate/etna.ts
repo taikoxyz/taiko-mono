@@ -19,6 +19,9 @@ const MAX_MISS_LIMIT = 65_535;
 const MAX_UNSETTLED_LIMIT = 262_144;
 const PUBLIC_CHAIN_IDS = [167000, 167009, 167013];
 
+// `LibEtnaKeys.HAS_CLAIM`, where EtnaStaking calls HasClaim.
+const HAS_CLAIM = "0xd5b43CaA86dc62a3eA56960E19F8A74fc73d5d32";
+
 const STAKING_IMMUTABLES = [
     "token",
     "l1ChainId",
@@ -375,6 +378,18 @@ export async function deployEtna(
         };
         result.storageLayouts[contractName] = storageLayout;
     }
+
+    console.log("generating genesis.alloc for HasClaim");
+
+    const hasClaim = require(
+        path.join(ARTIFACTS_PATH, "./HasClaim.yul/HasClaim.json"),
+    );
+    result.alloc[HAS_CLAIM] = {
+        contractName: "HasClaim",
+        storage: {},
+        code: hasClaim.deployedBytecode.object,
+        balance: "0x0",
+    };
 
     return result;
 }
