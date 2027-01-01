@@ -13,7 +13,7 @@ on:
       - "packages/protocol/docs/zk_gas_spec.md"
       - ".github/workflows/formal-zk-gas--test.yml"
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
     paths:
       - "packages/formal/zk-gas/**"
       - "packages/formal/scripts/**"

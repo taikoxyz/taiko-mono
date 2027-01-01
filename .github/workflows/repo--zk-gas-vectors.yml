@@ -10,7 +10,7 @@ on:
       - "testdata/zk_gas_vectors/**"
       - ".github/workflows/repo--zk-gas-vectors.yml"
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
     paths:
       - "testdata/zk_gas_vectors/**"
       - ".github/workflows/repo--zk-gas-vectors.yml"

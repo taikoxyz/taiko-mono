@@ -21,7 +21,7 @@ on:
       - "go.sum"
       - ".github/workflows/formal-spec--test.yml"
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
     paths:
       - "packages/formal/derivation/**"
       - "packages/formal/scripts/**"
