@@ -2,7 +2,6 @@ package driver
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/p2p/enode"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
 
@@ -22,43 +20,6 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
 )
-
-func TestResolveEndpointsPrefersWSOverHTTP(t *testing.T) {
-	got, err := resolveEndpoints("ws://x", "http://x")
-	if err != nil {
-		t.Fatalf("resolveEndpoints returned error: %v", err)
-	}
-	if got != "ws://x" {
-		t.Fatalf("resolveEndpoints returned %q, want ws://x", got)
-	}
-}
-
-func (s *DriverTestSuite) TestResolveEndpoints() {
-	cases := []struct {
-		name      string
-		ws, http  string
-		want      string
-		wantError bool
-	}{
-		{name: "ws only", ws: "ws://x", http: "", want: "ws://x"},
-		{name: "wss only", ws: "wss://x", http: "", want: "wss://x"},
-		{name: "http only", ws: "", http: "http://x", want: "http://x"},
-		{name: "https only", ws: "", http: "https://x", want: "https://x"},
-		{name: "neither", ws: "", http: "", wantError: true},
-		{name: "both prefers ws", ws: "ws://x", http: "http://x", want: "ws://x"},
-	}
-	for _, tc := range cases {
-		s.Run(tc.name, func() {
-			got, err := resolveEndpoints(tc.ws, tc.http)
-			if tc.wantError {
-				s.Error(err)
-				return
-			}
-			s.NoError(err)
-			s.Equal(tc.want, got)
-		})
-	}
-}
 
 var (
 	l1Endpoint = os.Getenv("L1_WS")
@@ -72,6 +33,17 @@ var (
 	inbox            = os.Getenv("INBOX")
 	taikoAnchor      = os.Getenv("TAIKO_ANCHOR")
 )
+
+// devnetArgs are the flags that point the driver at the test network.
+var devnetArgs = []string{
+	"--" + flags.L1WSEndpoint.Name, l1Endpoint,
+	"--" + flags.L1BeaconEndpoint.Name, l1BeaconEndpoint,
+	"--" + flags.L2WSEndpoint.Name, l2Endpoint,
+	"--" + flags.L2AuthEndpoint.Name, l2EngineEndpoint,
+	"--" + flags.InboxAddress.Name, inbox,
+	"--" + flags.TaikoAnchorAddress.Name, taikoAnchor,
+	"--" + flags.JWTSecret.Name, os.Getenv("JWT_SECRET"),
+}
 
 func (s *DriverTestSuite) TestNewConfigFromCliContext() {
 	app := s.SetupApp()
@@ -94,15 +66,8 @@ func (s *DriverTestSuite) TestNewConfigFromCliContext() {
 		return err
 	}
 
-	s.Nil(app.Run([]string{
+	s.Nil(app.Run(append([]string{
 		"TestNewConfigFromCliContext",
-		"--" + flags.L1WSEndpoint.Name, l1Endpoint,
-		"--" + flags.L1BeaconEndpoint.Name, l1BeaconEndpoint,
-		"--" + flags.L2WSEndpoint.Name, l2Endpoint,
-		"--" + flags.L2AuthEndpoint.Name, l2EngineEndpoint,
-		"--" + flags.InboxAddress.Name, inbox,
-		"--" + flags.TaikoAnchorAddress.Name, taikoAnchor,
-		"--" + flags.JWTSecret.Name, os.Getenv("JWT_SECRET"),
 		"--" + flags.RPCTimeout.Name, "5s",
 		"--" + flags.P2PSync.Name,
 		"--" + flags.CheckPointSyncURL.Name, l2CheckPoint,
@@ -110,7 +75,7 @@ func (s *DriverTestSuite) TestNewConfigFromCliContext() {
 		"--" + p2pFlags.DiscoveryPathName, "memory",
 		"--" + p2pFlags.PeerstorePathName, "memory",
 		"--" + p2pFlags.SequencerP2PKeyName, os.Getenv("L1_PROPOSER_PRIVATE_KEY"),
-	}))
+	}, devnetArgs...)))
 }
 
 // remoteBlockSignerEnv configures only the remote preconfirmation block signer, the way a deployment
@@ -136,21 +101,42 @@ func (s *DriverTestSuite) TestNewConfigFromCliContextRemoteBlockSigner() {
 	const signer = "0x00000000000000000000000000000000000000Cc"
 	remoteBlockSignerEnv(s.T(), signer)
 
-	c, err := runDriverConfig(
-		"--"+flags.L1WSEndpoint.Name, l1Endpoint,
-		"--"+flags.L1BeaconEndpoint.Name, l1BeaconEndpoint,
-		"--"+flags.L2WSEndpoint.Name, l2Endpoint,
-		"--"+flags.L2AuthEndpoint.Name, l2EngineEndpoint,
-		"--"+flags.InboxAddress.Name, inbox,
-		"--"+flags.TaikoAnchorAddress.Name, taikoAnchor,
-		"--"+flags.JWTSecret.Name, os.Getenv("JWT_SECRET"),
+	c, err := runDriverConfig(append(devnetArgs,
 		"--"+p2pFlags.P2PPrivRawName, testutils.RandomHash().Hex(),
 		"--"+p2pFlags.DiscoveryPathName, "memory",
 		"--"+p2pFlags.PeerstorePathName, "memory",
-	)
+	)...)
 	s.Require().NoError(err)
 	s.Equal(common.HexToAddress(signer), c.PreconfOperatorAddress)
+	s.Equal(l1Endpoint, c.L1Endpoint)
+	s.Equal(l2Endpoint, c.L2Endpoint)
 	s.NotNil(c.P2PSignerConfigs)
+}
+
+func (s *DriverTestSuite) TestNewConfigFromCliContextWithoutWSEndpoints() {
+	remoteBlockSignerEnv(s.T(), "0x00000000000000000000000000000000000000cc")
+	run := func(l1HTTP, l2HTTP string) (*Config, error) {
+		return runDriverConfig(append(devnetArgs,
+			"--"+flags.L1WSEndpoint.Name, "",
+			"--"+flags.L1HTTPEndpoint.Name, l1HTTP,
+			"--"+flags.L2WSEndpoint.Name, "",
+			"--"+flags.L2HTTPEndpoint.Name, l2HTTP,
+			"--"+p2pFlags.P2PPrivRawName, testutils.RandomHash().Hex(),
+			"--"+p2pFlags.DiscoveryPathName, "memory",
+			"--"+p2pFlags.PeerstorePathName, "memory",
+		)...)
+	}
+	l1HTTP, l2HTTP := os.Getenv("L1_HTTP"), os.Getenv("L2_HTTP")
+
+	c, err := run(l1HTTP, l2HTTP)
+	s.Require().NoError(err)
+	s.Equal(l1HTTP, c.L1Endpoint)
+	s.Equal(l2HTTP, c.L2Endpoint)
+
+	_, err = run("", l2HTTP)
+	s.ErrorContains(err, "L1 endpoint: must provide one of the WS / HTTP endpoint flags")
+	_, err = run(l1HTTP, "")
+	s.ErrorContains(err, "L2 endpoint: must provide one of the WS / HTTP endpoint flags")
 }
 
 func TestNewConfigFromCliContextRejectsBadBlockSigner(t *testing.T) {
@@ -242,7 +228,7 @@ func (s *DriverTestSuite) SetupApp() *cli.App {
 		&cli.StringFlag{Name: flags.L2AuthEndpoint.Name},
 		&cli.StringFlag{Name: flags.InboxAddress.Name},
 		&cli.StringFlag{Name: flags.TaikoAnchorAddress.Name},
-		&cli.Uint64Flag{Name: flags.PreconfHandoverSkipSlots.Name, Value: 8},
+		flags.PreconfHandoverSkipSlots,
 		&cli.Uint64Flag{Name: flags.PreconfBlockServerPort.Name},
 		&cli.StringFlag{Name: flags.PreconfBlockServerJWTSecret.Name},
 		&cli.StringFlag{Name: flags.JWTSecret.Name},
@@ -257,40 +243,19 @@ func (s *DriverTestSuite) SetupApp() *cli.App {
 	return app
 }
 
-func (s *DriverTestSuite) defaultCliP2PConfigs() (*p2p.Config, p2p.SignerSetup) {
-	var (
-		p2pConfigCh   = make(chan *p2p.Config)
-		signerSetupCh = make(chan p2p.SignerSetup)
-		app           = s.SetupApp()
-	)
-
+func (s *DriverTestSuite) defaultCliP2PConfigs() (p2pConfig *p2p.Config, signerSetup p2p.SignerSetup) {
+	app := s.SetupApp()
 	app.Action = func(ctx *cli.Context) error {
 		c, err := NewConfigFromCliContext(ctx)
 		s.Nil(err)
 		s.NotNil(c.P2PConfigs)
 		s.NotNil(c.P2PSignerConfigs)
-		c.P2PConfigs.NoDiscovery = true
-		c.P2PConfigs.NAT = false
-		c.P2PConfigs.Bootnodes = []*enode.Node{}
-		c.P2PConfigs.ListenIP = net.IP{127, 0, 0, 1}
-
-		go func() {
-			p2pConfigCh <- c.P2PConfigs
-			signerSetupCh <- c.P2PSignerConfigs
-		}()
-
+		p2pConfig, signerSetup = c.P2PConfigs, c.P2PSignerConfigs
 		return nil
 	}
 
-	s.Nil(app.Run([]string{
+	s.Nil(app.Run(append([]string{
 		"GetDefaultP2PConfig",
-		"--" + flags.L1WSEndpoint.Name, l1Endpoint,
-		"--" + flags.L1BeaconEndpoint.Name, l1BeaconEndpoint,
-		"--" + flags.L2WSEndpoint.Name, l2Endpoint,
-		"--" + flags.L2AuthEndpoint.Name, l2EngineEndpoint,
-		"--" + flags.InboxAddress.Name, inbox,
-		"--" + flags.TaikoAnchorAddress.Name, taikoAnchor,
-		"--" + flags.JWTSecret.Name, os.Getenv("JWT_SECRET"),
 		"--" + flags.RPCTimeout.Name, "5s",
 		"--" + flags.P2PSync.Name,
 		"--" + flags.CheckPointSyncURL.Name, l2CheckPoint,
@@ -300,9 +265,9 @@ func (s *DriverTestSuite) defaultCliP2PConfigs() (*p2p.Config, p2p.SignerSetup) 
 		"--" + p2pFlags.SequencerP2PKeyName, os.Getenv("L1_PROPOSER_PRIVATE_KEY"),
 		"--" + p2pFlags.ListenTCPPortName, "0",
 		"--" + p2pFlags.ListenUDPPortName, "0",
-		"--" + p2pFlags.NATName, "false",
-		"--" + p2pFlags.NoDiscoveryName, "true",
-	}))
+		"--" + p2pFlags.ListenIPName, "127.0.0.1",
+		"--" + p2pFlags.NoDiscoveryName,
+	}, devnetArgs...)))
 
-	return <-p2pConfigCh, <-signerSetupCh
+	return p2pConfig, signerSetup
 }

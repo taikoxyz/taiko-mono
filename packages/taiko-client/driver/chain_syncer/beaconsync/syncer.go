@@ -11,8 +11,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
-// Syncer responsible for letting the L2 execution engine catching up with protocol's latest
-// verified block through P2P beacon sync.
+// Syncer lets the L2 execution engine catch up with the checkpoint node through P2P beacon sync.
 type Syncer struct {
 	ctx             context.Context
 	rpc             *rpc.Client
@@ -27,8 +26,7 @@ func NewSyncer(
 	return &Syncer{ctx, rpc, progressTracker}
 }
 
-// TriggerBeaconSync triggers the L2 execution engine to start performing a beacon sync, if the
-// latest verified block has changed.
+// TriggerBeaconSync starts a beacon sync of the L2 execution engine to the given block if NeedReSync asks for one.
 func (s *Syncer) TriggerBeaconSync(blockID uint64) error {
 	needResync, err := s.progressTracker.NeedReSync(new(big.Int).SetUint64(blockID))
 	if err != nil {

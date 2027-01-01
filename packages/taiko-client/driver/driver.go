@@ -12,13 +12,10 @@ import (
 	"github.com/ethereum-optimism/optimism/op-node/p2p"
 	"github.com/ethereum-optimism/optimism/op-node/rollup"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
-	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/log"
-	"github.com/modern-go/reflect2"
 	"github.com/urfave/cli/v2"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
@@ -31,18 +28,16 @@ import (
 )
 
 const (
-	protocolStatusReportInterval            = 30 * time.Second
-	exchangeTransitionConfigInterval        = 1 * time.Minute
-	peerLoopReportInterval                  = 30 * time.Second
-	defaultHandoverSkipSlots         uint64 = 8
+	protocolStatusReportInterval        = 30 * time.Second
+	peerLoopReportInterval              = 30 * time.Second
+	defaultHandoverSkipSlots     uint64 = 8
 )
 
 // preconfServerShutdownTimeout bounds how long Close waits for the preconf
 // block server to drain in-flight requests.
 const preconfServerShutdownTimeout = 5 * time.Second
 
-// Driver keeps the L2 execution engine's local block chain in sync with the TaikoInbox
-// contract.
+// Driver keeps the L2 execution engine's local block chain in sync with the L1 inbox contract.
 type Driver struct {
 	*Config
 	rpc                *rpc.Client
@@ -56,7 +51,6 @@ type Driver struct {
 	// P2P network for preconfirmation block propagation
 	p2pNode   *p2p.NodeP2P
 	p2pSigner p2p.Signer
-	p2pSetup  p2p.SetupP2P
 
 	// Handover config for sequencing-window split.
 	handoverSkipSlots uint64
@@ -66,7 +60,6 @@ type Driver struct {
 	wg     sync.WaitGroup
 }
 
-// InitFromCli initializes the given driver instance based on the command line flags.
 func (d *Driver) InitFromCli(ctx context.Context, c *cli.Context) error {
 	cfg, err := NewConfigFromCliContext(c)
 	if err != nil {
@@ -76,7 +69,6 @@ func (d *Driver) InitFromCli(ctx context.Context, c *cli.Context) error {
 	return d.InitFromConfig(ctx, cfg)
 }
 
-// InitFromConfig initializes the driver instance based on the given configurations.
 func (d *Driver) InitFromConfig(ctx context.Context, cfg *Config) (err error) {
 	d.l1HeadCh = make(chan *types.Header, 1024)
 	d.ctx, d.cancel = context.WithCancel(ctx)
@@ -124,7 +116,6 @@ func (d *Driver) InitFromConfig(ctx context.Context, cfg *Config) (err error) {
 	config.ReportProtocolConfigs(configs)
 
 	if d.PreconfBlockServerPort > 0 {
-		// Initialize the preconfirmation block server.
 		if d.preconfBlockServer, err = preconfBlocks.New(
 			d.PreconfBlockServerCORSOrigins,
 			d.PreconfBlockServerJWTSecret,
@@ -138,16 +129,14 @@ func (d *Driver) InitFromConfig(ctx context.Context, cfg *Config) (err error) {
 		}
 		log.Info("Preconf Operator Address", "PreconfOperatorAddress", d.PreconfOperatorAddress)
 
-		// Enable P2P network for preconfirmation block propagation.
 		if cfg.P2PConfigs != nil && !cfg.P2PConfigs.DisableP2P {
 			log.Info("Enabling P2P network", "configs", cfg.P2PConfigs)
-			d.p2pSetup = cfg.P2PConfigs
 
 			if d.p2pNode, err = p2p.NewNodeP2P(
 				d.ctx,
 				&rollup.Config{L1ChainID: d.rpc.L1.ChainID, L2ChainID: d.rpc.L2.ChainID, Taiko: true},
 				log.Root(),
-				d.p2pSetup,
+				cfg.P2PConfigs,
 				d.preconfBlockServer,
 				nil,
 				d.preconfBlockServer,
@@ -159,7 +148,7 @@ func (d *Driver) InitFromConfig(ctx context.Context, cfg *Config) (err error) {
 
 			log.Info("P2P node information", "Addrs", d.p2pNode.Host().Addrs(), "PeerID", d.p2pNode.Host().ID())
 
-			if !reflect2.IsNil(d.Config.P2PSignerConfigs) {
+			if d.P2PSignerConfigs != nil {
 				if d.p2pSigner, err = d.P2PSignerConfigs.SetupSigner(d.ctx); err != nil {
 					return fmt.Errorf("failed to setup P2P signer: %w", err)
 				}
@@ -169,79 +158,54 @@ func (d *Driver) InitFromConfig(ctx context.Context, cfg *Config) (err error) {
 			d.preconfBlockServer.SetP2PSigner(d.p2pSigner)
 		}
 
-		// Set the preconfirmation block server to the chain syncer.
 		d.l2ChainSyncer.SetPreconfBlockServer(d.preconfBlockServer)
 	}
 
 	return nil
 }
 
-// Start starts the driver instance.
 func (d *Driver) Start() {
-	go d.eventLoop()
-	go d.reportProtocolStatusLoop()
-	go d.exchangeTransitionConfigLoop()
+	d.wg.Go(d.eventLoop)
+	d.wg.Go(d.reportProtocolStatusLoop)
 
-	// Start the preconfirmation block server if it is enabled.
 	if d.preconfBlockServer != nil {
-		d.wg.Add(1)
-		go func() {
-			defer d.wg.Done()
+		d.wg.Go(func() {
 			// echo.Start returns http.ErrServerClosed on a graceful Shutdown; that
 			// is the normal stop path, not a crash.
 			if err := d.preconfBlockServer.Start(d.PreconfBlockServerPort); err != nil &&
 				!errors.Is(err, http.ErrServerClosed) {
 				log.Crit("Failed to start preconfirmation block server", "error", err)
 			}
-		}()
-
-		d.wg.Add(1)
-		go func() {
-			defer d.wg.Done()
-			d.preconfBlockServer.LatestSeenProposalEventLoop(d.ctx)
-		}()
-
-		d.wg.Add(1)
-		go func() {
-			defer d.wg.Done()
-			d.preconfBlockServer.PublishUnpublishedBlocksLoop(d.ctx)
-		}()
+		})
+		d.wg.Go(func() { d.preconfBlockServer.LatestSeenProposalEventLoop(d.ctx) })
+		d.wg.Go(func() { d.preconfBlockServer.PublishUnpublishedBlocksLoop(d.ctx) })
 	}
 	if d.p2pNode != nil && d.p2pNode.Dv5Udp() != nil {
 		log.Info("Start P2P discovery process")
 
-		d.wg.Add(1)
-		go func() {
-			defer d.wg.Done()
+		d.wg.Go(func() {
 			d.p2pNode.DiscoveryProcess(
 				d.ctx,
 				log.Root(),
 				&rollup.Config{L1ChainID: d.rpc.L1.ChainID, L2ChainID: d.rpc.L2.ChainID, Taiko: true},
-				d.p2pSetup.TargetPeers(),
+				d.P2PConfigs.TargetPeers(),
 			)
-		}()
+		})
 
-		go d.peerLoop(d.ctx)
+		d.wg.Go(d.peerLoop)
 	} else {
 		log.Warn("Skip P2P discovery process")
 	}
 
-	go d.cacheLookaheadLoop()
+	d.wg.Go(d.cacheLookaheadLoop)
 }
 
-// Close closes the driver instance.
-func (d *Driver) Close(_ context.Context) {
-	if d.cancel != nil {
-		d.cancel()
-	}
-
-	if d.l1HeadSub != nil {
-		d.l1HeadSub.Unsubscribe()
-	}
+func (d *Driver) Close() {
+	d.cancel()
+	d.l1HeadSub.Unsubscribe()
 	d.state.Close()
-	// Close the preconfirmation block server if it is enabled. Use a fresh,
-	// bounded context: d.ctx (and the ctx passed to Close) are already cancelled
-	// by this point, which would give the graceful shutdown no grace period.
+	// Close the preconfirmation block server if it is enabled. Use a fresh, bounded context: d.ctx is
+	// already cancelled, which would give the graceful shutdown no grace period.
 	if d.preconfBlockServer != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), preconfServerShutdownTimeout)
 		defer cancel()
@@ -252,11 +216,7 @@ func (d *Driver) Close(_ context.Context) {
 	d.wg.Wait()
 }
 
-// eventLoop starts the main loop of a L2 execution engine's driver.
 func (d *Driver) eventLoop() {
-	d.wg.Add(1)
-	defer d.wg.Done()
-
 	syncNotify := make(chan struct{}, 1)
 	// reqSync requests performing a synchronizing operation, won't block
 	// if we are already synchronizing.
@@ -267,7 +227,6 @@ func (d *Driver) eventLoop() {
 		}
 	}
 
-	// doSyncWithBackoff performs a synchronizing operation with a backoff strategy.
 	doSyncWithBackoff := func() {
 		if err := backoff.Retry(
 			d.doSync,
@@ -296,7 +255,6 @@ func (d *Driver) eventLoop() {
 // L1 sync cursor to the L1 head, and then applies all corresponding
 // L2 blocks into node's local blockchain.
 func (d *Driver) doSync() error {
-	// Check whether the application is closing.
 	if d.ctx.Err() != nil {
 		log.Warn("Driver context error", "error", d.ctx.Err())
 		return nil
@@ -316,15 +274,9 @@ func (d *Driver) ChainSyncer() *chainSyncer.L2ChainSyncer {
 	return d.l2ChainSyncer
 }
 
-// reportProtocolStatusLoop reports protocol status at a fixed interval.
 func (d *Driver) reportProtocolStatusLoop() {
 	ticker := time.NewTicker(protocolStatusReportInterval)
-	d.wg.Add(1)
-
-	defer func() {
-		ticker.Stop()
-		d.wg.Done()
-	}()
+	defer ticker.Stop()
 
 	for {
 		select {
@@ -336,7 +288,6 @@ func (d *Driver) reportProtocolStatusLoop() {
 	}
 }
 
-// reportProtocolStatus reports the latest protocol status snapshot.
 func (d *Driver) reportProtocolStatus() {
 	coreState, err := d.rpc.GetCoreState(&bind.CallOpts{Context: d.ctx})
 	if err != nil {
@@ -352,34 +303,6 @@ func (d *Driver) reportProtocolStatus() {
 	)
 }
 
-// exchangeTransitionConfigLoop keeps exchanging transition configs with the L2 execution engine.
-func (d *Driver) exchangeTransitionConfigLoop() {
-	ticker := time.NewTicker(exchangeTransitionConfigInterval)
-	d.wg.Add(1)
-	defer func() {
-		ticker.Stop()
-		d.wg.Done()
-	}()
-
-	for {
-		select {
-		case <-d.ctx.Done():
-			return
-		case <-ticker.C:
-			tc, err := d.rpc.L2Engine.ExchangeTransitionConfiguration(d.ctx, &engine.TransitionConfigurationV1{
-				TerminalTotalDifficulty: (*hexutil.Big)(common.Big0),
-				TerminalBlockHash:       common.Hash{},
-				TerminalBlockNumber:     0,
-			})
-			if err != nil {
-				log.Debug("Failed to exchange Transition Configuration", "error", err)
-			} else {
-				log.Debug("Exchanged transition config", "transitionConfig", tc)
-			}
-		}
-	}
-}
-
 // cacheLookaheadLoop keeps updating the lookahead information for the preconfirmation block server, and
 // checks if the operator is transitioning to being the sequencer. If it is, it makes sure
 // it has seen an EndOfSequencing block. If it hasn't, it requests it via the p2p network
@@ -391,12 +314,7 @@ func (d *Driver) cacheLookaheadLoop() {
 	}
 
 	ticker := time.NewTicker(time.Second * time.Duration(d.rpc.L1Beacon.SecondsPerSlot) / 3)
-	d.wg.Add(1)
-
-	defer func() {
-		ticker.Stop()
-		d.wg.Done()
-	}()
+	defer ticker.Stop()
 
 	var (
 		seenBlockNumber uint64 = 0
@@ -405,13 +323,7 @@ func (d *Driver) cacheLookaheadLoop() {
 		wasSequencer           = false
 	)
 
-	// Check if the operator is transitioning to being the sequencer, if so, will check
-	// if it has seen the EndOfSequencing block of the current epoch. If it hasn't, will request it via the p2p network.
 	checkHandover := func(epoch, slot uint64) {
-		if d.p2pNode == nil {
-			return
-		}
-
 		isSequencer := d.preconfBlockServer.CheckLookaheadHandover(slot) == nil
 
 		if isSequencer && !wasSequencer {
@@ -444,7 +356,6 @@ func (d *Driver) cacheLookaheadLoop() {
 		wasSequencer = isSequencer
 	}
 
-	// cacheLookahead caches the lookahead information for the preconfirmation block server.
 	cacheLookahead := func(currentEpoch, currentSlot uint64) error {
 		var (
 			slotInEpoch      = d.rpc.L1Beacon.SlotInEpoch()
@@ -479,15 +390,11 @@ func (d *Driver) cacheLookaheadLoop() {
 
 		currOp, err := d.rpc.GetPreconfWhiteListOperator(nil)
 		if err != nil {
-			log.Warn("Could not fetch current operator", "err", err)
-
 			return fmt.Errorf("failed to fetch current operator: %w", err)
 		}
 
 		nextOp, err := d.rpc.GetNextPreconfWhiteListOperator(nil)
 		if err != nil {
-			log.Warn("Could not fetch next operator", "err", err)
-
 			return fmt.Errorf("failed to fetch next operator: %w", err)
 		}
 
@@ -621,16 +528,12 @@ func (d *Driver) cacheLookaheadLoop() {
 	}
 }
 
-// peerLoop runs a loop to log out peers information intervally.
-func (d *Driver) peerLoop(ctx context.Context) {
-	d.wg.Add(1)
-	defer d.wg.Done()
-
+func (d *Driver) peerLoop() {
 	t := time.NewTicker(peerLoopReportInterval)
 	defer t.Stop()
 	for {
 		select {
-		case <-ctx.Done():
+		case <-d.ctx.Done():
 			log.Info("Peer loop context done, exiting")
 			return
 		case <-t.C:
@@ -639,15 +542,7 @@ func (d *Driver) peerLoop(ctx context.Context) {
 	}
 }
 
-// peerTick logs out peers information.
 func (d *Driver) peerTick() {
-	if d.p2pNode == nil ||
-		d.p2pNode.Dv5Local() == nil ||
-		d.p2pNode.Dv5Local().Node() == nil {
-		log.Warn("P2P node is nil, skipping peer loop report")
-		return
-	}
-
 	peers := d.p2pNode.Host().Network().Peers()
 	advertisedUDP := d.p2pNode.Dv5Local().Node().UDP()
 	advertisedTCP := d.p2pNode.Dv5Local().Node().TCP()

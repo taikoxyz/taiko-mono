@@ -28,8 +28,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
-// Syncer responsible for letting the L2 execution engine catching up with protocol's latest
-// pending block through deriving L1 calldata.
+// Syncer derives L2 blocks from the proposals on L1 and inserts them into the L2 execution engine.
 type Syncer struct {
 	rpc             *rpc.Client
 	state           *state.State

@@ -106,18 +106,6 @@ func (c *EngineClient) GetPayload(
 	return NormalizeExecutableData(c.chainID, envelope.ExecutionPayload, envelope.BlockValue)
 }
 
-func (c *EngineClient) ExchangeTransitionConfiguration(
-	ctx context.Context,
-	cfg *engine.TransitionConfigurationV1,
-) (*engine.TransitionConfigurationV1, error) {
-	var result *engine.TransitionConfigurationV1
-	if err := c.CallContext(ctx, &result, "engine_exchangeTransitionConfigurationV1", cfg); err != nil {
-		return nil, err
-	}
-
-	return result, nil
-}
-
 func (c *EngineClient) TxPoolContentWithMinTip(
 	ctx context.Context,
 	beneficiary common.Address,

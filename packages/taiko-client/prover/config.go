@@ -159,7 +159,7 @@ func validateSP1ProofPercentage(percentage uint64, batchSize uint64) error {
 	if percentage > cycle {
 		return fmt.Errorf("--%s must be at most %d, got %d", flags.SP1ProofPercentage.Name, cycle, percentage)
 	}
-	if percentage == 0 || percentage == cycle || batchSize == 0 {
+	if percentage == 0 || percentage == cycle {
 		return nil
 	}
 	if percentage%batchSize != 0 || (cycle-percentage)%batchSize != 0 {

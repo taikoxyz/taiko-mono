@@ -20,7 +20,7 @@ type SubcommandApplication interface {
 	InitFromCli(context.Context, *cli.Context) error
 	// Start starts the application services.
 	Start()
-	Close(context.Context)
+	Close()
 }
 
 // SubcommandAction wraps a SubcommandApplication as a urfave/cli action with
@@ -44,7 +44,7 @@ func SubcommandAction(app SubcommandApplication) cli.ActionFunc {
 
 		defer func() {
 			ctxClose()
-			app.Close(ctx)
+			app.Close()
 			log.Info("Application stopped", "name", c.Command.Name)
 		}()
 

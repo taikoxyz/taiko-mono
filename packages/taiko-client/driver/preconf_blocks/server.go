@@ -1074,11 +1074,6 @@ func (s *PreconfBlockAPIServer) canShutdownLocked(globalSlot uint64) bool {
 	return true
 }
 
-// PutPayloadsCache puts the given payload into the payload cache queue, should ONLY be used in testing.
-func (s *PreconfBlockAPIServer) PutPayloadsCache(payload *preconf.Envelope) {
-	s.envelopesCache.put(payload)
-}
-
 // GetSequencingEndedForEpoch returns the last block's hash for the given epoch.
 func (s *PreconfBlockAPIServer) GetSequencingEndedForEpoch(epoch uint64) (common.Hash, bool) {
 	return s.sequencingEndedForEpochCache.Get(epoch)

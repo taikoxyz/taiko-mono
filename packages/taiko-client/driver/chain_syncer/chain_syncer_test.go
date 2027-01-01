@@ -425,6 +425,7 @@ func (s *ChainSyncerTestSuite) TestShastaProposalsWithForcedInclusion() {
 	head2, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
 	s.Nil(err)
 	s.Equal(head.NumberU64()+2, head2.NumberU64())
+	s.Equal(1, len(head2.Transactions()))
 	s.Equal(common.HexToAddress(os.Getenv("L2_SUGGESTED_FEE_RECIPIENT")), head2.Coinbase())
 
 	forcedIncludedHeader1, err := s.RPCClient.L2.BlockByNumber(
@@ -438,6 +439,16 @@ func (s *ChainSyncerTestSuite) TestShastaProposalsWithForcedInclusion() {
 	s.Equal(crypto.PubkeyToAddress(s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY").PublicKey), forcedIncludedHeader1.Coinbase())
 	s.NotEqual(s.TestAddr, forcedIncludedHeader1.Coinbase())
 	s.Greater(head2.Header().Time, forcedIncludedHeader1.Header().Time)
+
+	// The queue is empty now, so the next proposal has one block, on top of both blocks of this one.
+	s.L1Mine()
+	s.Nil(s.p.ProposeTxLists(context.Background(), []types.Transactions{{}}))
+	s.Nil(s.s.EventSyncer().ProcessL1Blocks(context.Background()))
+
+	head3, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
+	s.Nil(err)
+	s.Equal(head2.Hash(), head3.ParentHash())
+	s.Equal(1, len(head3.Transactions()))
 }
 
 func TestChainSyncerTestSuite(t *testing.T) {

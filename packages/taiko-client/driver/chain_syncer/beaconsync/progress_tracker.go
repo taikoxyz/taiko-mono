@@ -50,8 +50,7 @@ func (t *SyncProgressTracker) Track(ctx context.Context) {
 	}
 }
 
-// track is the internal implementation of MonitorSyncProgress, tries to
-// track the L2 execution engine's beacon sync progress.
+// track checks the progress of the triggered beacon sync.
 func (t *SyncProgressTracker) track(ctx context.Context) {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()

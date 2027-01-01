@@ -42,7 +42,7 @@ type testApp struct{ closed atomic.Bool }
 
 func (a *testApp) InitFromCli(context.Context, *cli.Context) error { return nil }
 func (a *testApp) Start()                                          {}
-func (a *testApp) Close(context.Context)                           { a.closed.Store(true) }
+func (a *testApp) Close()                                          { a.closed.Store(true) }
 
 // runSubcommandAction runs SubcommandAction for app with metrics served on
 // 127.0.0.1:port, and returns a channel that receives the action's result.

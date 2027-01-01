@@ -19,8 +19,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
-// L2ChainSyncer is responsible for keeping the L2 execution engine's local chain in sync with the one
-// in TaikoInbox contract.
+// L2ChainSyncer keeps the L2 execution engine's local chain in sync with the L1 inbox contract.
 type L2ChainSyncer struct {
 	ctx   context.Context
 	state *state.State
@@ -33,8 +32,7 @@ type L2ChainSyncer struct {
 
 	progressTracker *beaconsync.SyncProgressTracker
 
-	// If this flag is activated, will try P2P beacon sync if current node is behind of the protocol's
-	// the latest verified block head
+	// If set, try a P2P beacon sync when the node is behind the checkpoint node's head L1 origin.
 	p2pSync bool
 
 	// True while preconfirmation block imports must stay disabled: from process start and
@@ -224,10 +222,8 @@ func (s *L2ChainSyncer) AheadOfHeadToSync(heightToSync uint64) bool {
 		"executionEngineHead", s.state.GetL2Head().Number,
 	)
 	if heightToSync > 0 {
-		// If head height is equal to L2 execution engine's synced head height minus one,
-		// we also mark the triggered P2P sync progress as finished to prevent a potential `InsertBlockWithoutSetHead` in
-		// execution engine, which may cause errors since we do not pass all transactions in ExecutePayload when calling
-		// `NewPayloadV1`.
+		// A head one block behind counts as synced: the engine knows the parent, so it would execute the
+		// block at once and answer VALID, while TriggerBeaconSync only accepts SYNCING.
 		heightToSync--
 	}
 
@@ -256,8 +252,8 @@ func (s *L2ChainSyncer) AheadOfHeadToSync(heightToSync uint64) bool {
 // needNewBeaconSyncTriggered checks whether the current L2 execution engine needs to trigger
 // another new beacon sync, the following conditions should be met:
 // 1. The `--p2p.sync` flag is set.
-// 2. The protocol's (last verified) block head is not zero.
-// 3. The L2 execution engine's chain is behind of the protocol's (latest verified) block head.
+// 2. The checkpoint node's head L1 origin is not block zero.
+// 3. The L2 execution engine's chain is behind that block.
 func (s *L2ChainSyncer) needNewBeaconSyncTriggered() (uint64, bool, error) {
 	if !s.p2pSync || s.progressTracker.Finished() {
 		return 0, false, nil

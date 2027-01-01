@@ -116,7 +116,7 @@ func (s *ProverTestSuite) TearDownTest() {
 	defer s.ClientTestSuite.TearDownTest()
 
 	s.cancel()
-	s.p.Close(context.Background())
+	s.p.Close()
 }
 
 func TestProverTestSuite(t *testing.T) {

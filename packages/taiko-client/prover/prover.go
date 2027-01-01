@@ -212,7 +212,7 @@ func (p *Prover) eventLoop() {
 	}
 }
 
-func (p *Prover) Close(_ context.Context) {
+func (p *Prover) Close() {
 	p.wg.Wait()
 }
 
