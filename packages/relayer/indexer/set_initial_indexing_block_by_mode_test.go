@@ -164,7 +164,7 @@ func newRestartableIndexer(t *testing.T, event string) (
 		require.NoError(t, err)
 
 		_, err = svc.saveEventToDB(
-			t.Context(), data, msgHash, svc.srcChainId, relayer.EventStatusNew, "", nil, big.NewInt(1), &raw, nil,
+			t.Context(), data, msgHash, svc.srcChainId, relayer.EventStatusNew, "", nil, big.NewInt(1), &raw,
 		)
 		require.NoError(t, err)
 	}

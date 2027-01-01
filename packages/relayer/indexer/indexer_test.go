@@ -269,14 +269,20 @@ func TestInitFromConfigRejectsZeroBlockBatchSize(t *testing.T) {
 	require.EqualError(t, err, "blockBatchSize must be greater than zero")
 }
 
-// reorgedChain has each transaction in the block that receipts gives for it.
+// reorgedChain has each transaction in the block that receipts gives for it. It has those of later, if
+// there are any, once it gave a receipt.
 type reorgedChain struct {
 	mock.EthClient
-	receipts map[common.Hash]common.Hash
+	receipts, later map[common.Hash]common.Hash
 }
 
 func (c *reorgedChain) TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error) {
 	blockHash, ok := c.receipts[txHash]
+
+	if c.later != nil {
+		c.receipts, c.later = c.later, nil
+	}
+
 	if !ok {
 		return nil, ethereum.NotFound
 	}
@@ -326,22 +332,31 @@ func TestStoredEventTakesTheTransactionThatHoldsItsMessageAfterAReorg(t *testing
 				require.Equal(t, number, events[0].EmittedBlockID)
 			}
 
-			svc.srcEthClient = &reorgedChain{receipts: map[common.Hash]common.Hash{oldTx: oldBlock}}
+			oldChain := map[common.Hash]common.Hash{oldTx: oldBlock}
+			// After the reorg the old transaction sends another message, in another block.
+			newChain := map[common.Hash]common.Hash{newTx: newBlock, oldTx: otherBlock}
+
+			svc.srcEthClient = &reorgedChain{receipts: oldChain}
+
 			handle(oldTx, oldBlock, 150)
 			requireStored(oldTx, oldBlock, 150)
 
 			saved := *repo.SavedEvents()[0]
 
-			// After the reorg the old transaction sends another message, in another block.
-			svc.srcEthClient = &reorgedChain{receipts: map[common.Hash]common.Hash{newTx: newBlock, oldTx: otherBlock}}
+			svc.srcEthClient = &reorgedChain{receipts: newChain}
+
 			handle(newTx, newBlock, 110)
 			requireStored(newTx, newBlock, 110)
 			require.Equal(t, saved.ID, repo.SavedEvents()[0].ID)
 			require.Equal(t, saved.Status, repo.SavedEvents()[0].Status)
 
-			// A late log of the old chain changes nothing.
-			handle(oldTx, oldBlock, 150)
-			requireStored(newTx, newBlock, 110)
+			// A late log of the old chain changes nothing, even if it had its confirmations before the reorg.
+			for _, c := range []*reorgedChain{{receipts: newChain}, {receipts: oldChain, later: newChain}} {
+				svc.srcEthClient = c
+
+				handle(oldTx, oldBlock, 150)
+				requireStored(newTx, newBlock, 110)
+			}
 		})
 	}
 }

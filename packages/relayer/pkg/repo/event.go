@@ -194,17 +194,26 @@ func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int,
 }
 
 // ReplaceTransaction records that another transaction holds the message of a stored event now. It
-// changes nothing if the event already has that transaction.
+// fails if the event no longer has the old transaction, because another indexer replaced it first.
 func (r *EventRepository) ReplaceTransaction(
 	ctx context.Context,
 	id int,
-	txHash common.Hash,
+	oldTxHash string,
 	emittedBlockID uint64,
 	data string,
 ) error {
-	return r.db.GormDB().WithContext(ctx).Model(&relayer.Event{}).
-		Where("id = ? AND data->>'$.Raw.transactionHash' <> ?", id, txHash.Hex()).
-		Updates(map[string]any{"emitted_block_id": emittedBlockID, "data": datatypes.JSON(data)}).Error
+	res := r.db.GormDB().WithContext(ctx).Model(&relayer.Event{}).
+		Where("id = ? AND data->>'$.Raw.transactionHash' = ?", id, oldTxHash).
+		Updates(map[string]any{"emitted_block_id": emittedBlockID, "data": datatypes.JSON(data)})
+	if res.Error != nil {
+		return res.Error
+	}
+
+	if res.RowsAffected == 0 {
+		return errors.Errorf("event %d no longer has transaction %s", id, oldTxHash)
+	}
+
+	return nil
 }
 
 const maxPageSize = 500

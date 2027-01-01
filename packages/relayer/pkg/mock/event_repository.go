@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -234,18 +235,20 @@ func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int,
 func (r *EventRepository) ReplaceTransaction(
 	ctx context.Context,
 	id int,
-	txHash common.Hash,
+	oldTxHash string,
 	emittedBlockID uint64,
 	data string,
 ) error {
 	for _, e := range r.events {
-		if e.ID == id {
+		if e.ID == id && strings.Contains(string(e.Data), oldTxHash) {
 			e.EmittedBlockID = emittedBlockID
 			e.Data = datatypes.JSON(data)
+
+			return nil
 		}
 	}
 
-	return nil
+	return errors.New("the event no longer has the old transaction")
 }
 
 func (r *EventRepository) Delete(

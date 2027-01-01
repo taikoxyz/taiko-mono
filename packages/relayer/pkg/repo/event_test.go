@@ -723,11 +723,11 @@ func TestIntegration_Event_ReplaceTransaction(t *testing.T) {
 		require.JSONEq(t, data, string(e.Data))
 	}
 
-	require.NoError(t, r.ReplaceTransaction(t.Context(), ids[0], newTx, 110, data(newTx, "0x1b")))
+	require.NoError(t, r.ReplaceTransaction(t.Context(), ids[0], oldTx.Hex(), 110, data(newTx, "0x1b")))
 	requireStored(testMsgHash, ids[0], 110, data(newTx, "0x1b"))
 	requireStored(testSecondMsgHash, ids[1], 150, data(oldTx, "0x1a"))
 
-	// The same transaction in another block
-	require.NoError(t, r.ReplaceTransaction(t.Context(), ids[0], newTx, 120, data(newTx, "0x1c")))
+	// Another indexer that still saw the old transaction
+	require.Error(t, r.ReplaceTransaction(t.Context(), ids[0], oldTx.Hex(), 120, data(common.HexToHash("0x0c"), "0x1c")))
 	requireStored(testMsgHash, ids[0], 110, data(newTx, "0x1b"))
 }
