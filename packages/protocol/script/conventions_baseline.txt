@@ -127,6 +127,7 @@ named-import contracts/layer1/preconf/impl/PreconfWhitelist.sol:src/shared/commo
 named-import contracts/layer1/preconf/libs/LibPreconfConstants.sol:src/shared/libs/LibNetwork.sol
 named-import contracts/layer1/preconf/libs/LibPreconfUtils.sol:./LibPreconfConstants.sol
 named-import contracts/layer1/preconf/libs/LibPreconfUtils.sol:@openzeppelin/contracts-upgradeable/utils/math/SafeCastUpgradeable.sol
+named-import contracts/layer1/verifiers/compose/AnyVerifier.sol:./ComposeVerifier.sol
 named-import contracts/layer1/verifiers/compose/ComposeVerifier.sol:../IProofVerifier.sol
 named-import contracts/layer1/verifiers/compose/SgxAndZkVerifier.sol:./ComposeVerifier.sol
 named-import contracts/layer1/verifiers/compose/ZkRequiredVerifier.sol:./ComposeVerifier.sol

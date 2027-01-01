@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import "forge-std/src/Test.sol";
 import { MainnetVerifier } from "src/layer1/mainnet/MainnetVerifier.sol";
 import { IProofVerifier } from "src/layer1/verifiers/IProofVerifier.sol";
+import { AnyVerifier } from "src/layer1/verifiers/compose/AnyVerifier.sol";
 import { ComposeVerifier } from "src/layer1/verifiers/compose/ComposeVerifier.sol";
 import { SgxAndZkVerifier } from "src/layer1/verifiers/compose/SgxAndZkVerifier.sol";
 import { ZkRequiredVerifier } from "src/layer1/verifiers/compose/ZkRequiredVerifier.sol";
@@ -24,6 +25,7 @@ contract ComposeVerifierTest is Test {
     StubVerifier internal risc0;
     StubVerifier internal sp1;
 
+    AnyVerifier internal anyVerifier;
     ZkRequiredVerifier internal zkRequiredVerifier;
     SgxAndZkVerifier internal sgxAndZkVerifier;
     MainnetVerifier internal mainnetVerifier;
@@ -36,6 +38,7 @@ contract ComposeVerifierTest is Test {
         risc0 = new StubVerifier();
         sp1 = new StubVerifier();
 
+        anyVerifier = new AnyVerifier(address(sgx), address(risc0), address(sp1));
         zkRequiredVerifier =
             new ZkRequiredVerifier(address(sgxGeth), address(sgx), address(risc0), address(sp1));
         sgxAndZkVerifier =
@@ -45,15 +48,46 @@ contract ComposeVerifierTest is Test {
     }
 
     // ---------------------------------------------------------------
-    // ZkRequiredVerifier
+    // AnyVerifier
     // ---------------------------------------------------------------
 
-    function test_zkRequiredVerifier_RevertWhen_InvalidVerifierId() external {
+    function test_anyVerifier_AllowsSingleSgxProof() external {
+        bytes memory data = _proof(SGX_RETH, "sgx");
+
+        _expectSubProof(sgx, "sgx");
+
+        anyVerifier.verifyProof(0, TRANSITIONS_HASH, data);
+    }
+
+    function test_anyVerifier_RevertWhen_InvalidVerifierId() external {
         bytes memory data = _proof(ComposeVerifier.VerifierType.NONE, "bad");
 
         vm.expectRevert(ComposeVerifier.CV_INVALID_SUB_VERIFIER.selector);
-        zkRequiredVerifier.verifyProof(0, TRANSITIONS_HASH, data);
+        anyVerifier.verifyProof(0, TRANSITIONS_HASH, data);
     }
+
+    function test_anyVerifier_RevertWhen_TooManyVerifiers() external {
+        bytes memory data = _proof(SGX_RETH, "sgx", RISC0_RETH, "r0");
+
+        _expectSubProof(sgx, "sgx");
+        _expectSubProof(risc0, "r0");
+
+        vm.expectRevert(ComposeVerifier.CV_VERIFIERS_INSUFFICIENT.selector);
+        anyVerifier.verifyProof(0, TRANSITIONS_HASH, data);
+    }
+
+    function test_anyVerifier_RevertWhen_OrderNotIncreasing() external {
+        bytes memory data = _proof(SGX_RETH, "a", SGX_RETH, "b");
+
+        _expectSubProof(sgx, "a");
+
+        vm.expectRevert(ComposeVerifier.CV_INVALID_SUB_VERIFIER_ORDER.selector);
+        anyVerifier.verifyProof(0, TRANSITIONS_HASH, data);
+    }
+
+    // ---------------------------------------------------------------
+    // ZkRequiredVerifier
+    // ---------------------------------------------------------------
 
     function test_zkRequiredVerifier_AllowsSgxAndRisc0() external {
         bytes memory data = _proof(SGX_RETH, "sgx", RISC0_RETH, "r0");
