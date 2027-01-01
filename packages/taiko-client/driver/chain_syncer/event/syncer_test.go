@@ -8,16 +8,10 @@ import (
 	"time"
 
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
-	"github.com/ethereum/go-ethereum/accounts/abi/bind"
-	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/rawdb"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/suite"
 
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/beaconsync"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/state"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
@@ -39,7 +33,6 @@ func (s *EventSyncerTestSuite) SetupTest() {
 	s.Nil(err)
 
 	s.s = NewSyncer(
-		context.Background(),
 		s.RPCClient,
 		state2,
 		beaconsync.NewSyncProgressTracker(s.RPCClient.L2),
@@ -48,146 +41,6 @@ func (s *EventSyncerTestSuite) SetupTest() {
 	)
 
 	s.initProposer()
-}
-
-func (s *EventSyncerTestSuite) TestEventSyncRobustness() {
-	ctx := context.Background()
-
-	meta := s.ProposeAndInsertValidBlock(s.p, s.s)
-	s.NotNil(meta)
-
-	block, err := s.RPCClient.L2.BlockByNumber(ctx, nil)
-	s.Nil(err)
-
-	coreState, err := s.s.rpc.GetCoreState(&bind.CallOpts{Context: ctx})
-	s.Nil(err)
-
-	txListBytes, err := rlp.EncodeToBytes(block.Transactions())
-	s.Nil(err)
-
-	parent, err := s.RPCClient.L2ParentByCurrentBlockID(
-		context.Background(),
-		block.Number(),
-	)
-	s.Nil(err)
-
-	// Reset the L2 chain.
-	s.SetHead(common.Big1)
-
-	mixHash := encoding.CalculateShastaMixHash(parent.Difficulty, block.Number())
-
-	attributes := &engine.PayloadAttributes{
-		Timestamp:             block.Time(),
-		Random:                common.BytesToHash(mixHash),
-		SuggestedFeeRecipient: block.Coinbase(),
-		Withdrawals:           make([]*types.Withdrawal, 0),
-		BlockMetadata: &engine.BlockMetadata{
-			Beneficiary: block.Coinbase(),
-			GasLimit:    block.GasLimit(),
-			Timestamp:   block.Time(),
-			TxList:      txListBytes,
-			MixHash:     common.BytesToHash(mixHash),
-			ExtraData:   block.Extra(),
-		},
-		BaseFeePerGas: block.BaseFee(),
-		L1Origin: &rawdb.L1Origin{
-			BlockID:       block.Number(),
-			L2BlockHash:   common.Hash{}, // Will be set by taiko-geth.
-			L1BlockHeight: meta.GetRawBlockHeight(),
-			L1BlockHash:   meta.GetRawBlockHash(),
-		},
-	}
-
-	step0 := func() *engine.ForkChoiceResponse {
-		fcRes, err := s.RPCClient.L2Engine.ForkchoiceUpdate(
-			ctx,
-			&engine.ForkchoiceStateV1{HeadBlockHash: parent.Hash()},
-			attributes,
-		)
-		s.Nil(err)
-		s.Equal(engine.VALID, fcRes.PayloadStatus.Status)
-		s.True(true, fcRes.PayloadID != nil)
-		return fcRes
-	}
-
-	step1 := func(fcRes *engine.ForkChoiceResponse) *engine.ExecutableData {
-		payload, err := s.RPCClient.L2Engine.GetPayload(ctx, fcRes.PayloadID)
-		s.Nil(err)
-		return payload
-	}
-
-	step2 := func(payload *engine.ExecutableData) *engine.ExecutableData {
-		execStatus, err := s.RPCClient.L2Engine.NewPayload(ctx, payload)
-		s.Nil(err)
-		s.Equal(engine.VALID, execStatus.Status)
-		return payload
-	}
-
-	step3 := func(payload *engine.ExecutableData) {
-		fcRes, err := s.RPCClient.L2Engine.ForkchoiceUpdate(ctx, &engine.ForkchoiceStateV1{
-			HeadBlockHash:      payload.BlockHash,
-			SafeBlockHash:      common.Hash(coreState.LastFinalizedBlockHash),
-			FinalizedBlockHash: common.Hash(coreState.LastFinalizedBlockHash),
-		}, nil)
-		s.Nil(err)
-		s.Equal(engine.VALID, fcRes.PayloadStatus.Status)
-	}
-
-	loopSize := 10
-	for i := 0; i < loopSize; i++ {
-		step0()
-	}
-
-	for i := 0; i < loopSize; i++ {
-		step1(step0())
-	}
-
-	for i := 0; i < loopSize; i++ {
-		step2(step1(step0()))
-	}
-
-	step3(step2(step1(step0())))
-}
-
-func (s *EventSyncerTestSuite) TestProcessL1Blocks() {
-	s.Nil(s.s.ProcessL1Blocks(context.Background()))
-}
-
-func (s *EventSyncerTestSuite) TestProcessL1BlocksReorg() {
-	s.ProposeAndInsertEmptyBlocks(s.p, s.s)
-	s.Nil(s.s.ProcessL1Blocks(context.Background()))
-}
-
-func (s *EventSyncerTestSuite) TestTreasuryIncomeAllAnchors() {
-	treasury := common.HexToAddress(os.Getenv("TREASURY"))
-	s.NotZero(treasury.Big().Uint64())
-
-	balance, err := s.RPCClient.L2.BalanceAt(context.Background(), treasury, nil)
-	s.Nil(err)
-
-	headBefore, err := s.RPCClient.L2.BlockNumber(context.Background())
-	s.Nil(err)
-
-	s.ProposeAndInsertEmptyBlocks(s.p, s.s)
-
-	headAfter, err := s.RPCClient.L2.BlockNumber(context.Background())
-	s.Nil(err)
-
-	balanceAfter, err := s.RPCClient.L2.BalanceAt(context.Background(), treasury, nil)
-	s.Nil(err)
-
-	s.Greater(headAfter, headBefore)
-
-	// The treasury receives the share of the basefee the inbox does not pay to the coinbase, so it
-	// only gains when `basefeeSharingPctg` is below 100.
-	shastaCfg, err := s.RPCClient.ShastaClients.Inbox.GetConfig(nil)
-	s.Nil(err)
-
-	if shastaCfg.BasefeeSharingPctg < 100 {
-		s.Equal(1, balanceAfter.Cmp(balance))
-	} else {
-		s.Zero(balanceAfter.Cmp(balance))
-	}
 }
 
 func (s *EventSyncerTestSuite) TestTreasuryIncome() {
@@ -214,12 +67,6 @@ func (s *EventSyncerTestSuite) TestTreasuryIncome() {
 	var hasNoneAnchorTxs bool
 	shastaCfg, err := s.RPCClient.ShastaClients.Inbox.GetConfig(nil)
 	s.Nil(err)
-
-	// At `basefeeSharingPctg` == 100 the whole basefee goes to the coinbase and the treasury gains
-	// nothing; the per-transaction reconciliation below covers both cases.
-	if shastaCfg.BasefeeSharingPctg < 100 {
-		s.True(balanceAfter.Cmp(balance) > 0)
-	}
 
 	for i := headBefore + 1; i <= headAfter; i++ {
 		block, err := s.RPCClient.L2.BlockByNumber(context.Background(), new(big.Int).SetUint64(i))

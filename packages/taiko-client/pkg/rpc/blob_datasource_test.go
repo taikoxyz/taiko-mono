@@ -58,7 +58,7 @@ func TestBlobServerFallbackRejectsBlobDataNotMatchingRequestedHash(t *testing.T)
 	endpoint, err := url.Parse(server.URL)
 	require.NoError(t, err)
 
-	ds := NewBlobDataSource(context.Background(), &Client{}, endpoint)
+	ds := NewBlobDataSource(&Client{}, endpoint)
 	_, err = ds.GetBlobs(context.Background(), 0, []common.Hash{goodHash})
 	require.ErrorContains(t, err, "blob server returned blob with versioned hash")
 }
@@ -86,7 +86,7 @@ func TestGetBlobsFallsBackToBlobServerWhenBeaconMissesBlobs(t *testing.T) {
 	endpoint, err := url.Parse(blobServer.URL)
 	require.NoError(t, err)
 
-	ds := NewBlobDataSource(context.Background(), &Client{L1Beacon: beaconClient}, endpoint)
+	ds := NewBlobDataSource(&Client{L1Beacon: beaconClient}, endpoint)
 	blobs, err := ds.GetBlobs(context.Background(), 100, []common.Hash{blobHash})
 	require.NoError(t, err)
 	require.Equal(t, []*opeth.Blob{blob}, blobs)
@@ -105,7 +105,7 @@ func TestGetBlobBytesReportsInvalidBlobBytesOnlyForUndecodableBlobs(t *testing.T
 	beacon.blobsBody = blobsBody(t, &undecodable)
 	beaconClient, err := NewBeaconClient(beacon.serve(t).URL, DefaultRpcTimeout)
 	require.NoError(t, err)
-	ds := NewBlobDataSource(context.Background(), &Client{L1Beacon: beaconClient}, nil)
+	ds := NewBlobDataSource(&Client{L1Beacon: beaconClient}, nil)
 
 	_, err = ds.GetBlobBytes(context.Background(), 100, []common.Hash{undecodableHash})
 	require.ErrorIs(t, err, ErrInvalidBlobBytes)

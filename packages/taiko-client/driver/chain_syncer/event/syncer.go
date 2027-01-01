@@ -31,7 +31,6 @@ import (
 // Syncer responsible for letting the L2 execution engine catching up with protocol's latest
 // pending block through deriving L1 calldata.
 type Syncer struct {
-	ctx             context.Context
 	rpc             *rpc.Client
 	state           *state.State
 	progressTracker *beaconsync.SyncProgressTracker
@@ -44,23 +43,20 @@ type Syncer struct {
 }
 
 func NewSyncer(
-	ctx context.Context,
 	client *rpc.Client,
 	state *state.State,
 	progressTracker *beaconsync.SyncProgressTracker,
 	blobServerEndpoint *url.URL,
 	latestSeenProposalCh chan *encoding.LastSeenProposal,
 ) *Syncer {
-	blobDataSource := rpc.NewBlobDataSource(ctx, client, blobServerEndpoint)
+	blobDataSource := rpc.NewBlobDataSource(client, blobServerEndpoint)
 
 	return &Syncer{
-		ctx:             ctx,
 		rpc:             client,
 		state:           state,
 		progressTracker: progressTracker,
 		blocksInserter: blocksInserter.NewBlocksInserter(
 			client,
-			progressTracker,
 			anchorTxConstructor.New(client),
 			latestSeenProposalCh,
 		),
@@ -153,12 +149,12 @@ func (s *Syncer) processProposal(
 		return nil
 	}
 
-	// If we are not inserting a block whose parent block is the latest verified block in protocol,
-	// and the node hasn't just finished the P2P sync, we check if the L1 chain has been reorged.
-	if !s.progressTracker.Triggered() {
-		reorgCheckResult, err := s.checkReorg(ctx, meta.GetEventData().Id)
+	// Skip the check right after a P2P sync, which leaves no L1Origin to check, and for proposal 1: it has no
+	// previous proposal, and checking proposal 0 would look like a reorg back to genesis.
+	if id := meta.GetEventData().Id; !s.progressTracker.Triggered() && id.Cmp(common.Big1) > 0 {
+		reorgCheckResult, err := s.rpc.CheckL1Reorg(ctx, new(big.Int).Sub(id, common.Big1))
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to check whether L1 chain has been reorged: %w", err)
 		}
 
 		if reorgCheckResult.IsReorged {
@@ -281,27 +277,6 @@ func parentAnchorNumber(ctx context.Context, chainID, proposalID *big.Int, paren
 		return n, err
 	}
 	return state.AnchorBlockNumber.Uint64(), nil
-}
-
-// checkReorg checks whether the L1 chain has been reorged, and resets the L1Current cursor if necessary.
-func (s *Syncer) checkReorg(
-	ctx context.Context,
-	proposalID *big.Int,
-) (*rpc.ReorgCheckResult, error) {
-	// 1. Proposal 1 has no prior proposal to validate against L1 origin data.
-	// Skipping the proposalID-1 reorg check here avoids treating normal genesis state
-	// as a synthetic reorg back to genesis.
-	if proposalID.Cmp(common.Big1) <= 0 {
-		return new(rpc.ReorgCheckResult), nil
-	}
-
-	// 2. Check if the L1 block of the previous proposal has been reorged.
-	reorgCheckResult, err := s.rpc.CheckL1Reorg(ctx, new(big.Int).Sub(proposalID, common.Big1))
-	if err != nil {
-		return nil, fmt.Errorf("failed to check whether L1 chain has been reorged: %w", err)
-	}
-
-	return reorgCheckResult, nil
 }
 
 func (s *Syncer) BlocksInserter() *blocksInserter.Shasta {

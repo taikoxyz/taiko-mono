@@ -152,7 +152,7 @@ check the boundary inputs against independently authored expected extraction res
 blocks, header plans and next parents. The
 [named coverage matrix](../../../testdata/derivation_vectors/boundary_coverage.json) covers the
 reviewed extraction, metadata, inheritance, multi-source and header boundaries, including ±1
-cases and chain-specific fork selection. Each adapter rejects deliberate expected-output
+cases and chain-specific fork selection. The Lean and Rust adapters reject deliberate expected-output
 mutations, including candidate reordering. Coverage is not exhaustive over arbitrary inputs.
 
 Go calls production fetch/decode, metadata and shared header helpers; Rust uses production

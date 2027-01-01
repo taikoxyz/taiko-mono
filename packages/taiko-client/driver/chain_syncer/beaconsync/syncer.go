@@ -8,7 +8,6 @@ import (
 	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/log"
 
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/state"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
@@ -17,17 +16,15 @@ import (
 type Syncer struct {
 	ctx             context.Context
 	rpc             *rpc.Client
-	state           *state.State
 	progressTracker *SyncProgressTracker
 }
 
 func NewSyncer(
 	ctx context.Context,
 	rpc *rpc.Client,
-	state *state.State,
 	progressTracker *SyncProgressTracker,
 ) *Syncer {
-	return &Syncer{ctx, rpc, state, progressTracker}
+	return &Syncer{ctx, rpc, progressTracker}
 }
 
 // TriggerBeaconSync triggers the L2 execution engine to start performing a beacon sync, if the

@@ -6,37 +6,24 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sync/singleflight"
-
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
 const checkpointCacheTTL = 3 * time.Minute // Approximate half an epoch based on one proposal per epoch.
 
-// checkpointLoader loads the latest checkpoint from the underlying RPC source.
 type checkpointLoader func(context.Context) (*verifiedCheckpoint, error)
 
-// checkpointCache stores the latest checkpoint snapshot and refresh metadata.
 type checkpointCache struct {
 	maxAge         time.Duration
 	mu             sync.RWMutex
 	checkpoint     *verifiedCheckpoint
 	updatedAt      time.Time
 	refreshPending atomic.Bool
-	refreshGroup   singleflight.Group
 }
 
-var (
-	// Keep one process-wide cache. We only need the latest checkpoint snapshot.
-	checkpointCacheSingleton = newCheckpointCache(checkpointCacheTTL)
-)
+// Keep one process-wide cache. We only need the latest checkpoint snapshot.
+var checkpointCacheSingleton = &checkpointCache{maxAge: checkpointCacheTTL}
 
-// newCheckpointCache creates a cache instance with the given staleness threshold.
-func newCheckpointCache(maxAge time.Duration) *checkpointCache {
-	return &checkpointCache{maxAge: maxAge}
-}
-
-// getOrFetch returns the current checkpoint snapshot, refreshing it synchronously on cache miss.
 func (c *checkpointCache) getOrFetch(ctx context.Context, loader checkpointLoader) (*verifiedCheckpoint, error) {
 	snapshot, stale := c.load()
 	if snapshot != nil {
@@ -71,7 +58,7 @@ func (c *checkpointCache) store(checkpoint *verifiedCheckpoint) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if isOlderCheckpoint(checkpoint, c.checkpoint) {
+	if c.checkpoint != nil && checkpoint.BlockID.Cmp(c.checkpoint.BlockID) < 0 {
 		return
 	}
 
@@ -79,7 +66,6 @@ func (c *checkpointCache) store(checkpoint *verifiedCheckpoint) {
 	c.updatedAt = time.Now()
 }
 
-// refreshAsync triggers a background refresh when one is not already running.
 func (c *checkpointCache) refreshAsync(loader checkpointLoader) {
 	if !c.refreshPending.CompareAndSwap(false, true) {
 		return
@@ -95,41 +81,19 @@ func (c *checkpointCache) refreshAsync(loader checkpointLoader) {
 	}()
 }
 
-// refreshSync refreshes the checkpoint through singleflight to deduplicate concurrent loads.
 func (c *checkpointCache) refreshSync(ctx context.Context, loader checkpointLoader) (*verifiedCheckpoint, error) {
-	value, err, _ := c.refreshGroup.Do("checkpoint", func() (any, error) {
-		checkpoint, err := loader(ctx)
-		if err != nil {
-			return nil, err
-		}
-
-		if checkpoint != nil {
-			c.store(checkpoint)
-		}
-
-		return checkpoint, nil
-	})
+	checkpoint, err := loader(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if value == nil {
-		return nil, nil
-	}
+	c.store(checkpoint)
 
-	return value.(*verifiedCheckpoint), nil
+	return checkpoint, nil
 }
 
-// getCheckpointCache returns the process-wide checkpoint cache.
-func getCheckpointCache() *checkpointCache {
-	return checkpointCacheSingleton
-}
-
-// getCheckpoint returns the latest cached or freshly loaded checkpoint.
-// The caller must pass the rpc.Client for the target L1 environment. In particular,
-// cli must not come from a different L1 network, because the cached checkpoint is only
-// valid for the chain context behind that client.
+// The cache is process-wide, so cli must always point at the same L1 and L2 chains.
 func getCheckpoint(ctx context.Context, cli *rpc.Client) (*verifiedCheckpoint, error) {
-	return getCheckpointCache().getOrFetch(ctx, func(ctx context.Context) (*verifiedCheckpoint, error) {
+	return checkpointCacheSingleton.getOrFetch(ctx, func(ctx context.Context) (*verifiedCheckpoint, error) {
 		return tryLastFinalizedCheckpoint(
 			ctx,
 			nil,
@@ -138,17 +102,4 @@ func getCheckpoint(ctx context.Context, cli *rpc.Client) (*verifiedCheckpoint, e
 			cli.L2.HeaderByNumber,
 		)
 	})
-}
-
-// isOlderCheckpoint reports whether the new checkpoint would move the cache backwards.
-func isOlderCheckpoint(newCheckpoint, currentCheckpoint *verifiedCheckpoint) bool {
-	if newCheckpoint == nil ||
-		newCheckpoint.BlockID == nil ||
-		currentCheckpoint == nil ||
-		currentCheckpoint.BlockID == nil {
-		return false
-	}
-
-	// Ignore refresh results that would move the cached checkpoint backwards.
-	return newCheckpoint.BlockID.Cmp(currentCheckpoint.BlockID) < 0
 }

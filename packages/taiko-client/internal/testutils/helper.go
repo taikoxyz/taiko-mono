@@ -36,7 +36,6 @@ func (s *ClientTestSuite) ProposeAndInsertEmptyBlocks(
 		log.Warn("Failed to process L1 blocks", "error", err)
 	}
 
-	// RLP encoded empty list
 	s.L1Mine()
 	s.Nil(proposer.ProposeTxLists(context.Background(), []types.Transactions{{}}))
 	s.Nil(chainSyncer.ProcessL1Blocks(context.Background()))
@@ -80,7 +79,6 @@ func (s *ClientTestSuite) ProposeValidBlock(proposer Proposer) *metadata.TaikoPr
 	l2Head, err := s.RPCClient.L2.HeaderByNumber(context.Background(), nil)
 	s.Nil(err)
 
-	// Propose txs in L2 execution engine's mempool
 	sink := make(chan *shastaBindings.ShastaInboxClientProposed)
 	sub, err := s.RPCClient.ShastaClients.Inbox.WatchProposed(nil, sink, nil, nil)
 	s.Nil(err)

@@ -56,8 +56,8 @@ func New(
 	tracker := beaconsync.NewSyncProgressTracker(rpc.L2)
 	go tracker.Track(ctx)
 
-	beaconSyncer := beaconsync.NewSyncer(ctx, rpc, state, tracker)
-	eventSyncer := event.NewSyncer(ctx, rpc, state, tracker, blobServerEndpoint, latestSeenProposalCh)
+	beaconSyncer := beaconsync.NewSyncer(ctx, rpc, tracker)
+	eventSyncer := event.NewSyncer(rpc, state, tracker, blobServerEndpoint, latestSeenProposalCh)
 
 	return &L2ChainSyncer{
 		ctx:                   ctx,

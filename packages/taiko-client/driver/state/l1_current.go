@@ -25,8 +25,8 @@ func (s *State) SetL1Current(h *types.Header) {
 	s.l1Current.Store(h)
 }
 
-// ResetL1Current resets the l1Current cursor to the L1 height which emitted a
-// Proposed event with given blockID.
+// ResetL1Current resets the l1Current cursor to the L1 anchor block of the last L2 block of the previous proposal,
+// or to the inbox activation block if the given L2 block belongs to the first proposal.
 func (s *State) ResetL1Current(ctx context.Context, blockID *big.Int) error {
 	if blockID == nil {
 		return errors.New("empty block ID")
@@ -52,7 +52,7 @@ func (s *State) ResetL1Current(ctx context.Context, blockID *big.Int) error {
 	}
 
 	var proposedIn *big.Int
-	// For L2 blocks, we need to get the last block ID from the last seen proposal ID - 1.
+	// The cursor comes from the last block of the proposal before the one that contains this block.
 	proposalID, err := core.DecodeShastaProposalID(block.Extra())
 	if err != nil {
 		return fmt.Errorf("failed to decode proposal ID from block %d: %w", blockID, err)

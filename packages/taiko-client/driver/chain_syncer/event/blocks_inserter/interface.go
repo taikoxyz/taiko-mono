@@ -13,7 +13,6 @@ import (
 	eventIterator "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/chain_iterator/event_iterator"
 )
 
-// Inserter is an interface that defines the method to insert blocks to the L2 execution engine.
 type Inserter interface {
 	InsertBlocksWithManifest(
 		ctx context.Context,
@@ -23,8 +22,6 @@ type Inserter interface {
 	) (*big.Int, error)
 }
 
-// createExecutionPayloadsMetaData is a struct that contains all the necessary metadata
-// for creating a new execution payloads.
 type createExecutionPayloadsMetaData struct {
 	BlockID               *big.Int
 	ProposalID            *big.Int
@@ -37,7 +34,6 @@ type createExecutionPayloadsMetaData struct {
 	L1Origin              *rawdb.L1Origin
 	Txs                   types.Transactions
 	BaseFee               *big.Int
-	Withdrawals           []*types.Withdrawal
 	// ExpectedBlockHash, when set, is the hash the built block must have before it is inserted.
 	ExpectedBlockHash *common.Hash
 }
@@ -46,12 +42,4 @@ type createExecutionPayloadsMetaData struct {
 type verifiedCheckpoint struct {
 	BlockID   *big.Int
 	BlockHash common.Hash
-}
-
-// createPayloadAndSetHeadMetaData is a struct that contains all the necessary metadata
-// for inserting a new head block to the L2 execution engine's local block chain.
-type createPayloadAndSetHeadMetaData struct {
-	*createExecutionPayloadsMetaData
-	Parent             *types.Header
-	VerifiedCheckpoint *verifiedCheckpoint
 }

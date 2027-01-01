@@ -20,7 +20,6 @@ import (
 var ErrInvalidBlobBytes = errors.New("invalid blob bytes")
 
 type BlobDataSource struct {
-	ctx                context.Context
 	client             *Client
 	blobServerEndpoint *url.URL
 }
@@ -42,12 +41,10 @@ type BlobServerResponse struct {
 }
 
 func NewBlobDataSource(
-	ctx context.Context,
 	client *Client,
 	blobServerEndpoint *url.URL,
 ) *BlobDataSource {
 	return &BlobDataSource{
-		ctx:                ctx,
 		client:             client,
 		blobServerEndpoint: blobServerEndpoint,
 	}

@@ -119,7 +119,7 @@ type PreconfBlockAPIServer struct {
 	responseSeenCache            *lru.Cache[common.Hash, time.Time]
 	// Blocks this node inserted but could not sign yet, oldest first
 	unpublished []*eth.ExecutionPayloadEnvelope
-	// ConfigureRoutes
+	// Address of this node's preconfirmation operator
 	preconfOperatorAddress common.Address
 	// Last seen proposal
 	latestSeenProposalCh chan *encoding.LastSeenProposal
@@ -407,7 +407,7 @@ func (s *PreconfBlockAPIServer) handleUnsafeL2Payload(
 	// If the envelope is an end of sequencing message, we need to notify the clients.
 	if msg.EndOfSequencing != nil && *msg.EndOfSequencing && s.rpc.L1Beacon != nil {
 		s.sequencingEndedForEpochCache.Add(s.rpc.L1Beacon.CurrentEpoch(), msg.ExecutionPayload.BlockHash)
-		s.ws.pushEndOfSequencingNotification(s.rpc.L1Beacon.CurrentEpoch())
+		s.ws.pushEndOfSequencingNotification()
 	}
 
 	return nil
@@ -1160,7 +1160,6 @@ func (s *PreconfBlockAPIServer) UpdateLookahead(lookahead *Lookahead) {
 	s.lookahead = lookahead
 }
 
-// GetLookahead updates the lookahead information.
 func (s *PreconfBlockAPIServer) GetLookahead() *Lookahead {
 	s.statusMutex.Lock()
 	defer s.statusMutex.Unlock()
@@ -1709,7 +1708,7 @@ func (s *webSocketSever) releaseClient(conn *websocket.Conn) {
 }
 
 // pushEndOfSequencingNotification pushes the end of sequencing notification to all recorded WebSocket clients.
-func (s *webSocketSever) pushEndOfSequencingNotification(epoch uint64) {
+func (s *webSocketSever) pushEndOfSequencingNotification() {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 

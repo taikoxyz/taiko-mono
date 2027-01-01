@@ -41,7 +41,6 @@ func (s *ProposerTestSuite) SetupTest() {
 	s.Nil(err)
 
 	s.s = event.NewSyncer(
-		context.Background(),
 		s.RPCClient,
 		state2,
 		beaconsync.NewSyncProgressTracker(s.RPCClient.L2),
@@ -140,7 +139,6 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 		nonce, err := s.RPCClient.L2.PendingNonceAt(context.Background(), transactOpts.From)
 		s.Nil(err)
 		originalNonceMap[transactOpts.From] = nonce
-		// Send txsCountForEachSender * len(privateKeys) transactions to mempool
 		for i := 0; i < txsCountForEachSender; i++ {
 			_, err := testutils.AssembleAndSendTestTx(
 				s.RPCClient.L2, key, nonce+uint64(i), &transactOpts.From, common.Big0, nil,
@@ -255,14 +253,12 @@ func (s *ProposerTestSuite) TestProposeOpNoEmptyBlock() {
 		}
 	}
 
-	// Start proposer
 	p.ProposeInterval = time.Second
 	p.MinProposingInternal = time.Minute
 	s.Nil(p.ProposeOp(context.Background()))
 }
 
 func (s *ProposerTestSuite) TestProposeOp() {
-	// Propose txs in L2 execution engine's mempool
 	sink1 := make(chan *shastaBindings.ShastaInboxClientProposed)
 	sub1, err := s.RPCClient.ShastaClients.Inbox.WatchProposed(nil, sink1, nil, nil)
 	s.Nil(err)
@@ -305,7 +301,7 @@ func (s *ProposerTestSuite) TestProposeMultiBlobsInOneBatch() {
 	l2Head1, err := s.RPCClient.L2.HeaderByNumber(context.Background(), nil)
 	s.Nil(err)
 
-	// Propose a batch which contains two blobs.
+	// Propose two transaction lists at once, which become two L2 blocks.
 	var (
 		batchSize    = 2
 		txNumInBatch = 150

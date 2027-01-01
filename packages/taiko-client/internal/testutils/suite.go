@@ -49,7 +49,7 @@ func (s *ClientTestSuite) SetupTest() {
 	s.Nil(s.RPCClient.WaitTillL2ExecutionEngineSynced(context.Background()))
 	s.ensureActivePreconfOperator()
 
-	// At the beginning of each test, reset the L2 chain to its Shasta-only base state.
+	// Reset the L2 chain once before the first test; TearDownTest resets it after every test.
 	s.once.Do(func() {
 		s.resetToBaseBlock()
 		s.testnetL1SnapshotID = s.SetL1Snapshot()

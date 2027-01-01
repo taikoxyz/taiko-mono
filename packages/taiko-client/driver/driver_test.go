@@ -14,7 +14,6 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
@@ -172,9 +171,9 @@ func (s *DriverTestSuite) TestCheckL1ReorgToHigherFork() {
 
 	// Reorg back to l2Head1
 	s.RevertL1Snapshot(testnetL1SnapshotID)
+	// evm_revert also rolled back the proposer's L1 nonce, so start with a new proposer.
 	s.InitProposer()
 
-	// Because of evm_revert operation, the nonce of the proposer need to be adjusted.
 	// Propose ten blocks on another fork
 	for i := 0; i < 10; i++ {
 		s.ProposeAndInsertValidBlock(s.p, s.d.ChainSyncer().EventSyncer())
@@ -464,7 +463,6 @@ func (s *DriverTestSuite) TestForcedInclusion() {
 func (s *DriverTestSuite) TestL1Current() {
 	// propose and insert a block
 	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
-	// reset L1 current with increased height
 	s.Nil(s.d.state.ResetL1Current(s.d.ctx, common.Big1))
 }
 
@@ -510,7 +508,6 @@ func (s *DriverTestSuite) TestInsertPreconfBlocks() {
 }
 
 func (s *DriverTestSuite) TestOnUnsafeL2Payload() {
-	// Propose some valid L2 blocks
 	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
 
 	l2Head1, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
@@ -573,7 +570,6 @@ func (s *DriverTestSuite) TestOnUnsafeL2Payload() {
 }
 
 func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
-	// Propose some valid L2 blocks
 	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
 
 	l2Head1, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
@@ -696,7 +692,6 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
 }
 
 func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithInvalidPayload() {
-	// Propose some valid L2 blocks
 	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
 
 	l2Head1, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
@@ -886,7 +881,6 @@ func (s *DriverTestSuite) TestGossipMessagesRandomReorgs() {
 			},
 			HeaderDifficulty: forkA[len(forkA)-1].Difficulty(),
 		},
-		&rawdb.L1Origin{BlockID: headL1Origin.BlockID, L2BlockHash: testutils.RandomHash()},
 	)
 	s.Nil(err)
 
@@ -901,7 +895,6 @@ func (s *DriverTestSuite) TestGossipMessagesRandomReorgs() {
 			},
 			HeaderDifficulty: forkB[len(forkB)-1].Difficulty(),
 		},
-		&rawdb.L1Origin{BlockID: headL1Origin.BlockID, L2BlockHash: testutils.RandomHash()},
 	)
 	s.Nil(err)
 
@@ -915,7 +908,6 @@ func (s *DriverTestSuite) TestGossipMessagesRandomReorgs() {
 }
 
 func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMissingAncients() {
-	// Propose some valid L2 blocks
 	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
 
 	l2Head1, err := s.d.rpc.L2.BlockByNumber(context.Background(), nil)
@@ -1114,7 +1106,6 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMissingAncients() {
 }
 
 func (s *DriverTestSuite) TestSyncerImportPendingBlocksFromCache() {
-	// Propose some valid L2 blocks
 	s.ProposeAndInsertEmptyBlocks(s.p, s.d.ChainSyncer().EventSyncer())
 
 	l2Head1, err := s.d.rpc.L2.BlockByNumber(context.Background(), nil)

@@ -30,52 +30,43 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
-// errBatchNotKnown is returned when a batch is not known in the canonical chain.
 var errBatchNotKnown = errors.New("batch not known in canonical chain")
 
-// createPayloadAndSetHead tries to insert a new head block to the L2 execution engine's local
-// block chain through Engine APIs.
 func createPayloadAndSetHead(
 	ctx context.Context,
 	cli *rpc.Client,
-	meta *createPayloadAndSetHeadMetaData,
+	meta *createExecutionPayloadsMetaData,
+	safeCheckpoint *verifiedCheckpoint,
 	anchorTx *types.Transaction,
 ) (*engine.ExecutableData, error) {
 	log.Debug(
 		"Try to insert a new L2 head block",
-		"parentNumber", meta.Parent.Number,
-		"parentHash", meta.Parent.Hash(),
+		"parentHash", meta.ParentHash,
 		"l1Origin", meta.L1Origin,
 	)
-	txListBytes, err := preparePayloadTransactions(meta.createExecutionPayloadsMetaData, anchorTx)
+	txListBytes, err := preparePayloadTransactions(meta, anchorTx)
 	if err != nil {
 		return nil, err
 	}
 
-	// Update execution payload id for the L1 origin.
-	var (
-		txListHash = crypto.Keccak256Hash(txListBytes)
-		args       = &miner.BuildPayloadArgs{
-			Parent:       meta.ParentHash,
-			Timestamp:    meta.Timestamp,
-			FeeRecipient: meta.SuggestedFeeRecipient,
-			Random:       meta.MixHash,
-			Withdrawals:  make([]*types.Withdrawal, 0),
-			Version:      engine.PayloadV2,
-			TxListHash:   &txListHash,
-			Extra:        meta.ExtraData,
-		}
-	)
-	meta.L1Origin.BuildPayloadArgsID = args.Id()
+	meta.L1Origin.BuildPayloadArgsID = meta.buildPayloadArgs(txListBytes).Id()
 
-	// Create a new execution payload and set the chain head.
-	return createExecutionPayloadsAndSetHead(
-		ctx,
-		cli,
-		meta.createExecutionPayloadsMetaData,
-		txListBytes,
-		meta.VerifiedCheckpoint,
-	)
+	return createExecutionPayloadsAndSetHead(ctx, cli, meta, txListBytes, safeCheckpoint)
+}
+
+// buildPayloadArgs returns the arguments whose ID the L1 origin stores to recognize a derived block.
+func (m *createExecutionPayloadsMetaData) buildPayloadArgs(txListBytes []byte) *miner.BuildPayloadArgs {
+	txListHash := crypto.Keccak256Hash(txListBytes)
+	return &miner.BuildPayloadArgs{
+		Parent:       m.ParentHash,
+		Timestamp:    m.Timestamp,
+		FeeRecipient: m.SuggestedFeeRecipient,
+		Random:       m.MixHash,
+		Withdrawals:  make([]*types.Withdrawal, 0),
+		Version:      engine.PayloadV2,
+		TxListHash:   &txListHash,
+		Extra:        m.ExtraData,
+	}
 }
 
 // preparePayloadTransactions prepends the anchor transaction and reserves its header gas.
@@ -83,27 +74,20 @@ func preparePayloadTransactions(
 	meta *createExecutionPayloadsMetaData,
 	anchorTx *types.Transaction,
 ) ([]byte, error) {
-	// Insert a Anchor.anchorV4 transaction at transactions list head,
-	// then encode the transactions list.
 	txListBytes, err := encodeAnchoredTransactions(anchorTx, meta.Txs)
 	if err != nil {
-		log.Error("Encode txList error", "blockID", meta.BlockID, "error", err)
 		return nil, fmt.Errorf("failed to encode transaction list for block %d: %w", meta.BlockID, err)
 	}
 
-	// Increase the gas limit for the anchor block.
 	meta.GasLimit += consensus.AnchorV3V4GasLimit
 
 	return txListBytes, nil
 }
 
-// encodeAnchoredTransactions encodes the anchor-first list without changing gas or candidates.
 func encodeAnchoredTransactions(anchorTx *types.Transaction, candidates types.Transactions) ([]byte, error) {
 	return rlp.EncodeToBytes(append(types.Transactions{anchorTx}, candidates...))
 }
 
-// createExecutionPayloadsAndSetHead creates a new execution payloads through Engine APIs,
-// and sets the head block to the L2 execution engine's local block chain.
 func createExecutionPayloadsAndSetHead(
 	ctx context.Context,
 	cli *rpc.Client,
@@ -111,7 +95,6 @@ func createExecutionPayloadsAndSetHead(
 	txListBytes []byte,
 	safeCheckpoint *verifiedCheckpoint,
 ) (payloadData *engine.ExecutableData, err error) {
-	// Create a new execution payload.
 	payload, err := createExecutionPayloads(ctx, cli, meta, txListBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create execution payloads: %w", err)
@@ -128,7 +111,6 @@ func createExecutionPayloadsAndSetHead(
 		FinalizedBlockHash: lastVerifiedBlockHash,
 	}
 
-	// Update the fork choice.
 	fcRes, err := cli.L2Engine.ForkchoiceUpdate(ctx, fc, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update fork choice: %w", err)
@@ -140,7 +122,6 @@ func createExecutionPayloadsAndSetHead(
 	return payload, nil
 }
 
-// createExecutionPayloads creates a new execution payloads through Engine APIs.
 func createExecutionPayloads(
 	ctx context.Context,
 	cli *rpc.Client,
@@ -151,7 +132,7 @@ func createExecutionPayloads(
 		Timestamp:             meta.Timestamp,
 		Random:                meta.MixHash,
 		SuggestedFeeRecipient: meta.SuggestedFeeRecipient,
-		Withdrawals:           meta.Withdrawals,
+		Withdrawals:           make([]*types.Withdrawal, 0),
 		BlockMetadata: &engine.BlockMetadata{
 			Beneficiary: meta.SuggestedFeeRecipient,
 			GasLimit:    meta.GasLimit,
@@ -173,8 +154,6 @@ func createExecutionPayloads(
 		"suggestedFeeRecipient", attributes.SuggestedFeeRecipient,
 		"withdrawals", len(attributes.Withdrawals),
 		"gasLimit", attributes.BlockMetadata.GasLimit,
-		"timestamp", attributes.BlockMetadata.Timestamp,
-		"mixHash", attributes.BlockMetadata.MixHash,
 		"baseFee", utils.WeiToGWei(attributes.BaseFeePerGas),
 		"extraData", common.Bytes2Hex(attributes.BlockMetadata.ExtraData),
 		"l1OriginHeight", attributes.L1Origin.L1BlockHeight,
@@ -263,7 +242,6 @@ func createExecutionPayloads(
 	return payload, nil
 }
 
-// restoreHead sets the head back to the given block after a prepared payload is discarded.
 func restoreHead(ctx context.Context, cli *rpc.Client, head *types.Header) error {
 	fcRes, err := cli.L2Engine.ForkchoiceUpdate(ctx, &engine.ForkchoiceStateV1{HeadBlockHash: head.Hash()}, nil)
 	if err != nil {
@@ -291,7 +269,6 @@ func isKnownCanonicalProposal(
 		g       = new(errgroup.Group)
 	)
 
-	// Check each block in the proposal, and if all blocks are preconfirmed, return the header of the last block.
 	for i := 0; i < len(sourcePayload.BlockPayloads); i++ {
 		g.Go(func() error {
 			parentHeader, err := cli.L2.HeaderByNumber(ctx, new(big.Int).SetUint64(parent.Number.Uint64()+uint64(i)))
@@ -324,10 +301,7 @@ func isKnownCanonicalProposal(
 			if headers[i], known, err = isKnownCanonicalBlock(
 				ctx,
 				cli,
-				&createPayloadAndSetHeadMetaData{
-					createExecutionPayloadsMetaData: createExecutionPayloadsMetaData,
-					Parent:                          parentHeader,
-				},
+				createExecutionPayloadsMetaData,
 				b,
 				anchorTx,
 			); err != nil {
@@ -340,7 +314,6 @@ func isKnownCanonicalProposal(
 		})
 	}
 
-	// Wait for all goroutines to finish, and check for errors.
 	if err := g.Wait(); err != nil {
 		if errors.Is(err, errBatchNotKnown) {
 			return nil, false, nil
@@ -351,21 +324,19 @@ func isKnownCanonicalProposal(
 	return headers[len(headers)-1], true, nil
 }
 
-// isKnownCanonicalBlock checks if the block is in canonical chain already.
 func isKnownCanonicalBlock(
 	ctx context.Context,
 	cli *rpc.Client,
-	meta *createPayloadAndSetHeadMetaData,
+	meta *createExecutionPayloadsMetaData,
 	txListBytes []byte,
 	anchorTx *types.Transaction,
 ) (*types.Header, bool, error) {
-	var blockID = new(big.Int).Add(meta.Parent.Number, common.Big1)
+	blockID := meta.BlockID
 	block, err := cli.L2.BlockByNumber(ctx, blockID)
 	if err != nil && err.Error() != ethereum.NotFound.Error() {
 		return nil, false, fmt.Errorf("failed to get block by number %d: %w", blockID, err)
 	}
 
-	// Helper function to log unknown block reasons.
 	logUnknown := func(reason string) {
 		fields := []interface{}{"blockID", blockID, "reason", reason}
 		if block != nil {
@@ -380,18 +351,8 @@ func isKnownCanonicalBlock(
 	}
 
 	var (
-		txListHash = crypto.Keccak256Hash(txListBytes[:])
-		args       = &miner.BuildPayloadArgs{
-			Parent:       meta.Parent.Hash(),
-			Timestamp:    meta.Timestamp,
-			FeeRecipient: meta.SuggestedFeeRecipient,
-			Random:       meta.MixHash,
-			Withdrawals:  make([]*types.Withdrawal, 0),
-			Version:      engine.PayloadV2,
-			TxListHash:   &txListHash,
-			Extra:        meta.ExtraData,
-		}
-		id = args.Id()
+		args = meta.buildPayloadArgs(txListBytes)
+		id   = args.Id()
 	)
 
 	log.Info(
@@ -411,8 +372,8 @@ func isKnownCanonicalBlock(
 		return nil, false, nil
 	}
 
-	if block.ParentHash() != meta.Parent.Hash() {
-		logUnknown(fmt.Sprintf("parent hash mismatch: %s != %s", block.ParentHash(), meta.Parent.Hash()))
+	if block.ParentHash() != meta.ParentHash {
+		logUnknown(fmt.Sprintf("parent hash mismatch: %s != %s", block.ParentHash(), meta.ParentHash))
 		return nil, false, nil
 	}
 	if block.Transactions().Len() == 0 {
@@ -508,11 +469,11 @@ func isKnownCanonicalBlock(
 				"timestamp: %d, suggestedFeeRecipient: %s, difficulty: %s, txListHash: %s",
 			engine.PayloadID(l1Origin.BuildPayloadArgsID),
 			id,
-			meta.Parent.Hash().Hex(),
+			meta.ParentHash.Hex(),
 			meta.Timestamp,
 			meta.SuggestedFeeRecipient.Hex(),
 			meta.MixHash.Hex(),
-			txListHash.Hex(),
+			args.TxListHash.Hex(),
 		))
 		return nil, false, nil
 	}
@@ -574,7 +535,6 @@ func assembleCreateExecutionPayloadMeta(
 	return plan.payload, anchorTx, nil
 }
 
-// shastaBlockPlan contains the pure metadata and L1 anchor target used by payload assembly.
 type shastaBlockPlan struct {
 	payload       *createExecutionPayloadsMetaData
 	anchorBlockID *big.Int
@@ -603,7 +563,6 @@ func assembleShastaBlockPlan(
 		return nil, fmt.Errorf("failed to encode extraData: %w", err)
 	}
 
-	// Set proposalID only for the last block in the proposal.
 	var proposalID *big.Int
 	if len(sourcePayload.BlockPayloads)-1 == blockIndex {
 		proposalID = meta.GetEventData().Id
@@ -624,27 +583,26 @@ func assembleShastaBlockPlan(
 			L1BlockHeight: meta.GetRawBlockHeight(),
 			L1BlockHash:   meta.GetRawBlockHash(),
 		},
-		Txs:         blockInfo.Transactions,
-		Withdrawals: make([]*types.Withdrawal, 0),
+		Txs: blockInfo.Transactions,
 	}
 	return &shastaBlockPlan{payload: payload, anchorBlockID: anchorBlockID}, nil
 }
 
-// updateL1OriginForBlocks updates L1 origin for a proposal's blocks with the given parameters.
-func updateL1OriginForBlocks(
+func updateL1OriginForProposal(
 	ctx context.Context,
 	cli *rpc.Client,
-	blockCount int,
-	getBlockID func(i int) *big.Int,
-	proposalID *big.Int,
-	l1BlockHeight *big.Int,
-	l1BlockHash common.Hash,
+	parentHeader *types.Header,
+	meta *metadata.TaikoProposalMetadataShasta,
+	sourcePayload *derivation.DerivationSourcePayload,
 ) error {
-	g := new(errgroup.Group)
+	var (
+		g          = new(errgroup.Group)
+		blockCount = len(sourcePayload.BlockPayloads)
+	)
 
 	for i := 0; i < blockCount; i++ {
 		g.Go(func() error {
-			blockID := getBlockID(i)
+			blockID := new(big.Int).SetUint64(parentHeader.Number.Uint64() + uint64(i) + 1)
 
 			header, err := cli.L2.HeaderByNumber(ctx, blockID)
 			if err != nil {
@@ -654,8 +612,8 @@ func updateL1OriginForBlocks(
 			l1Origin := &rawdb.L1Origin{
 				BlockID:       blockID,
 				L2BlockHash:   header.Hash(),
-				L1BlockHeight: l1BlockHeight,
-				L1BlockHash:   l1BlockHash,
+				L1BlockHeight: meta.GetRawBlockHeight(),
+				L1BlockHash:   meta.GetRawBlockHash(),
 			}
 
 			// Fetch the original L1Origin to get the BuildPayloadArgsID.
@@ -675,12 +633,11 @@ func updateL1OriginForBlocks(
 				return fmt.Errorf("failed to update L1Origin: %w", err)
 			}
 
-			// If this is the most recent block, update the HeadL1Origin.
 			if i == blockCount-1 {
 				log.Info(
 					"Update head L1 origin",
 					"blockID", blockID,
-					"proposalID", proposalID,
+					"proposalID", meta.GetEventData().Id,
 					"L2BlockHash", l1Origin.L1BlockHash,
 					"L1BlockHeight", l1Origin.L1BlockHeight,
 					"L1BlockHash", l1Origin.L1BlockHash,
@@ -688,7 +645,7 @@ func updateL1OriginForBlocks(
 				if _, err := cli.L2Engine.SetHeadL1Origin(ctx, l1Origin.BlockID); err != nil {
 					return fmt.Errorf("failed to write head L1 origin: %w", err)
 				}
-				if _, err := cli.L2Engine.SetBatchToLastBlock(ctx, proposalID, blockID); err != nil {
+				if _, err := cli.L2Engine.SetBatchToLastBlock(ctx, meta.GetEventData().Id, blockID); err != nil {
 					return fmt.Errorf("failed to write proposal to block mapping: %w", err)
 				}
 			}
@@ -699,32 +656,6 @@ func updateL1OriginForBlocks(
 	return g.Wait()
 }
 
-// updateL1OriginForProposal updates the L1 origin for the given proposal's blocks.
-func updateL1OriginForProposal(
-	ctx context.Context,
-	cli *rpc.Client,
-	parentHeader *types.Header,
-	meta *metadata.TaikoProposalMetadataShasta,
-	sourcePayload *derivation.DerivationSourcePayload,
-) error {
-	blockCount := len(sourcePayload.BlockPayloads)
-	lastBlockID := parentHeader.Number.Uint64() + uint64(blockCount)
-
-	return updateL1OriginForBlocks(
-		ctx,
-		cli,
-		blockCount,
-		func(i int) *big.Int {
-			return new(big.Int).SetUint64(lastBlockID - uint64(blockCount-1-i))
-		},
-		meta.GetEventData().Id,
-		meta.GetRawBlockHeight(),
-		meta.GetRawBlockHash(),
-	)
-}
-
-// InsertPreconfBlockFromEnvelope the inner method to insert a preconfirmation block from
-// the given envelope.
 func InsertPreconfBlockFromEnvelope(
 	ctx context.Context,
 	cli *rpc.Client,
@@ -763,7 +694,7 @@ func InsertPreconfBlockFromEnvelope(
 			)
 		}
 
-		ok, err := IsBasedOnCanonicalChain(ctx, cli, envelope, headL1Origin)
+		ok, err := IsBasedOnCanonicalChain(ctx, cli, envelope)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"failed to check if preconfirmation block (%d, %s) is in canonical chain: %w",
@@ -787,26 +718,10 @@ func InsertPreconfBlockFromEnvelope(
 		return nil, fmt.Errorf("no transactions data in the payload")
 	}
 
-	// Decompress the transactions list.
 	decompressedTxs, err := utils.Decompress(envelope.Payload.Transactions[0])
 	if err != nil {
 		return nil, fmt.Errorf("failed to decompress transactions list bytes: %w", err)
 	}
-	var (
-		txListHash = crypto.Keccak256Hash(decompressedTxs)
-		args       = &miner.BuildPayloadArgs{
-			Parent:       envelope.Payload.ParentHash,
-			Timestamp:    uint64(envelope.Payload.Timestamp),
-			FeeRecipient: envelope.Payload.FeeRecipient,
-			Random:       common.Hash(envelope.Payload.PrevRandao),
-			Withdrawals:  make([]*types.Withdrawal, 0),
-			Version:      engine.PayloadV2,
-			TxListHash:   &txListHash,
-			Extra:        envelope.Payload.ExtraData,
-		}
-	)
-
-	payloadID := args.Id()
 
 	var (
 		u256BaseFee       = uint256.Int(envelope.Payload.BaseFeePerGas)
@@ -820,11 +735,31 @@ func InsertPreconfBlockFromEnvelope(
 		expectedBlockHash = &envelope.Payload.BlockHash
 	}
 
-	// The checkpoint lookup must use the rpc.Client for this L1 environment.
-	// Passing a client from another L1 network would make the cached checkpoint invalid.
 	if safeCheckpoint, err = getCheckpoint(ctx, cli); err != nil {
 		log.Warn("Failed to get last finalized checkpoint of Shasta", "error", err)
 	}
+
+	meta := &createExecutionPayloadsMetaData{
+		BlockID:               new(big.Int).SetUint64(uint64(envelope.Payload.BlockNumber)),
+		ExtraData:             envelope.Payload.ExtraData,
+		SuggestedFeeRecipient: envelope.Payload.FeeRecipient,
+		GasLimit:              uint64(envelope.Payload.GasLimit),
+		MixHash:               common.Hash(envelope.Payload.PrevRandao),
+		Timestamp:             uint64(envelope.Payload.Timestamp),
+		ParentHash:            envelope.Payload.ParentHash,
+		L1Origin: &rawdb.L1Origin{
+			BlockID:           new(big.Int).SetUint64(uint64(envelope.Payload.BlockNumber)),
+			L2BlockHash:       common.Hash{}, // Will be set by taiko-geth.
+			L1BlockHeight:     nil,
+			L1BlockHash:       common.Hash{},
+			Signature:         signature,
+			IsForcedInclusion: envelope.IsForcedInclusion,
+		},
+		BaseFee:           u256BaseFee.ToBig(),
+		ExpectedBlockHash: expectedBlockHash,
+	}
+	args := meta.buildPayloadArgs(decompressedTxs)
+	meta.L1Origin.BuildPayloadArgsID = args.Id()
 
 	log.Debug(
 		"Payload arguments",
@@ -834,37 +769,11 @@ func InsertPreconfBlockFromEnvelope(
 		"feeRecipient", args.FeeRecipient.Hex(),
 		"random", args.Random.Hex(),
 		"txListHash", args.TxListHash.Hex(),
-		"id", payloadID.String(),
+		"id", args.Id().String(),
 		"signature", common.Bytes2Hex(signature[:]),
 	)
 
-	payload, err := createExecutionPayloadsAndSetHead(
-		ctx,
-		cli,
-		&createExecutionPayloadsMetaData{
-			BlockID:               new(big.Int).SetUint64(uint64(envelope.Payload.BlockNumber)),
-			ExtraData:             envelope.Payload.ExtraData,
-			SuggestedFeeRecipient: envelope.Payload.FeeRecipient,
-			GasLimit:              uint64(envelope.Payload.GasLimit),
-			MixHash:               common.Hash(envelope.Payload.PrevRandao),
-			Timestamp:             uint64(envelope.Payload.Timestamp),
-			ParentHash:            envelope.Payload.ParentHash,
-			L1Origin: &rawdb.L1Origin{
-				BlockID:            new(big.Int).SetUint64(uint64(envelope.Payload.BlockNumber)),
-				L2BlockHash:        common.Hash{}, // Will be set by taiko-geth.
-				L1BlockHeight:      nil,
-				L1BlockHash:        common.Hash{},
-				Signature:          signature,
-				IsForcedInclusion:  envelope.IsForcedInclusion,
-				BuildPayloadArgsID: payloadID,
-			},
-			BaseFee:           u256BaseFee.ToBig(),
-			Withdrawals:       make([]*types.Withdrawal, 0),
-			ExpectedBlockHash: expectedBlockHash,
-		},
-		decompressedTxs,
-		safeCheckpoint,
-	)
+	payload, err := createExecutionPayloadsAndSetHead(ctx, cli, meta, decompressedTxs, safeCheckpoint)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create execution data: %w", err)
 	}
@@ -874,21 +783,15 @@ func InsertPreconfBlockFromEnvelope(
 	return cli.L2.HeaderByHash(ctx, payload.BlockHash)
 }
 
-// IsBasedOnCanonicalChain checks if the given executable data is based on the canonical chain.
 func IsBasedOnCanonicalChain(
 	ctx context.Context,
 	cli *rpc.Client,
 	envelope *preconf.Envelope,
-	headL1Origin *rawdb.L1Origin,
 ) (bool, error) {
 	canonicalParent, err := cli.L2.HeaderByNumber(ctx, new(big.Int).SetUint64(uint64(envelope.Payload.BlockNumber-1)))
 	if err != nil && err.Error() != ethereum.NotFound.Error() {
 		return false, fmt.Errorf("failed to fetch canonical parent block: %w", err)
 	}
-	// If the parent hash of the executable data matches the canonical parent block hash, it is in the canonical chain.
-	if canonicalParent != nil && canonicalParent.Hash() == envelope.Payload.ParentHash {
-		return true, nil
-	}
 
-	return false, nil
+	return canonicalParent != nil && canonicalParent.Hash() == envelope.Payload.ParentHash, nil
 }
