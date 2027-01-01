@@ -354,35 +354,42 @@ func (s *ChainSyncerTestSuite) TestShastaProposalWithOneBlobAndMultipleBlocks() 
 }
 
 func (s *ChainSyncerTestSuite) TestShastaProposalsWithForcedInclusion() {
+	s.proposeWithForcedInclusion(1)
+}
+
+// A forced inclusion with more than one block becomes a default block, and the normal source after it stays.
+func (s *ChainSyncerTestSuite) TestShastaProposalsWithInvalidForcedInclusion() {
+	s.proposeWithForcedInclusion(2)
+}
+
+func (s *ChainSyncerTestSuite) proposeWithForcedInclusion(forcedBlocks int) {
 	head, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
 	s.Nil(err)
 
 	nonce, err := s.RPCClient.L2.NonceAt(context.Background(), s.TestAddr, nil)
 	s.Nil(err)
 
-	testTx, err := testutils.AssembleTestTx(
-		s.RPCClient.L2,
-		s.TestAddrPrivKey,
-		nonce,
-		&s.TestAddr,
-		common.Big1,
-		nil,
-	)
-	s.Nil(err)
-
-	manifest := &manifest.DerivationSourceManifest{
-		Blocks: []*manifest.BlockManifest{
-			{
-				Timestamp:         0,
-				Coinbase:          s.TestAddr,
-				AnchorBlockNumber: head.NumberU64(),
-				GasLimit:          head.GasLimit(),
-				Transactions:      types.Transactions{testTx},
-			},
-		},
+	forcedTxs := make(types.Transactions, forcedBlocks)
+	sourceManifest := &manifest.DerivationSourceManifest{}
+	for i := range forcedTxs {
+		forcedTxs[i], err = testutils.AssembleTestTx(
+			s.RPCClient.L2,
+			s.TestAddrPrivKey,
+			nonce+uint64(i),
+			&s.TestAddr,
+			common.Big1,
+			nil,
+		)
+		s.Nil(err)
+		sourceManifest.Blocks = append(sourceManifest.Blocks, &manifest.BlockManifest{
+			Coinbase:          s.TestAddr,
+			AnchorBlockNumber: head.NumberU64(),
+			GasLimit:          head.GasLimit(),
+			Transactions:      types.Transactions{forcedTxs[i]},
+		})
 	}
 
-	derivationSourceManifestBytes, err := builder.EncodeSourceManifest(manifest)
+	derivationSourceManifestBytes, err := builder.EncodeSourceManifest(sourceManifest)
 	s.Nil(err)
 
 	b, err := builder.SplitToBlobs(derivationSourceManifestBytes)
@@ -434,8 +441,12 @@ func (s *ChainSyncerTestSuite) TestShastaProposalsWithForcedInclusion() {
 	)
 	s.Nil(err)
 	s.Equal(head2.NumberU64()-1, forcedIncludedHeader1.NumberU64())
-	s.Equal(2, len(forcedIncludedHeader1.Transactions()))
-	s.Equal(testTx.Hash(), forcedIncludedHeader1.Transactions()[1].Hash())
+	if forcedBlocks == 1 {
+		s.Equal(2, len(forcedIncludedHeader1.Transactions()))
+		s.Equal(forcedTxs[0].Hash(), forcedIncludedHeader1.Transactions()[1].Hash())
+	} else {
+		s.Equal(1, len(forcedIncludedHeader1.Transactions()))
+	}
 	s.Equal(crypto.PubkeyToAddress(s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY").PublicKey), forcedIncludedHeader1.Coinbase())
 	s.NotEqual(s.TestAddr, forcedIncludedHeader1.Coinbase())
 	s.Greater(head2.Header().Time, forcedIncludedHeader1.Header().Time)

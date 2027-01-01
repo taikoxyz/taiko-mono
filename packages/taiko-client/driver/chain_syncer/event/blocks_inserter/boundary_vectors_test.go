@@ -312,6 +312,40 @@ func TestDerivationBoundaryVectors(t *testing.T) {
 	}
 }
 
+// These cases cover both sides of Unzen. The block cap follows the proposal time, not the blob time.
+func TestDerivationForkSelectionVectors(t *testing.T) {
+	raw, err := os.ReadFile("../../../../../../testdata/derivation_vectors/fork_selection_cases.json")
+	require.NoError(t, err)
+	var corpus struct {
+		Version int `json:"schema_version"`
+		Cases   []struct {
+			Name              string `json:"name"`
+			ChainID           uint64 `json:"chain_id"`
+			ProposalTimestamp uint64 `json:"proposal_timestamp"`
+			Payload           string `json:"payload_hex"`
+			Expected          string `json:"expected_manifest_rlp_hex"`
+		} `json:"cases"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &corpus))
+	require.Equal(t, 1, corpus.Version)
+	require.Len(t, corpus.Cases, 12)
+	for _, v := range corpus.Cases {
+		t.Run(v.Name, func(t *testing.T) {
+			c := boundaryCase{Sources: []boundarySource{{HasBlobs: true, Payload: &v.Payload}}}
+			c.Proposal.Timestamp = v.ProposalTimestamp
+			blobs := newBoundaryBlobServer(t, []boundaryCase{c})
+			meta := boundaryMetadata(c, blobs)
+			meta.GetEventData().Sources[0].BlobSlice.Timestamp = big.NewInt(7)
+
+			cli := &rpc.Client{L2: &rpc.EthClient{ChainID: new(big.Int).SetUint64(v.ChainID)}}
+			fetcher := derivation.NewDerivationSourceFetcher(cli, rpc.NewBlobDataSource(cli, blobs.endpoint))
+			payload, err := fetcher.Fetch(context.Background(), meta, 0)
+			require.NoError(t, err)
+			require.Equal(t, v.Expected, boundaryManifestRLP(t, payload))
+		})
+	}
+}
+
 func TestDerivationBoundaryFetchGuards(t *testing.T) {
 	cases := loadBoundaryVectors(t)
 	blobs := newBoundaryBlobServer(t, cases)

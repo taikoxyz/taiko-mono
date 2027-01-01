@@ -164,8 +164,8 @@ func (f *DerivationSourceFetcher) manifestFromBlobBytes(
 	return payload, nil
 }
 
-// ExtractVersionAndSize reads the version and size words at offset. Only the low 32 bits of the version and the low
-// 64 bits of the size count: all derivation clients do the same.
+// ExtractVersionAndSize reads the version and size words at offset. A version above uint64 is an error, and a smaller
+// one counts by its low 32 bits. The size counts by its low 64 bits. All derivation clients do the same.
 func ExtractVersionAndSize(data []byte, offset int) (uint32, uint64, error) {
 	if len(data) < offset+32 {
 		return 0, 0, fmt.Errorf("insufficient data: need at least %d bytes, got %d", offset+32, len(data))

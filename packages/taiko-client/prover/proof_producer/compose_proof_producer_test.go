@@ -152,38 +152,53 @@ func aggregate(producer *ComposeProofProducer, opts *ProposalProofRequestOptions
 }
 
 func TestComposeProducerRequestProofRequestsPrimaryAndSgxGethCompanion(t *testing.T) {
-	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
-		ProofTypeZKR0:    "0xaaaa",
-		ProofTypeSgxGeth: "0xbbbb",
-	}}
-	opts := newTestOptions(ProofTypeZKR0, ProofTypeSgxGeth)
+	for _, primary := range []ProofType{ProofTypeSgx, ProofTypeZKR0, ProofTypeZKSP1} {
+		t.Run(string(primary), func(t *testing.T) {
+			recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
+				primary:          "0xaaaa",
+				ProofTypeSgxGeth: "0xbbbb",
+			}}
+			opts := newTestOptions(primary, ProofTypeSgxGeth)
 
-	result, err := requestProof(newRecordedProducer(t, recorder), opts)
+			result, err := requestProof(newRecordedProducer(t, recorder), opts)
 
-	require.NoError(t, err)
-	require.Equal(t, ProofTypeZKR0, result.ProofType)
-	require.Equal(t, map[ProofType]int{ProofTypeZKR0: 1, ProofTypeSgxGeth: 1}, recorder.requestedTypes())
-	require.True(t, opts.RethProofGenerated)
-	require.True(t, opts.CompanionProofGenerated)
+			require.NoError(t, err)
+			require.Equal(t, primary, result.ProofType)
+			require.Equal(t, map[ProofType]int{primary: 1, ProofTypeSgxGeth: 1}, recorder.requestedTypes())
+			require.True(t, opts.RethProofGenerated)
+			require.True(t, opts.CompanionProofGenerated)
+		})
+	}
 }
 
-func TestComposeProducerAggregateRequestsPrimaryAndSGXRethCompanion(t *testing.T) {
-	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
-		ProofTypeZKSP1: "0xaaaa",
-		ProofTypeSgx:   "0xbbbb",
-	}}
-	opts := newTestOptions(ProofTypeZKSP1, ProofTypeSgx)
+func TestComposeProducerAggregateRequestsPrimaryAndCompanion(t *testing.T) {
+	for _, tc := range []struct {
+		primary, companion     ProofType
+		primaryID, companionID uint8
+	}{
+		{ProofTypeSgx, ProofTypeSgxGeth, 4, 1},
+		{ProofTypeZKR0, ProofTypeSgxGeth, 5, 1},
+		{ProofTypeZKSP1, ProofTypeSgx, 6, 4},
+	} {
+		t.Run(string(tc.primary), func(t *testing.T) {
+			recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
+				tc.primary:   "0xaaaa",
+				tc.companion: "0xbbbb",
+			}}
+			opts := newTestOptions(tc.primary, tc.companion)
 
-	result, err := aggregate(newRecordedProducer(t, recorder), opts)
+			result, err := aggregate(newRecordedProducer(t, recorder), opts)
 
-	require.NoError(t, err)
-	require.Equal(t, map[ProofType]int{ProofTypeZKSP1: 1, ProofTypeSgx: 1}, recorder.requestedTypes())
-	require.Equal(t, uint8(6), result.VerifierID)
-	require.Equal(t, common.Hex2Bytes("aaaa"), result.BatchProof)
-	require.Equal(t, uint8(4), result.CompanionVerifierID)
-	require.Equal(t, common.Hex2Bytes("bbbb"), result.CompanionBatchProof)
-	require.True(t, opts.RethProofAggregationGenerated)
-	require.True(t, opts.CompanionProofAggregationGenerated)
+			require.NoError(t, err)
+			require.Equal(t, map[ProofType]int{tc.primary: 1, tc.companion: 1}, recorder.requestedTypes())
+			require.Equal(t, tc.primaryID, result.VerifierID)
+			require.Equal(t, common.Hex2Bytes("aaaa"), result.BatchProof)
+			require.Equal(t, tc.companionID, result.CompanionVerifierID)
+			require.Equal(t, common.Hex2Bytes("bbbb"), result.CompanionBatchProof)
+			require.True(t, opts.RethProofAggregationGenerated)
+			require.True(t, opts.CompanionProofAggregationGenerated)
+		})
+	}
 }
 
 func TestComposeProducerRequestProofRejectsMismatchedCompanionType(t *testing.T) {
