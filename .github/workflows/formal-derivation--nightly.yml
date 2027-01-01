@@ -70,7 +70,7 @@ jobs:
                   print(f'{repo}={sha}', file=out)
           Path('replay/revisions.json').write_text(json.dumps(refs, indent=2) + '\n')
           PY
-      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
         with:
           lake-package-directory: packages/formal/derivation
           use-mathlib-cache: false
@@ -121,7 +121,7 @@ jobs:
           go-version-file: ${{ matrix.adapter == 'gaiko2' && 'consumer/go.mod' || 'go.mod' }}
           cache-dependency-path: ${{ matrix.adapter == 'gaiko2' && 'consumer/go.sum' || 'go.sum' }}
       - if: matrix.adapter == 'rust-driver' || matrix.adapter == 'raiko2'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ matrix.adapter == 'raiko2' && '1.99.0' || '1.95.0' }}
       - if: matrix.adapter == 'rust-driver' || matrix.adapter == 'raiko2'
