@@ -265,8 +265,8 @@ func (r *EventRepository) DeleteOrphanedEvents(
 	event string,
 	srcChainID, destChainID, emittedBlockID uint64,
 	canonicalHash common.Hash,
-) error {
-	return nil
+) (int, error) {
+	return 0, nil
 }
 
 // FindLatestBlockID get latest block id
@@ -281,4 +281,15 @@ func (r *EventRepository) FindLatestBlockID(
 	}
 
 	return 0, errors.New("invalid")
+}
+
+// FindLatestBlockIDUpTo returns the newest block that is not above maxBlockID
+func (r *EventRepository) FindLatestBlockIDUpTo(
+	ctx context.Context,
+	event string,
+	srcChainID, destChainID, maxBlockID uint64,
+) (uint64, error) {
+	latest, err := r.FindLatestBlockID(ctx, event, srcChainID, destChainID)
+
+	return min(latest, maxBlockID), err
 }

@@ -686,9 +686,20 @@ func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {
 		save(processed, 1, 2, height, 0, relayer.ZeroHash),
 	}
 
-	checkReplay := func() {
+	for _, tt := range []struct{ upTo, want uint64 }{
+		{height + 2, height + 1}, {height + 1, height + 1}, {height, height}, {height - 1, height - 1}, {height - 2, 0},
+	} {
+		latest, err := r.FindLatestBlockIDUpTo(t.Context(), processed, 1, 2, tt.upTo)
+		require.NoError(t, err)
+		require.Equal(t, tt.want, latest, "up to %d", tt.upTo)
+	}
+
+	checkReplay := func(want int) {
 		t.Helper()
-		require.NoError(t, r.DeleteOrphanedEvents(t.Context(), processed, 1, 2, height, canonical))
+
+		deleted, err := r.DeleteOrphanedEvents(t.Context(), processed, 1, 2, height, canonical)
+		require.NoError(t, err)
+		require.Equal(t, want, deleted)
 
 		var ids []int
 
@@ -696,7 +707,7 @@ func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {
 		require.Equal(t, keep, ids)
 	}
 
-	checkReplay()
+	checkReplay(0)
 	save(processed, 1, 2, height, 0, orphan)
-	checkReplay()
+	checkReplay(1)
 }

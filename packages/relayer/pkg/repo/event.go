@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -278,14 +279,16 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 	return e, nil
 }
 
+// DeleteOrphanedEvents deletes the events of a block that came from another block than the
+// canonical one, and returns their number.
 func (r *EventRepository) DeleteOrphanedEvents(
 	ctx context.Context,
 	event string,
 	srcChainID, destChainID, emittedBlockID uint64,
 	canonicalHash common.Hash,
-) error {
+) (int, error) {
 	if event != relayer.EventNameMessageSent && event != relayer.EventNameMessageProcessed {
-		return errors.Errorf("unexpected message event %q", event)
+		return 0, errors.Errorf("unexpected message event %q", event)
 	}
 
 	// Read candidates first so an ordinary restart takes no write locks.
@@ -300,7 +303,7 @@ func (r *EventRepository) DeleteOrphanedEvents(
 		Where("chain_id = ? AND dest_chain_id = ? AND event = ?", srcChainID, destChainID, event).
 		Where("emitted_block_id = ?", emittedBlockID).
 		Scan(&rows).Error; err != nil {
-		return err
+		return 0, err
 	}
 
 	var ids []int
@@ -313,10 +316,10 @@ func (r *EventRepository) DeleteOrphanedEvents(
 	}
 
 	if len(ids) == 0 {
-		return nil
+		return 0, nil
 	}
 
-	return db.Delete(&relayer.Event{}, ids).Error
+	return len(ids), db.Delete(&relayer.Event{}, ids).Error
 }
 
 // FindLatestBlockID get latest block id
@@ -326,13 +329,22 @@ func (r *EventRepository) FindLatestBlockID(
 	srcChainID uint64,
 	destChainID uint64,
 ) (uint64, error) {
+	return r.FindLatestBlockIDUpTo(ctx, event, srcChainID, destChainID, math.MaxInt64)
+}
+
+// FindLatestBlockIDUpTo returns the newest block with such an event that is not above maxBlockID, or 0.
+func (r *EventRepository) FindLatestBlockIDUpTo(
+	ctx context.Context,
+	event string,
+	srcChainID, destChainID, maxBlockID uint64,
+) (uint64, error) {
 	q := `SELECT COALESCE(MAX(emitted_block_id), 0)
-	FROM events WHERE chain_id = ? AND dest_chain_id = ? AND event = ?`
+	FROM events WHERE chain_id = ? AND dest_chain_id = ? AND event = ? AND emitted_block_id <= ?`
 
 	var b uint64
 
 	if err := r.db.GormDB().WithContext(ctx).Table("events").
-		Raw(q, srcChainID, destChainID, event).Scan(&b).Error; err != nil {
+		Raw(q, srcChainID, destChainID, event, maxBlockID).Scan(&b).Error; err != nil {
 		return 0, err
 	}
 
