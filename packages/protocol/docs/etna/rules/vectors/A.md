@@ -51,17 +51,18 @@ _Which fields occupy the three words: [STOR-B-9](B.md#stor-b-9)._
 
 ## ENC-A-5
 
-| Vector     | Setup                                                                                                              | Expected                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| 5.a accept | `cutLeaf`, `statement` and `chainDomain` preimages are `abi.encode(...)`                                           | matches                                                                     |
-| 5.b accept | a domain tag is its ASCII bytes followed by zero bytes to 32 (for example `TAIKO_ETNA_LAND_V1` plus 14 zero bytes) | matches "right-zero-padded `bytes32` ASCII"                                 |
-| 5.d accept | the blob hash list and the cut leaf list are hashed with `abi.encodePacked`                                        | stated exceptions                                                           |
-| 5.e reject | a protocol hash uses `abi.encodePacked` where the rule requires `abi.encode`                                       | violates ENC-A-5                                                            |
-| 5.f reject | a domain tag is left-padded with zeros                                                                             | violates ENC-A-5 ("right-zero-padded")                                      |
-| 5.h reject | the blob hash list is hashed as keccak256(abi.encode(blobHashes))                                                  | violates ENC-A-5                                                            |
-| 5.i reject | the cut leaf list is hashed with `abi.encode`                                                                      | violates ENC-A-5                                                            |
-| 5.j reject | the `configHash` preimage encodes its domain tag as a dynamic string: 192 bytes instead of 128                     | violates ENC-A-5 ("never encoded as a dynamic string")                      |
-| 5.k reject | the `fallbackKeysHash` keys are hashed with `abi.encodePacked`, 40 bytes per key                                   | violates ENC-A-5 (only the blob hash list and the cut leaf list are packed) |
+| Vector     | Setup                                                                                                              | Expected                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| 5.a accept | `cutLeaf`, `statement` and `chainDomain` preimages are `abi.encode(...)`                                           | matches                                                         |
+| 5.b accept | a domain tag is its ASCII bytes followed by zero bytes to 32 (for example `TAIKO_ETNA_LAND_V1` plus 14 zero bytes) | matches "right-zero-padded `bytes32` ASCII"                     |
+| 5.d accept | the blob hash list and the cut leaf list are hashed with `abi.encodePacked`                                        | stated exceptions                                               |
+| 5.e reject | a protocol hash uses `abi.encodePacked` where the rule requires `abi.encode`                                       | violates ENC-A-5                                                |
+| 5.f reject | a domain tag is left-padded with zeros                                                                             | violates ENC-A-5 ("right-zero-padded")                          |
+| 5.h reject | the blob hash list is hashed as keccak256(abi.encode(blobHashes))                                                  | violates ENC-A-5                                                |
+| 5.i reject | the cut leaf list is hashed with `abi.encode`                                                                      | violates ENC-A-5                                                |
+| 5.j reject | the `configHash` preimage encodes its domain tag as a dynamic string: 192 bytes instead of 128                     | violates ENC-A-5 ("never encoded as a dynamic string")          |
+| 5.k reject | the `fallbackKeysHash` keys are hashed with `abi.encodePacked`, 40 bytes per key                                   | violates ENC-A-5 and ENC-A-36a, whose formula uses `abi.encode` |
+| 5.l reject | `ckAddr` is hashed over `abi.encode(ckHead, ckTail)`, 64 bytes instead of the key's 40                             | violates ENC-A-5 and ENC-A-49, whose formula joins the bytes    |
 
 ## ENC-A-6
 
