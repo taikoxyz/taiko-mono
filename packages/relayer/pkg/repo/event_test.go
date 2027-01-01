@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/go-playground/assert.v1"
 	"gorm.io/datatypes"
-	"gorm.io/gorm"
 
 	"github.com/taikoxyz/taiko-mono/packages/relayer"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/db"
@@ -645,77 +644,6 @@ func TestIntegration_Event_FindAllByEventAndMsgHash(t *testing.T) {
 	require.Equal(t, testMsgHash, rows[0].MsgHash)
 }
 
-func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {
-	db, closeDB, err := testMysql(t)
-	require.NoError(t, err)
-	defer closeDB()
-
-	r, err := NewEventRepository(db)
-	require.NoError(t, err)
-
-	const height = 100
-
-	processed := relayer.EventNameMessageProcessed
-	canonical := common.HexToHash("0x01")
-	orphan := common.HexToHash("0x02")
-
-	save := func(event string, src, dest int64, emitted, block uint64, hash common.Hash) int {
-		t.Helper()
-
-		row, err := r.Save(t.Context(), &relayer.SaveEventOpts{
-			Name:           event,
-			Event:          event,
-			ChainID:        big.NewInt(src),
-			DestChainID:    big.NewInt(dest),
-			EmittedBlockID: emitted,
-			BlockID:        block,
-			Data:           fmt.Sprintf(`{"Raw":{"blockHash":"%s"}}`, hash.Hex()),
-		})
-		require.NoError(t, err)
-
-		return row.ID
-	}
-
-	keep := []int{
-		save(processed, 1, 2, height, 0, canonical),
-		save(relayer.EventNameCheckpointSaved, 1, 2, height, height+1000, orphan),
-		save(relayer.EventNameMessageSent, 1, 2, height, 0, orphan),
-		save(relayer.EventNameMessageStatusChanged, 1, 2, height, 0, orphan),
-		save(processed, 1, 3, height, 0, orphan),
-		save(processed, 3, 2, height, 0, orphan),
-		save(processed, 1, 2, height-1, 0, orphan),
-		save(processed, 1, 2, height+1, 0, orphan),
-		save(processed, 1, 2, height, 0, relayer.ZeroHash),
-	}
-
-	checkReplay := func() {
-		t.Helper()
-		require.NoError(t, r.DeleteOrphanedEvents(t.Context(), processed, 1, 2, height, canonical))
-
-		var ids []int
-
-		require.NoError(t, db.GormDB().Table("events").Order("id").Pluck("id", &ids).Error)
-		require.Equal(t, keep, ids)
-	}
-
-	checkReplay()
-	save(processed, 1, 2, height, 0, orphan)
-	checkReplay()
-
-	// Another indexer lowers the block between the lookup and the deletion.
-	moved := save(processed, 1, 2, height, 0, orphan)
-	keep = append(keep, moved)
-
-	require.NoError(t, db.GormDB().Callback().Delete().Before("gorm:delete").Register("move", func(tx *gorm.DB) {
-		found, err := r.LowerEmittedBlock(
-			t.Context(), moved, height-10, fmt.Sprintf(`{"Raw":{"blockHash":"%s"}}`, common.HexToHash("0x03").Hex()),
-		)
-		require.NoError(t, err)
-		require.True(t, found)
-	}))
-	checkReplay()
-}
-
 func TestIntegration_Event_EmittedBlock(t *testing.T) {
 	db, closeDB, err := testMysql(t)
 	require.NoError(t, err)
@@ -728,15 +656,13 @@ func TestIntegration_Event_EmittedBlock(t *testing.T) {
 
 	canonical := common.HexToHash("0xab")
 	data := func(hash string) string { return fmt.Sprintf(`{"Raw":{"blockHash":"%s"}}`, hash) }
-	save := func(dest int64, emitted uint64, data string) int {
+	save := func(dest int64, emitted uint64, data string) {
 		t.Helper()
 
-		row, err := r.Save(t.Context(), &relayer.SaveEventOpts{
+		_, err := r.Save(t.Context(), &relayer.SaveEventOpts{
 			Name: sent, Event: sent, ChainID: big.NewInt(1), DestChainID: big.NewInt(dest), EmittedBlockID: emitted, Data: data,
 		})
 		require.NoError(t, err)
-
-		return row.ID
 	}
 
 	save(2, 90, data(canonical.Hex()))
@@ -744,20 +670,13 @@ func TestIntegration_Event_EmittedBlock(t *testing.T) {
 	save(2, 101, data("nonsense"))
 	save(2, 102, `{}`)
 	save(2, 103, data(common.HexToHash("0xcd").Hex()))
-	moved := save(2, 150, data(common.HexToHash("0xcd").Hex()))
+	save(2, 150, data(common.HexToHash("0xcd").Hex()))
 	save(3, 200, data(canonical.Hex()))
 
-	latest := func(upTo uint64) uint64 {
-		t.Helper()
-
-		block, err := r.FindLatestBlockIDUpTo(t.Context(), sent, 1, 2, upTo)
-		require.NoError(t, err)
-
-		return block
-	}
-
 	for upTo, want := range map[uint64]uint64{math.MaxInt64: 150, 150: 150, 149: 103, 90: 90, 89: 0} {
-		require.Equal(t, want, latest(upTo), "up to %d", upTo)
+		latest, err := r.FindLatestBlockIDUpTo(t.Context(), sent, 1, 2, upTo)
+		require.NoError(t, err)
+		require.Equal(t, want, latest, "up to %d", upTo)
 	}
 
 	for block, want := range map[uint64]bool{90: true, 100: false, 101: false, 102: false, 103: false, 200: false} {
@@ -765,21 +684,4 @@ func TestIntegration_Event_EmittedBlock(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, has, "block %d", block)
 	}
-
-	// Only the first call changes the event, but it is there each time.
-	for _, block := range []uint64{110, 110, 150} {
-		found, err := r.LowerEmittedBlock(t.Context(), moved, block, data(canonical.Hex()))
-		require.NoError(t, err)
-		require.True(t, found)
-	}
-
-	found, err := r.LowerEmittedBlock(t.Context(), moved+1000, 110, data(canonical.Hex()))
-	require.NoError(t, err)
-	require.False(t, found)
-
-	require.Equal(t, uint64(110), latest(math.MaxInt64))
-
-	has, err := r.HasEventInBlock(t.Context(), sent, 1, 2, 110, canonical)
-	require.NoError(t, err)
-	require.True(t, has)
 }

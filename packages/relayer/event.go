@@ -159,12 +159,6 @@ type EventRepository interface {
 		syncedChainId uint64,
 		blockNumber uint64,
 	) (*Event, error)
-	DeleteOrphanedEvents(
-		ctx context.Context,
-		event string,
-		srcChainID, destChainID, emittedBlockID uint64,
-		canonicalHash common.Hash,
-	) error
 	FindLatestBlockID(
 		ctx context.Context,
 		event string,
@@ -182,5 +176,4 @@ type EventRepository interface {
 		srcChainID, destChainID, emittedBlockID uint64,
 		blockHash common.Hash,
 	) (bool, error)
-	LowerEmittedBlock(ctx context.Context, id int, emittedBlockID uint64, data string) (bool, error)
 }

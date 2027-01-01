@@ -279,49 +279,6 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 	return e, nil
 }
 
-func (r *EventRepository) DeleteOrphanedEvents(
-	ctx context.Context,
-	event string,
-	srcChainID, destChainID, emittedBlockID uint64,
-	canonicalHash common.Hash,
-) error {
-	if event != relayer.EventNameMessageSent && event != relayer.EventNameMessageProcessed {
-		return errors.Errorf("unexpected message event %q", event)
-	}
-
-	// Read candidates first so an ordinary restart takes no write locks.
-	var rows []struct {
-		ID        int
-		BlockHash string
-	}
-
-	db := r.db.GormDB().WithContext(ctx)
-	if err := db.Table("events").
-		Select("id, data->>'$.Raw.blockHash' AS block_hash").
-		Where("chain_id = ? AND dest_chain_id = ? AND event = ?", srcChainID, destChainID, event).
-		Where("emitted_block_id = ?", emittedBlockID).
-		Scan(&rows).Error; err != nil {
-		return err
-	}
-
-	var ids []int
-
-	for _, row := range rows {
-		var hash common.Hash
-		if hash.UnmarshalText([]byte(row.BlockHash)) == nil && hash != relayer.ZeroHash && hash != canonicalHash {
-			ids = append(ids, row.ID)
-		}
-	}
-
-	if len(ids) == 0 {
-		return nil
-	}
-
-	// Another indexer can move a row to its new block meanwhile.
-	return db.Where("emitted_block_id = ? AND data->>'$.Raw.blockHash' <> ?", emittedBlockID, canonicalHash.Hex()).
-		Delete(&relayer.Event{}, ids).Error
-}
-
 // FindLatestBlockID get latest block id
 func (r *EventRepository) FindLatestBlockID(
 	ctx context.Context,
@@ -364,29 +321,6 @@ func (r *EventRepository) HasEventInBlock(
 		Where("chain_id = ? AND dest_chain_id = ? AND event = ?", srcChainID, destChainID, event).
 		Where("emitted_block_id = ? AND data->>'$.Raw.blockHash' = ?", emittedBlockID, blockHash.Hex()).
 		Count(&count).Error
-
-	return count > 0, err
-}
-
-// LowerEmittedBlock records that a lower block holds a stored event. It never raises the block, and it returns
-// false if the event is gone.
-func (r *EventRepository) LowerEmittedBlock(
-	ctx context.Context,
-	id int,
-	emittedBlockID uint64,
-	data string,
-) (bool, error) {
-	db := r.db.GormDB().WithContext(ctx).Model(&relayer.Event{}).Where("id = ?", id).Session(&gorm.Session{})
-
-	res := db.Where("emitted_block_id > ?", emittedBlockID).
-		Updates(map[string]any{"emitted_block_id": emittedBlockID, "data": datatypes.JSON(data)})
-	if res.Error != nil || res.RowsAffected > 0 {
-		return res.RowsAffected > 0, res.Error
-	}
-
-	var count int64
-
-	err := db.Count(&count).Error
 
 	return count > 0, err
 }

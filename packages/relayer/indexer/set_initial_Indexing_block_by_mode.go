@@ -44,16 +44,12 @@ func (i *Indexer) setInitialIndexingBlockByMode(
 
 // latestCanonicalBlock returns the newest indexed block that the source chain still holds,
 // or 0 if there is none. An Etna recovery can take the chain back by thousands of blocks, so
-// the head can be below the newest indexed block.
+// the head can be below the newest indexed block. The events of other blocks stay stored: the
+// chain can return to those blocks, and the replay can fail to save an event again.
 func (i *Indexer) latestCanonicalBlock(chainID uint64) (uint64, error) {
 	head, err := i.sourceHeader(nil)
 	if err != nil {
 		return 0, err
-	}
-
-	newest, err := i.eventRepo.FindLatestBlockID(i.ctx, i.eventName, chainID, i.destChainId.Uint64())
-	if err != nil {
-		return 0, errors.Wrap(err, "eventRepo.FindLatestBlockID")
 	}
 
 	for maxBlockID := head.Number.Uint64(); ; {
@@ -77,16 +73,6 @@ func (i *Indexer) latestCanonicalBlock(chainID uint64) (uint64, error) {
 
 		if header.Number.Cmp(number) != 0 {
 			return 0, errors.Errorf("unexpected header %d for indexed block %d", header.Number, latest)
-		}
-
-		// Only the newest block is cleaned up. The node may be behind or on a short fork, and
-		// then the events of the other blocks are still valid.
-		if latest == newest {
-			if err := i.eventRepo.DeleteOrphanedEvents(
-				i.ctx, i.eventName, chainID, i.destChainId.Uint64(), latest, header.Hash(),
-			); err != nil {
-				return 0, errors.Wrap(err, "eventRepo.DeleteOrphanedEvents")
-			}
 		}
 
 		canonical, err := i.eventRepo.HasEventInBlock(

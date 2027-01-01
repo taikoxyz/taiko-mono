@@ -260,15 +260,6 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 	}, nil
 }
 
-func (r *EventRepository) DeleteOrphanedEvents(
-	ctx context.Context,
-	event string,
-	srcChainID, destChainID, emittedBlockID uint64,
-	canonicalHash common.Hash,
-) error {
-	return nil
-}
-
 // FindLatestBlockID get latest block id
 func (r *EventRepository) FindLatestBlockID(
 	ctx context.Context,
@@ -300,24 +291,4 @@ func (r *EventRepository) HasEventInBlock(
 	blockHash common.Hash,
 ) (bool, error) {
 	return true, nil
-}
-
-func (r *EventRepository) LowerEmittedBlock(
-	ctx context.Context,
-	id int,
-	emittedBlockID uint64,
-	data string,
-) (bool, error) {
-	for _, e := range r.events {
-		if e.ID == id {
-			if emittedBlockID < e.EmittedBlockID {
-				e.EmittedBlockID = emittedBlockID
-				e.Data = datatypes.JSON(data)
-			}
-
-			return true, nil
-		}
-	}
-
-	return false, nil
 }

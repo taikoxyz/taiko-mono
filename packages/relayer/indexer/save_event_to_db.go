@@ -43,22 +43,6 @@ func (i *Indexer) saveEventToDB(
 		return 0, errors.Wrap(err, "i.findMessageEvent")
 	}
 
-	// After a reorg or a recovery, a lower block can hold the message. Record it, so that the next start does
-	// not resume above it. A higher block needs no change, and its log may even be of a replaced block.
-	if existingEvent != nil && raw.BlockNumber < existingEvent.EmittedBlockID {
-		found, err := i.eventRepo.LowerEmittedBlock(ctx, existingEvent.ID, raw.BlockNumber, string(marshalledEvent))
-		if err != nil {
-			return 0, errors.Wrap(err, "i.eventRepo.LowerEmittedBlock")
-		}
-
-		// The start of another indexer can delete the event meanwhile.
-		if !found {
-			if existingEvent, err = i.findMessageEvent(ctx, msgHash, raw); err != nil {
-				return 0, errors.Wrap(err, "i.findMessageEvent")
-			}
-		}
-	}
-
 	var id int
 
 	// if we dont have an existing event, we want to create a database entry
