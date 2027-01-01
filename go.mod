@@ -39,7 +39,7 @@ require (
 	golang.org/x/sync v0.25.0
 	gopkg.in/go-playground/assert.v1 v1.2.1
 	gorm.io/datatypes v1.2.7
-	gorm.io/driver/mysql v1.6.0
+	gorm.io/driver/mysql v1.6.1
 	gorm.io/gorm v1.31.2
 	gotest.tools v2.2.0+incompatible
 )
