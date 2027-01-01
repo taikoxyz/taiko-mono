@@ -65,19 +65,22 @@ contract ProverWhitelistTest is CommonTest {
         assertEq(proverWhitelist.proverCount(), 3);
 
         (bool isWhitelisted1,) = proverWhitelist.isProverWhitelisted(prover1);
-        (bool isWhitelisted2,) = proverWhitelist.isProverWhitelisted(prover2);
+        (bool isWhitelisted2, uint256 count) = proverWhitelist.isProverWhitelisted(prover2);
         (bool isWhitelisted3,) = proverWhitelist.isProverWhitelisted(prover3);
 
         assertTrue(isWhitelisted1);
         assertTrue(isWhitelisted2);
         assertTrue(isWhitelisted3);
+        assertEq(count, 3);
 
-        // Disable one
+        // The manager may also disable one
+        vm.prank(proverManager);
         proverWhitelist.whitelistProver(prover2, false);
         assertEq(proverWhitelist.proverCount(), 2);
 
-        (isWhitelisted2,) = proverWhitelist.isProverWhitelisted(prover2);
+        (isWhitelisted2, count) = proverWhitelist.isProverWhitelisted(prover2);
         assertFalse(isWhitelisted2);
+        assertEq(count, 2);
     }
 
     function test_whitelistProver_RevertWhen_CallerNotOwnerOrManager() public {

@@ -11,6 +11,8 @@ contract MockBeaconBlockRoot {
     }
 
     fallback(bytes calldata data) external returns (bytes memory) {
+        // The EIP-4788 contract reverts on any other length.
+        require(data.length == 32, "Invalid calldata length");
         uint256 ts = abi.decode(data, (uint256));
         if (configured[ts]) {
             return abi.encode(blockRoots[ts]);

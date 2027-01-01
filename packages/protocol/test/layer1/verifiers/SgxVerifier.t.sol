@@ -603,6 +603,11 @@ abstract contract SgxVerifierTestBase is Test {
         bytes memory quote = _mockFreshQuote(address(0xC0FFEE), bn, bytes32(uint256(0x1234)));
         vm.expectRevert(SgxVerifier.SGX_STALE_QUOTE.selector);
         verifier.registerInstance(quote);
+
+        // Zero is what `blockhash` returns for that block, and is still no proof of freshness.
+        quote = _mockFreshQuote(address(0xC0FFEE), bn, bytes32(0));
+        vm.expectRevert(SgxVerifier.SGX_STALE_QUOTE.selector);
+        verifier.registerInstance(quote);
     }
 
     // ---------------------------------------------------------------

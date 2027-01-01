@@ -79,6 +79,13 @@ contract TestBridge2_recallQuotaAudit is TestBridge2Base {
         vm.expectRevert(QuotaManager.QM_OUT_OF_QUOTA.selector);
         eBridge.processMessage(message, FAKE_PROOF);
 
+        // The value of the owner's own claim is debited as well.
+        message.value = 1 ether;
+        message.fee = 0;
+        vm.prank(Alice);
+        vm.expectRevert(QuotaManager.QM_OUT_OF_QUOTA.selector);
+        eBridge.processMessage(message, FAKE_PROOF);
+
         // failMessage requires RETRIABLE, which only processMessage can produce.
         vm.prank(Alice);
         vm.expectRevert(Bridge.B_INVALID_STATUS.selector);

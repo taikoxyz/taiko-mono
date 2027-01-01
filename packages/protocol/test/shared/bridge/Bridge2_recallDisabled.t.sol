@@ -78,11 +78,20 @@ contract TestBridge2_recallDisabled is TestBridge2Base {
         assertEq(address(eBridge).balance, bridgeBalance);
     }
 
-    /// @dev A failed delivery stays RETRIABLE: it can be neither failed nor recalled.
     function test_retryMessage_failedDeliveryStaysRetriableUntilRetrySucceeds()
         public
         dealEther(Bob)
     {
+        _checkRetryAfterFailedDelivery(false);
+    }
+
+    function test_retryMessage_lastAttemptSucceeds_marksDone() public dealEther(Bob) {
+        _checkRetryAfterFailedDelivery(true);
+    }
+
+    /// @dev A failed delivery stays RETRIABLE: it can be neither failed nor recalled. Once the target
+    /// works, a retry delivers it, as the last attempt or not.
+    function _checkRetryAfterFailedDelivery(bool _isLastAttempt) private {
         SwitchableTarget target = new SwitchableTarget();
         target.setToFail(true);
 
@@ -129,10 +138,10 @@ contract TestBridge2_recallDisabled is TestBridge2Base {
             )
         );
 
-        // A working target lets the retry deliver, even as the last attempt.
+        // A working target lets the retry deliver.
         target.setToFail(false);
         vm.prank(Bob);
-        taikoBridge.retryMessage(sent, true);
+        taikoBridge.retryMessage(sent, _isLastAttempt);
 
         assertTrue(taikoBridge.messageStatus(hash) == IBridge.Status.DONE);
         assertEq(address(target).balance, 1 ether);

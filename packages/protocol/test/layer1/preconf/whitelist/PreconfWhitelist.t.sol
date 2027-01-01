@@ -73,6 +73,10 @@ contract TestPreconfWhitelist is CommonTest {
     function test_getOperatorForEpoch_respectsActivationDelay() external {
         _setBeaconBlockRoot(bytes32(uint256(7)));
         _addOperator(Bob);
+
+        assertEq(whitelist.getOperatorForCurrentEpoch(), address(0));
+        assertEq(whitelist.getOperatorForNextEpoch(), address(0));
+
         _addOperator(Carol);
 
         assertEq(whitelist.getOperatorForCurrentEpoch(), address(0));

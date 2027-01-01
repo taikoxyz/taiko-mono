@@ -147,6 +147,9 @@ contract TestERC1155Vault_bridgedTokenBeacon is BridgedERC1155BeaconTestBase {
 
         assertTrue(tBridge.messageStatus(msgHash) == IBridge.Status.RECALLED);
         assertEq(btoken.balanceOf(Alice, id), amount);
+
+        _deliver(_sendToEthereum(address(btoken), Alice, David, id, amount));
+        assertEq(eNftA.balanceOf(David, id), amount);
     }
 
     // ---------------------------------------------------------------
@@ -178,6 +181,11 @@ contract TestERC1155Vault_bridgedTokenBeacon is BridgedERC1155BeaconTestBase {
         IVersioned(address(a)).version();
         vm.expectRevert();
         IVersioned(address(b)).version();
+
+        // Owning a token gives no power over the vault.
+        vm.prank(Emma);
+        vm.expectRevert(bytes(NOT_OWNER));
+        tVault.upgradeTo(newVaultImpl);
 
         // A single transaction of the vault owner, which touches none of the tokens.
         vm.record();

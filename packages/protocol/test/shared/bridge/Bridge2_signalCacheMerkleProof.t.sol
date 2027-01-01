@@ -99,15 +99,22 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2MerkleProofBase {
             abi.encodeWithSelector(ISignalService.proveSignalReceived.selector),
             0
         );
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
+        vm.expectEmit();
+        emit Bridge.MessageProcessed(hash, sent, Bridge.ProcessingStats(0, 0, 0, true));
         vm.record();
         vm.prank(Carol);
-        (IBridge.Status status,) = taikoBridge.processMessage(sent, EMPTY_PROOF);
+        (IBridge.Status status, IBridge.StatusReason reason) =
+            taikoBridge.processMessage(sent, EMPTY_PROOF);
         _assertReadButNotWritten(tSignalService);
 
         assertTrue(status == IBridge.Status.DONE);
+        assertTrue(reason == IBridge.StatusReason.INVOCATION_OK);
         assertEq(Zachary.balance, VALUE);
 
         // The signal is still cached; the message status is what rejects a second claim.
+        assertTrue(taikoBridge.isMessageReceived(sent, EMPTY_PROOF));
         vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
         vm.prank(Carol);
         taikoBridge.processMessage(sent, EMPTY_PROOF);
@@ -293,6 +300,8 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2MerkleProofBase {
             abi.encodeWithSelector(ISignalService.proveSignalReceived.selector),
             0
         );
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(hash, IBridge.Status.RECALLED);
         vm.record();
         vm.prank(Carol);
         eBridge.recallMessage(sent, EMPTY_PROOF);
@@ -300,6 +309,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2MerkleProofBase {
 
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RECALLED);
         assertEq(Bob.balance, VALUE);
+        assertTrue(eBridge.isMessageFailed(sent, EMPTY_PROOF));
 
         vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
         vm.prank(Carol);

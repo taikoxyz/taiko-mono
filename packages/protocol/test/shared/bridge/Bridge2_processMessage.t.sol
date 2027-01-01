@@ -155,21 +155,23 @@ contract TestBridge2_processMessage is TestBridge2Base {
         assertTrue(Alice.balance < aliceBalance + 5_000_000);
     }
 
-    function test_bridge2_processMessage__special_to_address__nonezero_fee__0_gaslimit()
-        public
-        transactBy(Alice)
-        assertSameTotalBalance
-    {
-        IBridge.Message memory message = _l2ToL1Message(Alice, 2 ether);
+    /// @dev The owner gets the value and the fee in one payment.
+    function test_bridge2_processMessage__special_to_address__nonezero_fee__0_gaslimit() public {
+        MessageReceiver_CreatingFreshStorageSlots wallet =
+            new MessageReceiver_CreatingFreshStorageSlots(5);
+        uint256 bridgeBalance = address(eBridge).balance;
+
+        IBridge.Message memory message = _l2ToL1Message(address(wallet), 2 ether);
         message.to = address(0);
         message.gasLimit = 0;
         message.fee = 5_000_000;
 
-        uint256 aliceBalance = Alice.balance;
-
+        vm.prank(address(wallet));
         eBridge.processMessage(message, FAKE_PROOF);
 
-        assertEq(Alice.balance, aliceBalance + 2 ether + 5_000_000);
+        assertEq(wallet.receiveCount(), 1);
+        assertEq(address(wallet).balance, 2 ether + 5_000_000);
+        assertEq(address(eBridge).balance, bridgeBalance - 2 ether - 5_000_000);
 
         bytes32 hash = eBridge.hashMessage(message);
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);

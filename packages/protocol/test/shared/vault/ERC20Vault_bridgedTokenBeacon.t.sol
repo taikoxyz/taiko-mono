@@ -202,6 +202,10 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         assertEq(btoken.balanceOf(Alice), amount);
         assertEq(btoken.totalSupply(), amount);
         assertEq(eTokenA.balanceOf(address(eVault)), amount);
+
+        _deliver(_sendToEthereum(address(btoken), Alice, Alice, amount));
+        assertEq(btoken.totalSupply(), 0);
+        assertEq(eTokenA.balanceOf(Alice), amount);
     }
 
     // ---------------------------------------------------------------

@@ -94,19 +94,28 @@ contract TestERC1155Vault is BridgedERC1155BeaconTestBase {
     }
 
     function test_1155Vault_shall_not_be_able_to_burn_arbitrarily() public {
-        BridgedERC1155 btoken = BridgedERC1155(_bridgeIn(eNftA, Alice, Alice, 1, 1));
+        BridgedERC1155 btoken = BridgedERC1155(_bridgeIn(eNftA, Alice, Alice, 0, 1));
+        BaseNFTVault.BridgeTransferOp memory op =
+            _op(ethereumChainId, Alice, address(btoken), _toArray(0), _toArray(1));
+        op.fee = FEE;
+        op.gasLimit = GAS_LIMIT;
+        vm.deal(Alice, FEE);
 
         // Alice hasn't approved the vault yet!
         vm.prank(Alice);
         vm.expectRevert("ERC1155: caller is not token owner or approved");
-        tVault.sendToken(_op(ethereumChainId, Alice, address(btoken), _toArray(1), _toArray(1)));
+        tVault.sendToken{ value: FEE }(op);
 
         // Also Vault cannot burn tokens it does not own (even if the priv key compromised)
         vm.prank(address(tVault));
         vm.expectRevert("ERC1155: burn amount exceeds balance");
-        btoken.burn(1, 20);
+        btoken.burn(0, 20);
 
         // After setApprovalForAll() ERC1155Vault can transfer and burn
-        _sendToEthereum(address(btoken), Alice, Alice, 1, 1);
+        vm.startPrank(Alice);
+        btoken.setApprovalForAll(address(tVault), true);
+        tVault.sendToken{ value: FEE }(op);
+        vm.stopPrank();
+        assertEq(btoken.balanceOf(Alice, 0), 0);
     }
 }

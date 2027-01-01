@@ -20,9 +20,10 @@ contract TestBridge2_sendMessage is TestBridge2Base {
         vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
         eBridge.sendMessage(message);
 
+        // Ether that does not match the message is reported last.
         message.srcOwner = Alice;
         vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
-        eBridge.sendMessage(message);
+        eBridge.sendMessage{ value: 1 }(message);
 
         message.destOwner = Bob;
         vm.expectRevert(Bridge.B_INVALID_CHAINID.selector);
@@ -30,15 +31,16 @@ contract TestBridge2_sendMessage is TestBridge2Base {
 
         message.destChainId = taikoChainId + 1;
         vm.expectRevert(Bridge.B_INVALID_CHAINID.selector);
-        eBridge.sendMessage(message);
+        eBridge.sendMessage{ value: 1 }(message);
 
         message.destChainId = ethereumChainId;
         vm.expectRevert(Bridge.B_INVALID_CHAINID.selector);
-        eBridge.sendMessage(message);
+        eBridge.sendMessage{ value: 1 }(message);
 
         // an bridge has been registered for destChainId
         message.destChainId = taikoChainId;
-        eBridge.sendMessage(message); // id = 0
+        (bytes32 mhash, IBridge.Message memory m) = eBridge.sendMessage(message); // id = 0
+        assertTrue(eBridge.isMessageSent(m));
 
         message.value = 10_000_000;
         message.gasLimit = 20_000_000;
@@ -50,8 +52,7 @@ contract TestBridge2_sendMessage is TestBridge2Base {
         message.data = "hello";
         eBridge.sendMessage(message);
 
-        (bytes32 mhash, IBridge.Message memory m) =
-            eBridge.sendMessage{ value: 40_000_000 }(message);
+        (mhash, m) = eBridge.sendMessage{ value: 40_000_000 }(message);
         assertEq(m.id, 1);
         assertEq(m.from, Carol);
         assertEq(m.srcOwner, Alice); // Not Carol

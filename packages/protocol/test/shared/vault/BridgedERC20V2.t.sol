@@ -36,7 +36,10 @@ contract TestBridgedERC20V2 is CommonTest {
         vm.prank(vault);
         btoken.mint(Bob, 1000);
 
-        // A holder cannot burn while no migration is on
+        // A holder can neither mint nor burn while no migration is on
+        vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
+        vm.prank(Bob);
+        btoken.mint(Bob, 1000);
         vm.expectRevert(EssentialContract.ACCESS_DENIED.selector);
         vm.prank(Bob);
         btoken.burn(600);
