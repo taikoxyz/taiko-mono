@@ -60,15 +60,22 @@ var (
 // WaitConfirmations won't return before N blocks confirmations have been seen
 // on destination chain, or context is cancelled. It checks once before polling,
 // so a transaction that already has its confirmations returns without waiting
-// for a tick.
+// for a tick. It returns the receipt that has the confirmations.
 //
 // That first check still goes through the client, so with a real one an already
 // cancelled context fails the receipt lookup and this returns that error rather
 // than the receipt. Only a client that ignores its context, such as the test
 // mock, can report success over a cancelled context.
-func WaitConfirmations(ctx context.Context, confirmer confirmer, confirmations uint64, txHash common.Hash) error {
-	checkConfs := func() error {
-		receipt, err := confirmer.TransactionReceipt(ctx, txHash)
+func WaitConfirmations(
+	ctx context.Context,
+	confirmer confirmer,
+	confirmations uint64,
+	txHash common.Hash,
+) (*types.Receipt, error) {
+	var receipt *types.Receipt
+
+	checkConfs := func() (err error) {
+		receipt, err = confirmer.TransactionReceipt(ctx, txHash)
 		if err != nil {
 			return err
 		}
@@ -93,13 +100,13 @@ func WaitConfirmations(ctx context.Context, confirmer confirmer, confirmations u
 	// we are done without ever waiting on the ticker below.
 	err := checkConfs()
 	if err == nil {
-		return nil
+		return receipt, nil
 	}
 
 	if err != ethereum.NotFound && err != errStillWaiting {
 		slog.Error("encountered error getting receipt", "txHash", txHash.Hex(), "error", err)
 
-		return err
+		return nil, err
 	}
 
 	ticker := time.NewTicker(10 * time.Second)
@@ -109,7 +116,7 @@ func WaitConfirmations(ctx context.Context, confirmer confirmer, confirmations u
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-ticker.C:
 			if err := checkConfs(); err != nil {
 				if err == ethereum.NotFound || err == errStillWaiting {
@@ -118,10 +125,10 @@ func WaitConfirmations(ctx context.Context, confirmer confirmer, confirmations u
 
 				slog.Error("encountered error getting receipt", "txHash", txHash.Hex(), "error", err)
 
-				return err
+				return nil, err
 			}
 
-			return nil
+			return receipt, nil
 		}
 	}
 }

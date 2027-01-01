@@ -27,6 +27,10 @@ func (m *mockEthClientWithBlocks) HeaderByNumber(ctx context.Context, number *bi
 		return m.blocks[m.latest], nil
 	}
 
+	if number.Sign() < 0 {
+		return nil, ethereum.NotFound
+	}
+
 	blockNum := number.Uint64()
 	if header, exists := m.blocks[blockNum]; exists {
 		return header, nil

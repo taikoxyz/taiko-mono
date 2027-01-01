@@ -988,6 +988,150 @@ func TestProcessMessageParksAClaimUntilTheBridgeIsUnpaused(t *testing.T) {
 	})
 }
 
+// A reorg or a recovery can move the source transaction to another block after its message was queued.
+func TestProcessMessageProvesTheBlockThatHoldsTheTransactionNow(t *testing.T) {
+	const current = 9 // the block of the mock receipt
+
+	for _, queued := range []uint64{current - 4, current, current + 141} {
+		t.Run(fmt.Sprintf("queued at block %d", queued), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				p := newTestProcessor(false)
+				p.eventRepo = &mock.EventRepository{CheckpointSyncedEventByBlockNumberOrGreaterFunc: func(
+					_ context.Context, _, _, block uint64,
+				) (*relayer.Event, error) {
+					synced := uint64(current - 1)
+					if time.Since(start) >= 30*time.Second {
+						synced = current
+					}
+
+					if synced < block {
+						return nil, nil
+					}
+
+					return &relayer.Event{BlockID: synced}, nil
+				}}
+				txManager := &candidateTxManager{}
+				p.txmgr = txManager
+
+				event := newProcessMessageEvent(1)
+				event.Raw.BlockNumber = queued
+
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
+
+				_, _, err := p.processMessage(ctx, queuedCopy(t, event))
+				require.NoError(t, err)
+				assert.NotNil(t, txManager.candidate)
+				assert.Equal(t, 30*time.Second, time.Since(start))
+			})
+		})
+	}
+}
+
+// movingTransaction is a source chain that has moved the transaction once the claim reads its checkpoint.
+type movingTransaction struct {
+	mock.EthClient
+	receipt *types.Receipt
+}
+
+func (c *movingTransaction) TransactionReceipt(context.Context, common.Hash) (*types.Receipt, error) {
+	if c.receipt == nil {
+		return nil, ethereum.NotFound
+	}
+
+	return c.receipt, nil
+}
+
+// noProof has no signal in any block.
+type noProof struct {
+	mock.Caller
+}
+
+func (c *noProof) CallContext(_ context.Context, result any, _ string, _ ...any) error {
+	result.(*proof.StorageProof).StorageProof = []proof.StorageResult{{Value: proof.Bytes{0}}}
+	return nil
+}
+
+func TestProcessMessageRetriesAClaimWhoseTransactionMovedMeanwhile(t *testing.T) {
+	receipt := func(number int64, hash string) *types.Receipt {
+		return &types.Receipt{BlockNumber: big.NewInt(number), BlockHash: common.HexToHash(hash)}
+	}
+
+	for name, tt := range map[string]struct {
+		later *types.Receipt
+		retry bool
+	}{
+		"the same block":                   {receipt(9, "0xa"), false},
+		"a higher block":                   {receipt(10, "0xb"), true},
+		"another block at the same height": {receipt(9, "0xb"), true},
+		"no block":                         {nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newTestProcessor(false)
+			source := &movingTransaction{receipt: receipt(9, "0xa")}
+			messages := &recordingQueue{}
+			p.srcEthClient, p.srcCaller, p.queue = source, &noProof{}, messages
+			p.eventRepo = &mock.EventRepository{CheckpointSyncedEventByBlockNumberOrGreaterFunc: func(
+				_ context.Context, _, _, block uint64,
+			) (*relayer.Event, error) {
+				source.receipt = tt.later
+				return &relayer.Event{BlockID: block}, nil
+			}}
+
+			msg := queuedCopy(t, newProcessMessageEvent(1))
+			requeue, retried, err := p.processMessage(t.Context(), msg)
+			require.ErrorContains(t, err, "missing or empty signal storage proof")
+			assert.Equal(t, tt.retry, errors.Is(err, proof.ErrProofUnavailable))
+
+			p.handleProcessMessageResult(t.Context(), msg, requeue, retried, err)
+			assert.Equal(t, tt.retry, messages.publishedQueue != "")
+			assert.Equal(t, tt.retry, messages.nacked == 0)
+		})
+	}
+}
+
+// unreceived is a bridge that does not accept the proof of any message.
+type unreceived struct {
+	mock.Bridge
+}
+
+func (b *unreceived) IsMessageReceived(*bind.CallOpts, bridge.IBridgeMessage, []byte) (bool, error) {
+	return false, nil
+}
+
+func TestProcessMessageRetriesAMovedTransactionOnlyIfTheProofFailed(t *testing.T) {
+	for name, tt := range map[string]struct {
+		destBridge relayer.Bridge
+		want       error
+		retry      bool
+	}{
+		"the bridge rejects the proof": {&unreceived{}, errMessageNotReceived, true},
+		"the message has no fee":       {&mock.Bridge{}, errImpossible, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newTestProcessor(true)
+			source := &movingTransaction{receipt: &types.Receipt{BlockNumber: big.NewInt(9)}}
+			messages := &recordingQueue{}
+			p.srcEthClient, p.destBridge, p.queue = source, tt.destBridge, messages
+			p.eventRepo = &mock.EventRepository{CheckpointSyncedEventByBlockNumberOrGreaterFunc: func(
+				_ context.Context, _, _, block uint64,
+			) (*relayer.Event, error) {
+				source.receipt = nil
+				return &relayer.Event{BlockID: block}, nil
+			}}
+
+			msg := queuedCopy(t, newProcessMessageEvent(0))
+			requeue, retried, err := p.processMessage(t.Context(), msg)
+			require.ErrorIs(t, err, tt.want)
+
+			p.handleProcessMessageResult(t.Context(), msg, requeue, retried, err)
+			assert.Equal(t, tt.retry, messages.publishedQueue != "")
+			assert.Equal(t, tt.retry, messages.nacked == 0)
+		})
+	}
+}
+
 func TestProcessMessageAcksAClaimAboveTheFullQuota(t *testing.T) {
 	p := newTestProcessor(false)
 	p.destQuotaManager = &stubQuotaManager{

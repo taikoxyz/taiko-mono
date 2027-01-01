@@ -82,6 +82,7 @@ type Indexer struct {
 	srcEthClient ethClient
 
 	latestIndexedBlockNumber uint64
+	scans                    []scan
 
 	bridge     relayer.Bridge
 	destBridge relayer.Bridge
@@ -395,6 +396,8 @@ func (i *Indexer) filter(ctx context.Context) error {
 			// enough to crawl yet and endBlockID clamps to 0.
 			endBlockID -= min(endBlockID, i.numLatestBlocksEndWhenCrawling)
 		}
+	} else if err := i.resumeAfterReplacedScans(header); err != nil {
+		return errors.Wrap(err, "i.resumeAfterReplacedScans")
 	}
 
 	slog.Info("fetching batch block events",
@@ -451,6 +454,10 @@ func (i *Indexer) filter(ctx context.Context) error {
 		}
 
 		i.latestIndexedBlockNumber = end
+	}
+
+	if i.watchMode != CrawlPastBlocks {
+		i.addScan(header)
 	}
 
 	return nil

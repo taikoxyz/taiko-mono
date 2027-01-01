@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -192,6 +193,29 @@ func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int,
 		Update("msg_hash", msgHash).Error
 }
 
+// ReplaceTransaction records that another transaction holds the message of a stored event now. It
+// fails if the event no longer has the old transaction, because another indexer replaced it first.
+func (r *EventRepository) ReplaceTransaction(
+	ctx context.Context,
+	id int,
+	oldTxHash string,
+	emittedBlockID uint64,
+	data string,
+) error {
+	res := r.db.GormDB().WithContext(ctx).Model(&relayer.Event{}).
+		Where("id = ? AND data->>'$.Raw.transactionHash' = ?", id, oldTxHash).
+		Updates(map[string]any{"emitted_block_id": emittedBlockID, "data": datatypes.JSON(data)})
+	if res.Error != nil {
+		return res.Error
+	}
+
+	if res.RowsAffected == 0 {
+		return errors.Errorf("event %d no longer has transaction %s", id, oldTxHash)
+	}
+
+	return nil
+}
+
 const maxPageSize = 500
 
 func (r *EventRepository) FindAllByAddress(
@@ -278,47 +302,6 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 	return e, nil
 }
 
-func (r *EventRepository) DeleteOrphanedEvents(
-	ctx context.Context,
-	event string,
-	srcChainID, destChainID, emittedBlockID uint64,
-	canonicalHash common.Hash,
-) error {
-	if event != relayer.EventNameMessageSent && event != relayer.EventNameMessageProcessed {
-		return errors.Errorf("unexpected message event %q", event)
-	}
-
-	// Read candidates first so an ordinary restart takes no write locks.
-	var rows []struct {
-		ID        int
-		BlockHash string
-	}
-
-	db := r.db.GormDB().WithContext(ctx)
-	if err := db.Table("events").
-		Select("id, data->>'$.Raw.blockHash' AS block_hash").
-		Where("chain_id = ? AND dest_chain_id = ? AND event = ?", srcChainID, destChainID, event).
-		Where("emitted_block_id = ?", emittedBlockID).
-		Scan(&rows).Error; err != nil {
-		return err
-	}
-
-	var ids []int
-
-	for _, row := range rows {
-		var hash common.Hash
-		if hash.UnmarshalText([]byte(row.BlockHash)) == nil && hash != relayer.ZeroHash && hash != canonicalHash {
-			ids = append(ids, row.ID)
-		}
-	}
-
-	if len(ids) == 0 {
-		return nil
-	}
-
-	return db.Delete(&relayer.Event{}, ids).Error
-}
-
 // FindLatestBlockID get latest block id
 func (r *EventRepository) FindLatestBlockID(
 	ctx context.Context,
@@ -326,15 +309,41 @@ func (r *EventRepository) FindLatestBlockID(
 	srcChainID uint64,
 	destChainID uint64,
 ) (uint64, error) {
+	return r.FindLatestBlockIDUpTo(ctx, event, srcChainID, destChainID, math.MaxInt64)
+}
+
+// FindLatestBlockIDUpTo returns the newest block with such an event that is not above maxBlockID, or 0.
+func (r *EventRepository) FindLatestBlockIDUpTo(
+	ctx context.Context,
+	event string,
+	srcChainID, destChainID, maxBlockID uint64,
+) (uint64, error) {
 	q := `SELECT COALESCE(MAX(emitted_block_id), 0)
-	FROM events WHERE chain_id = ? AND dest_chain_id = ? AND event = ?`
+	FROM events WHERE chain_id = ? AND dest_chain_id = ? AND event = ? AND emitted_block_id <= ?`
 
 	var b uint64
 
 	if err := r.db.GormDB().WithContext(ctx).Table("events").
-		Raw(q, srcChainID, destChainID, event).Scan(&b).Error; err != nil {
+		Raw(q, srcChainID, destChainID, event, maxBlockID).Scan(&b).Error; err != nil {
 		return 0, err
 	}
 
 	return b, nil
+}
+
+// HasEventInBlock returns whether an event at this height is stored with the hash of the block.
+func (r *EventRepository) HasEventInBlock(
+	ctx context.Context,
+	event string,
+	srcChainID, destChainID, emittedBlockID uint64,
+	blockHash common.Hash,
+) (bool, error) {
+	var count int64
+
+	err := r.db.GormDB().WithContext(ctx).Table("events").
+		Where("chain_id = ? AND dest_chain_id = ? AND event = ?", srcChainID, destChainID, event).
+		Where("emitted_block_id = ? AND data->>'$.Raw.blockHash' = ?", emittedBlockID, blockHash.Hex()).
+		Count(&count).Error
+
+	return count > 0, err
 }

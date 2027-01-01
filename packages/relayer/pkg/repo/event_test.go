@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -643,7 +644,7 @@ func TestIntegration_Event_FindAllByEventAndMsgHash(t *testing.T) {
 	require.Equal(t, testMsgHash, rows[0].MsgHash)
 }
 
-func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {
+func TestIntegration_Event_EmittedBlock(t *testing.T) {
 	db, closeDB, err := testMysql(t)
 	require.NoError(t, err)
 	defer closeDB()
@@ -651,52 +652,82 @@ func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {
 	r, err := NewEventRepository(db)
 	require.NoError(t, err)
 
-	const height = 100
+	sent := relayer.EventNameMessageSent
 
-	processed := relayer.EventNameMessageProcessed
-	canonical := common.HexToHash("0x01")
-	orphan := common.HexToHash("0x02")
-
-	save := func(event string, src, dest int64, emitted, block uint64, hash common.Hash) int {
+	canonical := common.HexToHash("0xab")
+	data := func(hash string) string { return fmt.Sprintf(`{"Raw":{"blockHash":"%s"}}`, hash) }
+	save := func(dest int64, emitted uint64, data string) {
 		t.Helper()
 
-		row, err := r.Save(t.Context(), &relayer.SaveEventOpts{
-			Name:           event,
-			Event:          event,
-			ChainID:        big.NewInt(src),
-			DestChainID:    big.NewInt(dest),
-			EmittedBlockID: emitted,
-			BlockID:        block,
-			Data:           fmt.Sprintf(`{"Raw":{"blockHash":"%s"}}`, hash.Hex()),
+		_, err := r.Save(t.Context(), &relayer.SaveEventOpts{
+			Name: sent, Event: sent, ChainID: big.NewInt(1), DestChainID: big.NewInt(dest), EmittedBlockID: emitted, Data: data,
+		})
+		require.NoError(t, err)
+	}
+
+	save(2, 90, data(canonical.Hex()))
+	save(2, 100, data(relayer.ZeroHash.Hex()))
+	save(2, 101, data("nonsense"))
+	save(2, 102, `{}`)
+	save(2, 103, data(common.HexToHash("0xcd").Hex()))
+	save(2, 150, data(common.HexToHash("0xcd").Hex()))
+	save(3, 200, data(canonical.Hex()))
+
+	for upTo, want := range map[uint64]uint64{math.MaxInt64: 150, 150: 150, 149: 103, 90: 90, 89: 0} {
+		latest, err := r.FindLatestBlockIDUpTo(t.Context(), sent, 1, 2, upTo)
+		require.NoError(t, err)
+		require.Equal(t, want, latest, "up to %d", upTo)
+	}
+
+	for block, want := range map[uint64]bool{90: true, 100: false, 101: false, 102: false, 103: false, 200: false} {
+		has, err := r.HasEventInBlock(t.Context(), sent, 1, 2, block, canonical)
+		require.NoError(t, err)
+		require.Equal(t, want, has, "block %d", block)
+	}
+}
+
+func TestIntegration_Event_ReplaceTransaction(t *testing.T) {
+	db, closeDB, err := testMysql(t)
+	require.NoError(t, err)
+	defer closeDB()
+
+	r, err := NewEventRepository(db)
+	require.NoError(t, err)
+
+	sent := relayer.EventNameMessageSent
+	oldTx, newTx := common.HexToHash("0x0a"), common.HexToHash("0x0b")
+	data := func(tx common.Hash, block string) string {
+		return fmt.Sprintf(`{"Raw": {"blockHash": "%s", "transactionHash": "%s"}}`, block, tx.Hex())
+	}
+
+	var ids []int
+
+	for _, msgHash := range []string{testMsgHash, testSecondMsgHash} {
+		e, err := r.Save(t.Context(), &relayer.SaveEventOpts{
+			Name: sent, Event: sent, ChainID: big.NewInt(1), DestChainID: big.NewInt(2), MsgHash: msgHash,
+			Status: relayer.EventStatusDone, EmittedBlockID: 150, Data: data(oldTx, "0x1a"),
 		})
 		require.NoError(t, err)
 
-		return row.ID
+		ids = append(ids, e.ID)
 	}
 
-	keep := []int{
-		save(processed, 1, 2, height, 0, canonical),
-		save(relayer.EventNameCheckpointSaved, 1, 2, height, height+1000, orphan),
-		save(relayer.EventNameMessageSent, 1, 2, height, 0, orphan),
-		save(relayer.EventNameMessageStatusChanged, 1, 2, height, 0, orphan),
-		save(processed, 1, 3, height, 0, orphan),
-		save(processed, 3, 2, height, 0, orphan),
-		save(processed, 1, 2, height-1, 0, orphan),
-		save(processed, 1, 2, height+1, 0, orphan),
-		save(processed, 1, 2, height, 0, relayer.ZeroHash),
-	}
-
-	checkReplay := func() {
+	requireStored := func(msgHash string, id int, block uint64, data string) {
 		t.Helper()
-		require.NoError(t, r.DeleteOrphanedEvents(t.Context(), processed, 1, 2, height, canonical))
 
-		var ids []int
-
-		require.NoError(t, db.GormDB().Table("events").Order("id").Pluck("id", &ids).Error)
-		require.Equal(t, keep, ids)
+		e, err := r.FirstByEventAndMsgHash(t.Context(), sent, msgHash)
+		require.NoError(t, err)
+		require.Equal(t, id, e.ID)
+		require.Equal(t, relayer.EventStatusDone, e.Status)
+		require.Equal(t, block, e.EmittedBlockID)
+		require.JSONEq(t, data, string(e.Data))
 	}
 
-	checkReplay()
-	save(processed, 1, 2, height, 0, orphan)
-	checkReplay()
+	require.NoError(t, r.ReplaceTransaction(t.Context(), ids[0], oldTx.Hex(), 110, data(newTx, "0x1b")))
+	requireStored(testMsgHash, ids[0], 110, data(newTx, "0x1b"))
+	requireStored(testSecondMsgHash, ids[1], 150, data(oldTx, "0x1a"))
+
+	// Another indexer that still saw the old transaction
+	require.Error(t, r.ReplaceTransaction(t.Context(), ids[0], oldTx.Hex(), 120, data(common.HexToHash("0x0c"), "0x1c")))
+	requireStored(testMsgHash, ids[0], 110, data(newTx, "0x1b"))
 }

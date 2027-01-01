@@ -79,6 +79,18 @@ func (i *Indexer) saveEventToDB(
 		// otherwise, we can use the existing event ID for the body.
 		id = existingEvent.ID
 
+		// The crawler and the indexer can both have stored the message.
+		stored, err := i.eventRepo.FindAllByEventAndMsgHash(ctx, i.eventName, msgHash)
+		if err != nil {
+			return 0, errors.Wrap(err, "i.eventRepo.FindAllByEventAndMsgHash")
+		}
+
+		for _, event := range stored {
+			if err := i.replaceTransaction(ctx, event, marshalledEvent, raw); err != nil {
+				return 0, errors.Wrap(err, "i.replaceTransaction")
+			}
+		}
+
 		// if indexing message sent event, we want to check if we need to
 		// update status.
 		if i.eventName == relayer.EventNameMessageSent {
@@ -100,6 +112,44 @@ func (i *Indexer) saveEventToDB(
 	}
 
 	return id, nil
+}
+
+// replaceTransaction stores the transaction of a log that has the message of a stored event. After a
+// reorg, another transaction can hold the message, and the bridge UI needs its hash to claim.
+func (i *Indexer) replaceTransaction(
+	ctx context.Context,
+	event *relayer.Event,
+	marshalledEvent []byte,
+	raw *types.Log,
+) error {
+	var stored struct {
+		Raw struct {
+			TxHash string `json:"transactionHash"`
+		}
+	}
+
+	if err := json.Unmarshal(event.Data, &stored); err != nil {
+		return errors.Wrap(err, "json.Unmarshal(event.Data)")
+	}
+
+	if stored.Raw.TxHash == raw.TxHash.Hex() {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, i.ethClientTimeout)
+	defer cancel()
+
+	// The chain may have replaced the log since the handler waited for its confirmations.
+	receipt, err := i.srcEthClient.TransactionReceipt(ctx, raw.TxHash)
+	if err != nil {
+		return errors.Wrap(err, "i.srcEthClient.TransactionReceipt")
+	}
+
+	if receipt.BlockHash != raw.BlockHash {
+		return nil
+	}
+
+	return i.eventRepo.ReplaceTransaction(ctx, event.ID, stored.Raw.TxHash, raw.BlockNumber, string(marshalledEvent))
 }
 
 func (i *Indexer) findMessageEvent(ctx context.Context, msgHash string, raw *types.Log) (*relayer.Event, error) {

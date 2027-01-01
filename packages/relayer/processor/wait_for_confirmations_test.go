@@ -15,7 +15,7 @@ import (
 func Test_waitForConfirmations(t *testing.T) {
 	p := newTestProcessor(true)
 
-	err := p.waitForConfirmations(context.TODO(), mock.SucceedTxHash)
+	_, err := p.waitForConfirmations(context.TODO(), mock.SucceedTxHash)
 	assert.Nil(t, err)
 }
 
@@ -38,7 +38,7 @@ func Test_waitForConfirmationsReturnsReceiptErrors(t *testing.T) {
 
 	// ethereum.NotFound and "still waiting" are the two the wait swallows; anything else is a
 	// broken client and has to surface rather than be waited out.
-	err := p.waitForConfirmations(context.Background(), mock.SucceedTxHash)
+	_, err := p.waitForConfirmations(context.Background(), mock.SucceedTxHash)
 
 	assert.ErrorContains(t, err, "connection refused")
 }
@@ -49,7 +49,7 @@ func Test_waitForConfirmationsRespectsItsTimeout(t *testing.T) {
 
 	// The wait is bounded by confTimeoutInSeconds, so a transaction that never gathers its
 	// confirmations gives the queue back its message instead of pinning a worker forever.
-	err := p.waitForConfirmations(context.Background(), mock.NotFoundTxHash)
+	_, err := p.waitForConfirmations(context.Background(), mock.NotFoundTxHash)
 
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
@@ -78,7 +78,7 @@ func Test_waitForConfirmationsReturnsWithoutPolling(t *testing.T) {
 	client := &countingEthClient{}
 	p.srcEthClient = client
 
-	err := p.waitForConfirmations(context.Background(), mock.SucceedTxHash)
+	_, err := p.waitForConfirmations(context.Background(), mock.SucceedTxHash)
 
 	assert.Nil(t, err)
 	assert.Equal(t, 1, client.receiptCalls)
@@ -94,7 +94,7 @@ func Test_waitForConfirmationsDoesNotReturnEarlyWithoutConfirmations(t *testing.
 	// than there are blocks can never be satisfied.
 	p.confirmations = uint64(mock.BlockNum) + 1
 
-	err := p.waitForConfirmations(context.Background(), mock.SucceedTxHash)
+	_, err := p.waitForConfirmations(context.Background(), mock.SucceedTxHash)
 
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
@@ -110,7 +110,7 @@ func Test_waitForConfirmationsReturnsWhenContextIsCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := p.waitForConfirmations(ctx, mock.NotFoundTxHash)
+	_, err := p.waitForConfirmations(ctx, mock.NotFoundTxHash)
 
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, client.receiptCalls)
@@ -132,7 +132,7 @@ func Test_waitForConfirmationsReturnsConfirmedOverACanceledContext(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := p.waitForConfirmations(ctx, mock.SucceedTxHash)
+	_, err := p.waitForConfirmations(ctx, mock.SucceedTxHash)
 
 	assert.Nil(t, err)
 	assert.Equal(t, 1, client.receiptCalls)

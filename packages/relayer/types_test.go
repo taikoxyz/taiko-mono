@@ -183,7 +183,7 @@ func Test_WaitConfirmations(t *testing.T) {
 				defer cancel()
 			}
 
-			err := WaitConfirmations(ctx, tt.confirmer, tt.confs, tt.txHash)
+			_, err := WaitConfirmations(ctx, tt.confirmer, tt.confs, tt.txHash)
 			if tt.wantErr != nil {
 				assert.EqualError(t, err, tt.wantErr.Error())
 			} else {

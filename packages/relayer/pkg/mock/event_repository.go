@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -231,6 +232,25 @@ func (r *EventRepository) UpdateLegacyProcessedHash(ctx context.Context, id int,
 	return nil
 }
 
+func (r *EventRepository) ReplaceTransaction(
+	ctx context.Context,
+	id int,
+	oldTxHash string,
+	emittedBlockID uint64,
+	data string,
+) error {
+	for _, e := range r.events {
+		if e.ID == id && strings.Contains(string(e.Data), oldTxHash) {
+			e.EmittedBlockID = emittedBlockID
+			e.Data = datatypes.JSON(data)
+
+			return nil
+		}
+	}
+
+	return errors.New("the event no longer has the old transaction")
+}
+
 func (r *EventRepository) Delete(
 	ctx context.Context,
 	id int,
@@ -260,15 +280,6 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 	}, nil
 }
 
-func (r *EventRepository) DeleteOrphanedEvents(
-	ctx context.Context,
-	event string,
-	srcChainID, destChainID, emittedBlockID uint64,
-	canonicalHash common.Hash,
-) error {
-	return nil
-}
-
 // FindLatestBlockID get latest block id
 func (r *EventRepository) FindLatestBlockID(
 	ctx context.Context,
@@ -281,4 +292,23 @@ func (r *EventRepository) FindLatestBlockID(
 	}
 
 	return 0, errors.New("invalid")
+}
+
+func (r *EventRepository) FindLatestBlockIDUpTo(
+	ctx context.Context,
+	event string,
+	srcChainID, destChainID, maxBlockID uint64,
+) (uint64, error) {
+	latest, err := r.FindLatestBlockID(ctx, event, srcChainID, destChainID)
+
+	return min(latest, maxBlockID), err
+}
+
+func (r *EventRepository) HasEventInBlock(
+	ctx context.Context,
+	event string,
+	srcChainID, destChainID, emittedBlockID uint64,
+	blockHash common.Hash,
+) (bool, error) {
+	return true, nil
 }

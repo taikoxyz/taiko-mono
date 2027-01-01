@@ -56,6 +56,10 @@ func (c *EthClient) HeaderByNumber(ctx context.Context, number *big.Int) (*types
 		number = LatestBlockNumber
 	}
 
+	if number.Sign() < 0 {
+		return nil, ethereum.NotFound
+	}
+
 	return &types.Header{
 		Number: number,
 	}, nil

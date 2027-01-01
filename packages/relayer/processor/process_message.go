@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"math"
 	"math/big"
@@ -157,9 +158,13 @@ func (p *Processor) processMessage(
 		return false, msgBody.TimesRetried, nil
 	}
 
-	if err := p.waitForConfirmations(ctx, msgBody.Event.Raw.TxHash); err != nil {
+	receipt, err := p.waitForConfirmations(ctx, msgBody.Event.Raw.TxHash)
+	if err != nil {
 		return false, msgBody.TimesRetried, err
 	}
+
+	// A reorg or a recovery can move the transaction to another block after the message was queued.
+	msgBody.Event.Raw.BlockNumber = receipt.BlockNumber.Uint64()
 
 	// check paused status
 	paused, err := p.destBridge.Paused(&bind.CallOpts{
@@ -184,10 +189,14 @@ func (p *Processor) processMessage(
 
 	encodedSignalProof, err := p.generateEncodedSignalProof(ctx, msgBody.Event)
 	if err != nil {
-		return false, msgBody.TimesRetried, err
+		return false, msgBody.TimesRetried, p.checkSourceBlock(ctx, msgBody.Event.Raw.TxHash, receipt, err)
 	}
 
 	_, err = p.sendProcessMessageCall(ctx, msgBody.ID, msgBody.Event, encodedSignalProof)
+	if errors.Is(err, errMessageNotReceived) || revertData(err) == signalNotReceived {
+		err = p.checkSourceBlock(ctx, msgBody.Event.Raw.TxHash, receipt, err)
+	}
+
 	if err != nil {
 		return false, msgBody.TimesRetried, err
 	}
@@ -221,6 +230,26 @@ func (p *Processor) processMessage(
 	}
 
 	return false, msgBody.TimesRetried, nil
+}
+
+// checkSourceBlock returns the error of a claim whose proof failed, and asks for a retry if the source
+// transaction is not known to be in the block that the claim was proven for.
+func (p *Processor) checkSourceBlock(
+	ctx context.Context,
+	txHash common.Hash,
+	proven *types.Receipt,
+	claimErr error,
+) error {
+	ctx, cancel := context.WithTimeout(ctx, p.ethClientTimeout)
+	defer cancel()
+
+	receipt, err := p.srcEthClient.TransactionReceipt(ctx, txHash)
+	if err == nil && receipt.BlockHash == proven.BlockHash && receipt.BlockNumber.Cmp(proven.BlockNumber) == 0 {
+		return claimErr
+	}
+
+	return fmt.Errorf("%w: the source transaction moved from block %d: %w",
+		proof.ErrProofUnavailable, proven.BlockNumber, claimErr)
 }
 
 // generateEncodedSignalProof takes a MessageSent event and calls a

@@ -54,7 +54,7 @@ func (i *Indexer) handleMessageSentEvent(
 
 		defer confCtxCancel()
 
-		if err := relayer.WaitConfirmations(
+		if _, err := relayer.WaitConfirmations(
 			confCtx,
 			i.srcEthClient,
 			i.confirmations,
