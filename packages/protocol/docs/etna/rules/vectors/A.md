@@ -530,13 +530,13 @@ _Reproduce 36a.b with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 
 ## ENC-A-46
 
-| Vector      | Setup                                                                                                                   | Expected                                                                                               |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| 46.a accept | the data is the 3 bytes `0x616263`                                                                                      | `signedMessage` = `0xc168262281c10d4285a4aecba18107ae7f43f8c07d15d2875d5f2acf1ed3d076e6d33e5bd34fcfb4` |
-| 46.b reject | the message is `keccak256(data)` followed by 8 zero bytes, or by the first 8 bytes of `keccak256(keccak256(data))`      | violates ENC-A-46                                                                                      |
-| 46.c reject | the prefix bytes are left out, or are encoded as 32-byte words                                                          | violates ENC-A-46 ("one byte each")                                                                    |
-| 46.d reject | the last 8 bytes of the second hash are used instead of the first 8                                                     | violates ENC-A-46 (`[0:8]`)                                                                            |
-| 46.e reject | a consensus key signs a message derived from other data than a vote's or proposal's sign bytes or a registration's data | violates ENC-A-46 ("and nothing else")                                                                 |
+| Vector      | Setup                                                                                                              | Expected                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| 46.a accept | the data is the 3 bytes `0x616263`                                                                                 | `signedMessage` = `0xc168262281c10d4285a4aecba18107ae7f43f8c07d15d2875d5f2acf1ed3d076e6d33e5bd34fcfb4` |
+| 46.b reject | the message is `keccak256(data)` followed by 8 zero bytes, or by the first 8 bytes of `keccak256(keccak256(data))` | violates ENC-A-46                                                                                      |
+| 46.c reject | the prefix bytes are left out, or are encoded as 32-byte words                                                     | violates ENC-A-46 ("one byte each")                                                                    |
+| 46.d reject | the last 8 bytes of the second hash are used instead of the first 8                                                | violates ENC-A-46 (`[0:8]`)                                                                            |
+| 46.e reject | a consensus key signs a message derived from other data than the four kinds that ENC-A-46 names                    | violates ENC-A-46 ("and nothing else")                                                                 |
 
 ## ENC-A-47
 
@@ -586,6 +586,7 @@ _Reproduce 36a.b with Foundry's `cast`: `cast keccak $(cast abi-encode 'f(bytes3
 | 50.d reject | `HASCLAIM` is asked for another verifier than `LEANSPHINCS_VERIFIER`                                       | violates ENC-A-50                                                       |
 | 50.e reject | `slashDoubleSign` requires a proven message for only one of the two votes                                  | violates ENC-A-50                                                       |
 | 50.f accept | the two claims of a `slashDoubleSign` call are proven by the third and the first frame of the transaction  | both messages are proven: the order of the proof frames does not matter |
+| 50.g accept | `register` is called in an EIP-1559 transaction                                                            | `HASCLAIM` halts, and `register` reverts                                |
 
 ## ENC-A-52
 
