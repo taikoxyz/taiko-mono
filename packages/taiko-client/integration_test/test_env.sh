@@ -21,7 +21,7 @@ export TEST_ACCOUNT_PRIVATE_KEY=0x7c852118294e51e653712a81e05800f419141751be58f6
 export TREASURY=0x1670010000000000000000000000000000010001
 export VERBOSITY=${VERBOSITY-3}
 
-# Print the environment variables.
+# Write the variables to .env, which internal/testutils/env.go loads.
 echo "RUN_TESTS=true
 L1_HTTP=$L1_HTTP
 L1_WS=$L1_WS

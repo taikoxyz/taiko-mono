@@ -175,14 +175,12 @@ func InitFromConfig(
 }
 
 // Start starts the main loop of the L2 block prover.
-func (p *Prover) Start() error {
+func (p *Prover) Start() {
 	// Keep proposal iteration separate from the main event loop so a stuck
 	// iterator does not block proof request processing.
 	p.wg.Add(2)
 	go p.proveLoop()
 	go p.eventLoop()
-
-	return nil
 }
 
 // proveLoop starts the proving trigger loop of Taiko prover.

@@ -440,8 +440,7 @@ func (s *ClientTestSuite) insertBaseShastaBlock(
 	txListBytes, err := rlp.EncodeToBytes(types.Transactions{anchorTx})
 	s.Nil(err)
 
-	mixHash, err := encoding.CalculateShastaMixHash(parent.Difficulty, blockID)
-	s.Nil(err)
+	mixHash := encoding.CalculateShastaMixHash(parent.Difficulty, blockID)
 
 	extraData, err := encoding.EncodeShastaExtraData(proposed.BasefeeSharingPctg, proposed.Id)
 	s.Nil(err)

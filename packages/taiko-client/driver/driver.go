@@ -179,7 +179,7 @@ func (d *Driver) InitFromConfig(ctx context.Context, cfg *Config) (err error) {
 }
 
 // Start starts the driver instance.
-func (d *Driver) Start() error {
+func (d *Driver) Start() {
 	go d.eventLoop()
 	go d.reportProtocolStatusLoop()
 	go d.exchangeTransitionConfigLoop()
@@ -229,8 +229,6 @@ func (d *Driver) Start() error {
 	}
 
 	go d.cacheLookaheadLoop()
-
-	return nil
 }
 
 // Close closes the driver instance.

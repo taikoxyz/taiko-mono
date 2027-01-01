@@ -18,7 +18,6 @@ var (
 	txmgrCategory    = "TX_MANAGER"
 )
 
-// Required flags used by all client software.
 var (
 	L1WSEndpoint = &cli.StringFlag{
 		Name: "l1.ws",
@@ -89,7 +88,6 @@ var (
 		EnvVars:  []string{"TAIKO_ANCHOR"},
 	}
 
-	// Optional flags used by all client software.
 	// Logging
 	Verbosity = &cli.IntFlag{
 		Name:     "verbosity",
@@ -135,14 +133,14 @@ var (
 	}
 	BackOffRetryInterval = &cli.DurationFlag{
 		Name:     "backoff.retryInterval",
-		Usage:    "Retry interval in seconds when there is an error",
+		Usage:    "Retry interval when there is an error, for example 12s",
 		Category: commonCategory,
 		Value:    backoff.DefaultMaxInterval,
 		EnvVars:  []string{"BACKOFF_RETRY_INTERVAL"},
 	}
 	RPCTimeout = &cli.DurationFlag{
 		Name:     "rpc.timeout",
-		Usage:    "Timeout in seconds for RPC calls",
+		Usage:    "Timeout for RPC calls, for example 12s",
 		Category: commonCategory,
 		Value:    12 * time.Second,
 		EnvVars:  []string{"RPC_TIMEOUT"},
@@ -156,7 +154,6 @@ var (
 	}
 )
 
-// CommonFlags All common flags.
 var CommonFlags = []cli.Flag{
 	// Required
 	InboxAddress,
@@ -176,20 +173,8 @@ var CommonFlags = []cli.Flag{
 	TaikoDevnetUnzenTime,
 }
 
-// MergeFlags merges the given flag slices.
-func MergeFlags(groups ...[]cli.Flag) []cli.Flag {
-	var merged []cli.Flag
-	for _, group := range groups {
-		merged = append(merged, group...)
-	}
-	return merged
-}
-
-// CheckWSEndpointsRequired returns an error if either the L1 or L2 WS endpoint
-// flag is empty. The cli library no longer marks --l1.ws / --l2.ws as Required
-// (the driver can fall back to HTTP polling), so components that need WS — the
-// proposer and prover — enforce it here. component names the caller for the
-// error message (e.g. "proposer").
+// CheckWSEndpointsRequired rejects an empty --l1.ws or --l2.ws for the proposer and prover: only the driver can
+// fall back to HTTP polling. component names the caller in the error.
 func CheckWSEndpointsRequired(c *cli.Context, component string) error {
 	if c.String(L1WSEndpoint.Name) == "" {
 		return fmt.Errorf("flag --%s is required for the %s", L1WSEndpoint.Name, component)

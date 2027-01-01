@@ -82,8 +82,7 @@ type RaikoProofData struct {
 }
 
 // raikoHTTPClient is the shared resty client used for all raiko HTTP requests.
-// Each request carries its own deadline via the per-call context, matching the
-// previous net/http behavior.
+// Each request carries its own deadline via the per-call context.
 var raikoHTTPClient = resty.New()
 
 // requestRaiko sends an HTTP request to a raiko endpoint with the shared resty

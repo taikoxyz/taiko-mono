@@ -7,7 +7,9 @@ import (
 	"math/big"
 
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
 
@@ -65,7 +67,7 @@ func (s *Sender) SendBatchProof(ctx context.Context, buildTx TxBuilder, batchPro
 			"Failed to submit aggregated proposal proofs",
 			"txHash", receipt.TxHash,
 			"isPrivateMempool", isPrivate,
-			"error", encoding.TryParsingCustomErrorFromReceipt(ctx, s.rpc.L1, txMgr.From(), receipt),
+			"error", s.revertReason(ctx, txMgr.From(), receipt),
 		)
 		metrics.ProverSubmissionRevertedCounter.Add(1)
 		return ErrUnretryableSubmission
@@ -80,6 +82,34 @@ func (s *Sender) SendBatchProof(ctx context.Context, buildTx TxBuilder, batchPro
 	metrics.ProverSubmissionAcceptedCounter.Add(float64(len(batchProof.BatchIDs)))
 
 	return nil
+}
+
+// revertReason replays the reverted transaction on the parent block to get its custom error.
+func (s *Sender) revertReason(ctx context.Context, from common.Address, receipt *types.Receipt) error {
+	header, err := s.rpc.L1.HeaderByHash(ctx, receipt.BlockHash)
+	if err != nil {
+		return err
+	}
+
+	tx, _, err := s.rpc.L1.TransactionByHash(ctx, receipt.TxHash)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.rpc.L1.CallContractAtHash(ctx, ethereum.CallMsg{
+		From:          from,
+		To:            tx.To(),
+		Gas:           tx.Gas(),
+		GasFeeCap:     tx.GasFeeCap(),
+		GasTipCap:     tx.GasTipCap(),
+		Value:         tx.Value(),
+		Data:          tx.Data(),
+		AccessList:    tx.AccessList(),
+		BlobGasFeeCap: tx.BlobGasFeeCap(),
+		BlobHashes:    tx.BlobHashes(),
+	}, header.ParentHash)
+
+	return encoding.TryParsingCustomError(err)
 }
 
 // ValidateProof checks if the proof's corresponding L1 block is still in the canonical chain and if the

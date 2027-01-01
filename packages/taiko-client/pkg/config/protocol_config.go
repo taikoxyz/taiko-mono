@@ -48,10 +48,6 @@ func (c *InboxProtocolConfigs) LivenessBond() *big.Int {
 
 // MaxProposals implements the ProtocolConfigs interface.
 func (c *InboxProtocolConfigs) MaxProposals() uint64 {
-	if c.configs.RingBufferSize == nil || c.configs.RingBufferSize.Cmp(common.Big0) <= 0 {
-		return 0
-	}
-
 	return new(big.Int).Sub(c.configs.RingBufferSize, common.Big1).Uint64()
 }
 

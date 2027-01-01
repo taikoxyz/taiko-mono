@@ -39,10 +39,9 @@ func enabledProofTypes(forceSGXProof bool) []producer.ProofType {
 	return []producer.ProofType{producer.ProofTypeZKR0, producer.ProofTypeZKSP1}
 }
 
-// initProofSubmitter initializes the proof submitter from the non-zero verifier addresses set in protocol.
+// initProofSubmitter initializes the proof submitter, with a proof buffer and a cache for each enabled proof type.
 func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.ProveBatchesTxBuilder) error {
 	var (
-		// All activated proof types in protocol.
 		proofTypes = enabledProofTypes(p.cfg.ForceSGXProof)
 		err        error
 	)

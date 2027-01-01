@@ -610,10 +610,7 @@ func assembleShastaBlockPlan(
 		blockInfo     = sourcePayload.BlockPayloads[blockIndex]
 		anchorBlockID = new(big.Int).SetUint64(blockInfo.AnchorBlockNumber)
 	)
-	mixHash, err := encoding.CalculateShastaMixHash(parent.Difficulty, blockID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to calculate mix hash: %w", err)
-	}
+	mixHash := encoding.CalculateShastaMixHash(parent.Difficulty, blockID)
 
 	// Encode extraData with basefeeSharingPctg and proposal ID.
 	extraData, err := encoding.EncodeShastaExtraData(meta.GetEventData().BasefeeSharingPctg, meta.GetEventData().Id)

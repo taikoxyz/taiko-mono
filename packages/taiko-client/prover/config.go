@@ -64,8 +64,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, fmt.Errorf("invalid L1 prover private key: %w", err)
 	}
 
-	// Enforce WS endpoints after the private-key validation, so existing
-	// error-precedence assertions in tests stay intact.
 	if err := flags.CheckWSEndpointsRequired(c, "prover"); err != nil {
 		return nil, err
 	}
@@ -87,8 +85,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		}
 	}
 
-	// The Raiko endpoint is a required CLI flag. Keep explicit validation here for
-	// callers that construct a CLI context without the application's flag validation.
+	// Required accepts an empty value such as RAIKO_HOST="", so check it here.
 	raikoHostEndpoint := strings.TrimSpace(c.String(flags.RaikoHostEndpoint.Name))
 	if len(raikoHostEndpoint) == 0 {
 		return nil, fmt.Errorf("--%s is required", flags.RaikoHostEndpoint.Name)

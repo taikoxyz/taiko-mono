@@ -18,8 +18,6 @@ type TaikoProposalMetadataShasta struct {
 	timestamp uint64
 }
 
-// NewTaikoProposalMetadataShasta creates a new instance of TaikoProposalMetadataShasta
-// from the ShastaTaikoInbox.Proposed event.
 func NewTaikoProposalMetadataShasta(
 	e *shastaBindings.ShastaInboxClientProposed,
 	timestamp uint64,
@@ -60,7 +58,6 @@ func (m *TaikoProposalMetadataShasta) GetTxHash() common.Hash {
 	return m.Raw.TxHash
 }
 
-// GetProposer returns the proposer of this proposal.
 func (m *TaikoProposalMetadataShasta) GetProposer() common.Address {
 	return m.Proposer
 }
@@ -74,37 +71,26 @@ func (m *TaikoProposalMetadataShasta) GetLog() *types.Log {
 	return &m.Raw
 }
 
-// GetBlobHashes returns blob hashes in this proposal.
 func (m *TaikoProposalMetadataShasta) GetBlobHashes(idx int) []common.Hash {
 	var blobHashes []common.Hash
-	if len(m.Sources) <= idx {
-		return blobHashes
-	}
 	for _, hash := range m.Sources[idx].BlobSlice.BlobHashes {
 		blobHashes = append(blobHashes, hash)
 	}
 	return blobHashes
 }
 
-// GetBlobTimestamp returns the timestamp of the blob slice in this proposal.
 func (m *TaikoProposalMetadataShasta) GetBlobTimestamp(idx int) uint64 {
-	if len(m.Sources) <= idx {
-		return 0
-	}
 	return m.Sources[idx].BlobSlice.Timestamp.Uint64()
 }
 
-// GetProposalID returns proposal ID.
 func (m *TaikoProposalMetadataShasta) GetProposalID() *big.Int {
 	return m.Id
 }
 
-// GetEventData returns the underlying event data.
 func (m *TaikoProposalMetadataShasta) GetEventData() *shastaBindings.ShastaInboxClientProposed {
 	return m.ShastaInboxClientProposed
 }
 
-// GetTimestamp returns the timestamp of the proposal.
 func (m *TaikoProposalMetadataShasta) GetTimestamp() uint64 {
 	return m.timestamp
 }

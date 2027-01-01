@@ -167,13 +167,10 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 		epoch = slot / s.rpc.L1Beacon.SlotsPerEpoch
 	}
 
-	mixHash, err := encoding.CalculateShastaMixHash(
+	mixHash := encoding.CalculateShastaMixHash(
 		parent.Difficulty(),
 		new(big.Int).SetUint64(reqBody.ExecutableData.Number),
 	)
-	if err != nil {
-		return s.returnError(c, http.StatusBadRequest, err)
-	}
 
 	baseFee, overflow := uint256.FromBig(new(big.Int).SetUint64(reqBody.ExecutableData.BaseFeePerGas))
 	if overflow {

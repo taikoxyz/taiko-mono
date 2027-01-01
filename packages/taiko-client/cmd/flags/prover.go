@@ -1,6 +1,7 @@
 package flags
 
 import (
+	"slices"
 	"time"
 
 	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
@@ -35,7 +36,7 @@ var (
 	}
 	RaikoRequestTimeout = &cli.DurationFlag{
 		Name:     "raiko.requestTimeout",
-		Usage:    "Timeout in minutes for raiko request",
+		Usage:    "Timeout for raiko requests, for example 10m",
 		Category: commonCategory,
 		Value:    10 * time.Minute,
 		EnvVars:  []string{"RAIKO_REQUEST_TIMEOUT"},
@@ -120,7 +121,6 @@ var (
 		Category: proverCategory,
 		EnvVars:  []string{"PROVER_SGX_RETH_COMPANION_PROOF"},
 	}
-	// Special flags for testing.
 	Dummy = &cli.BoolFlag{
 		Name:     "prover.dummy",
 		Usage:    "Produce dummy proofs, testing purposes only",
@@ -142,23 +142,21 @@ var (
 		Category: proverCategory,
 		EnvVars:  []string{"PROVER_LOCAL_PROPOSER_ADDRESSES"},
 	}
-	// Confirmations specific flag
 	BlockConfirmations = &cli.Uint64Flag{
 		Name:     "prover.blockConfirmations",
-		Usage:    "Confirmations to the latest L1 block before submitting a proof for a L2 block",
+		Usage:    "L1 confirmations to wait for before handling a Proposed event",
 		Value:    6,
 		Category: proverCategory,
 		EnvVars:  []string{"PROVER_BLOCK_CONFIRMATIONS"},
 	}
 	ForceBatchProvingInterval = &cli.DurationFlag{
 		Name: "prover.forceBatchProvingInterval",
-		Usage: "Time interval to prove proposals even if the number of pending proofs does not exceed prover.batchSize, " +
+		Usage: "Time interval to prove proposals even if fewer than --prover.zkvm.batchSize proofs are pending, " +
 			"this flag only works for proposal proof aggregation",
 		Category: proverCategory,
 		Value:    30 * time.Minute,
 		EnvVars:  []string{"PROVER_FORCE_BATCH_PROVING_INTERVAL"},
 	}
-	// Batch proof related flag
 	ZKVMBatchSize = &cli.Uint64Flag{
 		Name: "prover.zkvm.batchSize",
 		Usage: "The size of batch ZKVM proof, when it arrives, submit a batch of proofs immediately, " +
@@ -169,8 +167,7 @@ var (
 	}
 )
 
-// ProverFlags All prover flags.
-var ProverFlags = MergeFlags(CommonFlags, []cli.Flag{
+var ProverFlags = slices.Concat(CommonFlags, []cli.Flag{
 	L1BeaconEndpoint,
 	L2WSEndpoint,
 	L2AuthEndpoint,

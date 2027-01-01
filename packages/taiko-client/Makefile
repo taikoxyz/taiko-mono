@@ -20,8 +20,7 @@ lint:
 	&& PATH="$(GO_BIN):$$PATH" $(GO_BIN)/golangci-lint run --timeout 10m
 
 test:
-	@PACKAGE=${PACKAGE} \
-	L2_NODE=$${L2_NODE:-l2_geth} \
+	@L2_NODE=$${L2_NODE:-l2_geth} \
 	RUN_TESTS=true \
 		./integration_test/entrypoint.sh
 
@@ -30,8 +29,7 @@ dev_net:
 		./integration_test/entrypoint.sh
 
 gen_bindings:
-	@TAIKO_GETH_DIR=${TAIKO_GETH_DIR} \
-		./scripts/gen_bindings.sh
+	@./scripts/gen_bindings.sh
 
 .PHONY: build \
 				clean \

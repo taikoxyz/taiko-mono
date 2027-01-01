@@ -123,10 +123,9 @@ func NewProofSubmitter(
 	}
 
 	// Wire the raiko2 control-plane client (ClearBacklog/StatusClean) when a
-	// RISC0 producer is configured. This is a compile-time capability check, not a
-	// probe of the remote host. When the Raiko host predates raiko2 #93, the
-	// control-plane calls return 404 and the machine degrades by design (see
-	// canResumeRisc0).
+	// RISC0 producer is configured. This checks the producer type, not the remote
+	// host: a host without the control-plane routes answers 404 and the machine
+	// degrades by design (see canResumeRisc0).
 	if risc0Backlog, ok := zkvmProofProducer.(proofProducer.Risc0BacklogController); ok {
 		proofSubmitter.risc0Backlog = risc0Backlog
 	}

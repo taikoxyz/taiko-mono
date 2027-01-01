@@ -77,8 +77,7 @@ func (s *EventSyncerTestSuite) TestEventSyncRobustness() {
 	// Reset the L2 chain.
 	s.SetHead(common.Big1)
 
-	mixHash, err := encoding.CalculateShastaMixHash(parent.Difficulty, block.Number())
-	s.Nil(err)
+	mixHash := encoding.CalculateShastaMixHash(parent.Difficulty, block.Number())
 
 	attributes := &engine.PayloadAttributes{
 		Timestamp:             block.Time(),

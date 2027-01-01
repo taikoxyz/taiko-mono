@@ -9,12 +9,9 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/manifest"
 )
 
-// TestComputeTimestampLowerBoundShastaForkFloor is the standalone regression test for audit finding
-// D2: the derivation timestamp lower bound must include the Shasta fork-time floor so the Go driver
-// agrees with the derivation spec and the Rust driver / raiko2 / gaiko2 provers at a non-genesis
-// fork activation. ComputeTimestampLowerBound is a pure function, so this test needs no live devnet
-// and runs in isolation (unlike the DerivationSourceFetcherTestSuite methods, whose SetupTest dials
-// a live L1/L2 devnet).
+// TestComputeTimestampLowerBoundShastaForkFloor checks that the lower bound includes the Shasta
+// fork-time floor, as the derivation spec, the Rust driver and the provers do. The function is pure,
+// so the test stays outside DerivationSourceFetcherTestSuite, which needs a live devnet.
 func TestComputeTimestampLowerBoundShastaForkFloor(t *testing.T) {
 	// Hoodi activates Shasta at a non-genesis timestamp T.
 	chainID := params.TaikoHoodiNetworkID
@@ -34,7 +31,7 @@ func TestComputeTimestampLowerBoundShastaForkFloor(t *testing.T) {
 
 	lowerBound := ComputeTimestampLowerBound(parentTimestamp, proposalTimestamp, chainID)
 
-	// The fork-time floor raises the bound to exactly T (not T-1, the buggy pre-fix result).
+	// The fork-time floor raises the bound to exactly T, not to parent+1 == T-1.
 	require.Equal(t, forkTime, lowerBound)
 	require.NotEqual(t, parentTimestamp+1, lowerBound)
 

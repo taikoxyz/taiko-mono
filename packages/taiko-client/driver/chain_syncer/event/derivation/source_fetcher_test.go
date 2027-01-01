@@ -118,7 +118,7 @@ func (s *DerivationSourceFetcherTestSuite) TestManifestBlockLimitUsesProposalTim
 
 func (s *DerivationSourceFetcherTestSuite) TestExtractVersionAndSize() {
 	version := uint32(1)
-	size := uint64(1024) // Use a reasonable test size since ProposalMaxBytes was removed
+	size := uint64(1024)
 	sourceManifestBytes := testutils.RandomBytes(int(size))
 
 	versionBytes := make([]byte, 32)
@@ -376,9 +376,8 @@ func (s *DerivationSourceFetcherTestSuite) TestValidateGasLimit() {
 	parentGasLimit := uint64(30_000_000)
 	parentBlockNumber := big.NewInt(1001) // After fork
 
-	// When parent block is after Shasta fork, AnchorV4GasLimit is subtracted
-	// Based on the log output, we can see the effective parent gas limit is 29,000,000 (0x1ba8140)
-	effectiveParentGasLimit := uint64(29_000_000) // This is what actually gets used
+	// After the Shasta fork the anchor gas limit (1,000,000) is subtracted from the parent gas limit.
+	effectiveParentGasLimit := uint64(29_000_000)
 
 	// Calculate expected bounds (0.001% change = 10 millionths) based on effective parent gas limit
 	expectedLowerBound := max(

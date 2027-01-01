@@ -1,6 +1,8 @@
 package flags
 
 import (
+	"slices"
+
 	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 	"github.com/urfave/cli/v2"
 )
@@ -63,8 +65,7 @@ var (
 	}
 )
 
-// ProposerFlags All proposer flags.
-var ProposerFlags = MergeFlags(CommonFlags, []cli.Flag{
+var ProposerFlags = slices.Concat(CommonFlags, []cli.Flag{
 	L2AuthEndpoint,
 	L2WSEndpoint,
 	JWTSecret,

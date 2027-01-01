@@ -6,6 +6,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
@@ -25,11 +26,6 @@ var (
 	SubProofsShastaComponentsArrayType, _ = abi.NewType("tuple[]", "ComposeVerifier.SubProof", SubProofShastaComponents)
 	SubProofsShastaComponentsArrayArgs    = abi.Arguments{
 		{Name: "ComposeVerifier.SubProof[]", Type: SubProofsShastaComponentsArrayType},
-	}
-	uint256Type, _         = abi.NewType("uint256", "", nil)
-	ShastaMixHashInputArgs = abi.Arguments{
-		{Name: "parent.metadata.difficulty", Type: uint256Type},
-		{Name: "block.number", Type: uint256Type},
 	}
 )
 
@@ -77,13 +73,8 @@ func EncodeBatchesSubProofs(subProofs []SubProofShasta) ([]byte, error) {
 }
 
 // CalculateShastaMixHash calculates the mix hash for the given block.
-func CalculateShastaMixHash(parentDifficulty *big.Int, blockNum *big.Int) ([]byte, error) {
-	packed, err := ShastaMixHashInputArgs.Pack(parentDifficulty, blockNum)
-	if err != nil {
-		return nil, fmt.Errorf("failed to abi.encode block mix hash, %w", err)
-	}
-
-	return crypto.Keccak256(packed), nil
+func CalculateShastaMixHash(parentDifficulty *big.Int, blockNum *big.Int) []byte {
+	return crypto.Keccak256(common.BigToHash(parentDifficulty).Bytes(), common.BigToHash(blockNum).Bytes())
 }
 
 // EncodeShastaExtraData encodes basefeeSharingPctg and proposal ID into extraData.

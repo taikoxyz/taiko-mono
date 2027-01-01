@@ -413,7 +413,7 @@ func (s *ProposerTestSuite) TestProposeMultiBlobsInOneBatch() {
 }
 
 func (s *ProposerTestSuite) TestStartClose() {
-	s.Nil(s.p.Start())
+	s.p.Start()
 	s.cancel()
 	s.NotPanics(func() { s.p.Close(s.p.ctx) })
 }

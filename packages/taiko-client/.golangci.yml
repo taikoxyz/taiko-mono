@@ -37,9 +37,6 @@ linters:
       - std-error-handling
     paths:
       - bindings
-      - third_party$
-      - builtin$
-      - examples$
 formatters:
   enable:
     - gofmt
@@ -54,6 +51,3 @@ formatters:
     generated: lax
     paths:
       - bindings
-      - third_party$
-      - builtin$
-      - examples$

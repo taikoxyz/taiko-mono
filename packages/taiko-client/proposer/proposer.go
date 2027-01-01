@@ -126,10 +126,9 @@ func (p *Proposer) InitFromConfig(
 }
 
 // Start starts the proposer's main loop.
-func (p *Proposer) Start() error {
+func (p *Proposer) Start() {
 	p.wg.Add(1)
 	go p.eventLoop()
-	return nil
 }
 
 // eventLoop starts the main loop of Taiko proposer.

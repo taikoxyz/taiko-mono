@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -229,7 +230,7 @@ func (s *DriverTestSuite) TestNewConfigFromCliContextPreconfServerRequiresJWTSec
 
 func (s *DriverTestSuite) SetupApp() *cli.App {
 	app := cli.NewApp()
-	app.Flags = flags.MergeFlags([]cli.Flag{
+	app.Flags = slices.Concat([]cli.Flag{
 		&cli.StringFlag{Name: flags.L1WSEndpoint.Name},
 		&cli.StringFlag{Name: flags.L1BeaconEndpoint.Name},
 		&cli.StringFlag{Name: flags.L2WSEndpoint.Name},

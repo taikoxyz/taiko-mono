@@ -1,6 +1,8 @@
 package flags
 
 import (
+	"slices"
+
 	p2pFlags "github.com/ethereum-optimism/optimism/op-node/flags"
 	"github.com/urfave/cli/v2"
 )
@@ -21,7 +23,6 @@ var (
 		Category: driverCategory,
 		EnvVars:  []string{"P2P_CHECK_POINT_SYNC_URL"},
 	}
-	// blob server endpoint
 	BlobServerEndpoint = &cli.StringFlag{
 		Name: "blob.server",
 		Usage: "Blob storage server to fall back to when the L1 beacon node cannot serve a blob, " +
@@ -29,7 +30,6 @@ var (
 		Category: driverCategory,
 		EnvVars:  []string{"BLOB_SERVER"},
 	}
-	// preconfirmation block server
 	PreconfBlockServerPort = &cli.Uint64Flag{
 		Name:     "preconfirmation.serverPort",
 		Usage:    "HTTP port of the preconfirmation block server, 0 means disabled",
@@ -58,8 +58,7 @@ var (
 	}
 )
 
-// DriverFlags All driver flags.
-var DriverFlags = MergeFlags(CommonFlags, []cli.Flag{
+var DriverFlags = slices.Concat(CommonFlags, []cli.Flag{
 	L1BeaconEndpoint,
 	L2WSEndpoint,
 	L2HTTPEndpoint,

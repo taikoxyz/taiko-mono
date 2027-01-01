@@ -63,8 +63,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		)
 	}
 
-	// Enforce WS endpoints after the format validations above, so existing
-	// error-precedence assertions in tests stay intact.
 	if err := flags.CheckWSEndpointsRequired(c, "proposer"); err != nil {
 		return nil, err
 	}
