@@ -73,6 +73,9 @@ updates:
     directories:
       - "/packages/taiko-client-rs"
       - "/packages/ejector"
+    # Update only versions that Cargo.toml already allows. A bump that needs a Cargo.toml change
+    # usually breaks the API, so make it by hand. This also applies to security updates.
+    versioning-strategy: lockfile-only
     schedule:
       interval: "monthly"
       day: "saturday"
