@@ -43,19 +43,22 @@ func (i *Indexer) setInitialIndexingBlockByMode(
 }
 
 // latestCanonicalBlock returns the newest indexed block that the source chain still holds,
-// or 0 if there is none. It deletes the events of each replaced block that it finds on the
-// way. An Etna recovery can take the chain back by thousands of blocks, so the head can be
-// below the newest indexed block. The events above the head stay, because a node that is
-// only behind looks the same.
+// or 0 if there is none. An Etna recovery can take the chain back by thousands of blocks, so
+// the head can be below the newest indexed block.
 func (i *Indexer) latestCanonicalBlock(chainID uint64) (uint64, error) {
 	head, err := i.sourceHeader(nil)
 	if err != nil {
 		return 0, err
 	}
 
-	for {
+	newest, err := i.eventRepo.FindLatestBlockID(i.ctx, i.eventName, chainID, i.destChainId.Uint64())
+	if err != nil {
+		return 0, errors.Wrap(err, "eventRepo.FindLatestBlockID")
+	}
+
+	for maxBlockID := head.Number.Uint64(); ; {
 		latest, err := i.eventRepo.FindLatestBlockIDUpTo(
-			i.ctx, i.eventName, chainID, i.destChainId.Uint64(), head.Number.Uint64(),
+			i.ctx, i.eventName, chainID, i.destChainId.Uint64(), maxBlockID,
 		)
 		if err != nil {
 			return 0, errors.Wrap(err, "eventRepo.FindLatestBlockIDUpTo")
@@ -76,18 +79,30 @@ func (i *Indexer) latestCanonicalBlock(chainID uint64) (uint64, error) {
 			return 0, errors.Errorf("unexpected header %d for indexed block %d", header.Number, latest)
 		}
 
-		deleted, err := i.eventRepo.DeleteOrphanedEvents(
+		// Only the newest block is cleaned up. The node may be behind or on a short fork, and
+		// then the events of the other blocks are still valid.
+		if latest == newest {
+			if err := i.eventRepo.DeleteOrphanedEvents(
+				i.ctx, i.eventName, chainID, i.destChainId.Uint64(), latest, header.Hash(),
+			); err != nil {
+				return 0, errors.Wrap(err, "eventRepo.DeleteOrphanedEvents")
+			}
+		}
+
+		canonical, err := i.eventRepo.HasEventInBlock(
 			i.ctx, i.eventName, chainID, i.destChainId.Uint64(), latest, header.Hash(),
 		)
 		if err != nil {
-			return 0, errors.Wrap(err, "eventRepo.DeleteOrphanedEvents")
+			return 0, errors.Wrap(err, "eventRepo.HasEventInBlock")
 		}
 
-		if deleted == 0 {
+		if canonical {
 			return latest, nil
 		}
 
-		slog.Warn("deleted events of a replaced block", "chainID", chainID, "block", latest, "events", deleted)
+		slog.Warn("the source chain replaced an indexed block", "chainID", chainID, "block", latest)
+
+		maxBlockID = latest - 1
 	}
 }
 
@@ -101,8 +116,8 @@ func (i *Indexer) sourceHeader(number *big.Int) (*types.Header, error) {
 		return nil, errors.Wrap(err, "srcEthClient.HeaderByNumber")
 	}
 
-	if header == nil || header.Number == nil {
-		return nil, errors.Errorf("missing header for block %v", number)
+	if header == nil || header.Number == nil || !header.Number.IsUint64() {
+		return nil, errors.Errorf("missing or invalid header for block %v", number)
 	}
 
 	return header, nil

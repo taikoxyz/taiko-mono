@@ -79,6 +79,13 @@ func (i *Indexer) saveEventToDB(
 		// otherwise, we can use the existing event ID for the body.
 		id = existingEvent.ID
 
+		// After a reorg or a recovery, another block can hold the same message.
+		if existingEvent.EmittedBlockID != raw.BlockNumber || storedBlockHash(existingEvent) != raw.BlockHash {
+			if err := i.eventRepo.UpdateEmittedBlock(ctx, id, raw.BlockNumber, string(marshalledEvent)); err != nil {
+				return 0, errors.Wrap(err, "i.eventRepo.UpdateEmittedBlock")
+			}
+		}
+
 		// if indexing message sent event, we want to check if we need to
 		// update status.
 		if i.eventName == relayer.EventNameMessageSent {
@@ -100,6 +107,19 @@ func (i *Indexer) saveEventToDB(
 	}
 
 	return id, nil
+}
+
+// storedBlockHash returns the block hash that an event was stored with, or the zero hash.
+func storedBlockHash(event *relayer.Event) common.Hash {
+	var saved struct {
+		Raw struct{ BlockHash common.Hash }
+	}
+
+	if err := json.Unmarshal(event.Data, &saved); err != nil {
+		return common.Hash{}
+	}
+
+	return saved.Raw.BlockHash
 }
 
 func (i *Indexer) findMessageEvent(ctx context.Context, msgHash string, raw *types.Log) (*relayer.Event, error) {

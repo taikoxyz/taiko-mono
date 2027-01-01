@@ -164,7 +164,7 @@ type EventRepository interface {
 		event string,
 		srcChainID, destChainID, emittedBlockID uint64,
 		canonicalHash common.Hash,
-	) (int, error)
+	) error
 	FindLatestBlockID(
 		ctx context.Context,
 		event string,
@@ -176,4 +176,11 @@ type EventRepository interface {
 		event string,
 		srcChainID, destChainID, maxBlockID uint64,
 	) (uint64, error)
+	HasEventInBlock(
+		ctx context.Context,
+		event string,
+		srcChainID, destChainID, emittedBlockID uint64,
+		blockHash common.Hash,
+	) (bool, error)
+	UpdateEmittedBlock(ctx context.Context, id int, emittedBlockID uint64, data string) error
 }

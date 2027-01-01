@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -686,20 +687,9 @@ func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {
 		save(processed, 1, 2, height, 0, relayer.ZeroHash),
 	}
 
-	for _, tt := range []struct{ upTo, want uint64 }{
-		{height + 2, height + 1}, {height + 1, height + 1}, {height, height}, {height - 1, height - 1}, {height - 2, 0},
-	} {
-		latest, err := r.FindLatestBlockIDUpTo(t.Context(), processed, 1, 2, tt.upTo)
-		require.NoError(t, err)
-		require.Equal(t, tt.want, latest, "up to %d", tt.upTo)
-	}
-
-	checkReplay := func(want int) {
+	checkReplay := func() {
 		t.Helper()
-
-		deleted, err := r.DeleteOrphanedEvents(t.Context(), processed, 1, 2, height, canonical)
-		require.NoError(t, err)
-		require.Equal(t, want, deleted)
+		require.NoError(t, r.DeleteOrphanedEvents(t.Context(), processed, 1, 2, height, canonical))
 
 		var ids []int
 
@@ -707,7 +697,65 @@ func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {
 		require.Equal(t, keep, ids)
 	}
 
-	checkReplay(0)
+	checkReplay()
 	save(processed, 1, 2, height, 0, orphan)
-	checkReplay(1)
+	checkReplay()
+}
+
+func TestIntegration_Event_EmittedBlock(t *testing.T) {
+	db, closeDB, err := testMysql(t)
+	require.NoError(t, err)
+	defer closeDB()
+
+	r, err := NewEventRepository(db)
+	require.NoError(t, err)
+
+	sent := relayer.EventNameMessageSent
+
+	canonical := common.HexToHash("0xab")
+	data := func(hash string) string { return fmt.Sprintf(`{"Raw":{"blockHash":"%s"}}`, hash) }
+	save := func(dest int64, emitted uint64, data string) int {
+		t.Helper()
+
+		row, err := r.Save(t.Context(), &relayer.SaveEventOpts{
+			Name: sent, Event: sent, ChainID: big.NewInt(1), DestChainID: big.NewInt(dest), EmittedBlockID: emitted, Data: data,
+		})
+		require.NoError(t, err)
+
+		return row.ID
+	}
+
+	save(2, 90, data(canonical.Hex()))
+	save(2, 100, data(relayer.ZeroHash.Hex()))
+	save(2, 101, data("nonsense"))
+	save(2, 102, `{}`)
+	save(2, 103, data(common.HexToHash("0xcd").Hex()))
+	moved := save(2, 150, data(common.HexToHash("0xcd").Hex()))
+	save(3, 200, data(canonical.Hex()))
+
+	latest := func(upTo uint64) uint64 {
+		t.Helper()
+
+		block, err := r.FindLatestBlockIDUpTo(t.Context(), sent, 1, 2, upTo)
+		require.NoError(t, err)
+
+		return block
+	}
+
+	for upTo, want := range map[uint64]uint64{math.MaxInt64: 150, 150: 150, 149: 103, 90: 90, 89: 0} {
+		require.Equal(t, want, latest(upTo), "up to %d", upTo)
+	}
+
+	for block, want := range map[uint64]bool{90: true, 100: false, 101: false, 102: false, 103: false, 200: false} {
+		has, err := r.HasEventInBlock(t.Context(), sent, 1, 2, block, canonical)
+		require.NoError(t, err)
+		require.Equal(t, want, has, "block %d", block)
+	}
+
+	require.NoError(t, r.UpdateEmittedBlock(t.Context(), moved, 110, data(canonical.Hex())))
+	require.Equal(t, uint64(110), latest(math.MaxInt64))
+
+	has, err := r.HasEventInBlock(t.Context(), sent, 1, 2, 110, canonical)
+	require.NoError(t, err)
+	require.True(t, has)
 }

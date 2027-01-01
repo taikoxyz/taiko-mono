@@ -2,13 +2,18 @@ package indexer
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"math"
 	"math/big"
+	"slices"
 	"testing"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/assert"
+	"github.com/taikoxyz/taiko-mono/packages/relayer"
 	"github.com/taikoxyz/taiko-mono/packages/relayer/pkg/mock"
 )
 
@@ -98,16 +103,25 @@ func (r *indexedBlocks) FindLatestBlockIDUpTo(
 	return latest, nil
 }
 
+func (r *indexedBlocks) FindLatestBlockID(ctx context.Context, event string, src, dest uint64) (uint64, error) {
+	return r.FindLatestBlockIDUpTo(ctx, event, src, dest, math.MaxUint64)
+}
+
+func (r *indexedBlocks) HasEventInBlock(
+	_ context.Context, _ string, _, _, number uint64, hash common.Hash,
+) (bool, error) {
+	return r.hashes[number] == hash, nil
+}
+
+// DeleteOrphanedEvents keeps an event without a block hash, as the database does.
 func (r *indexedBlocks) DeleteOrphanedEvents(
 	_ context.Context, _ string, _, _, number uint64, canonical common.Hash,
-) (int, error) {
-	if r.hashes[number] == canonical {
-		return 0, nil
+) error {
+	if stored := r.hashes[number]; stored != canonical && stored != relayer.ZeroHash {
+		delete(r.hashes, number)
 	}
 
-	delete(r.hashes, number)
-
-	return 1, nil
+	return nil
 }
 
 // chain is a source chain that has the blocks 0 to head and no others.
@@ -136,21 +150,27 @@ func (c *chain) HeaderByNumber(_ context.Context, number *big.Int) (*types.Heade
 
 func TestSyncResumesAtTheNewestBlockThatTheChainStillHas(t *testing.T) {
 	old := &chain{head: 1000, fork: "old"}
+	behind := &chain{head: 200, fork: "old"}
+	rewound := &chain{head: 145, fork: "new"}
+	regrown := &chain{head: 1000, fork: "new"}
 
 	tests := []struct {
 		name    string
 		chain   *chain
 		indexed []uint64
+		// unknown is an indexed block whose events have no block hash.
+		unknown uint64
 		want    uint64
 		kept    []uint64
 	}{
-		{"no rewind", old, []uint64{90, 150, 900}, 899, []uint64{90, 150, 900}},
-		{"a node that is only behind", &chain{head: 200, fork: "old"}, []uint64{90, 150, 900}, 149, []uint64{90, 150, 900}},
-		{"a rewind to below the indexed blocks", &chain{head: 130, fork: "new"}, []uint64{90, 150, 900}, 89, []uint64{90, 150, 900}},
-		{"new blocks at the indexed heights", &chain{head: 200, fork: "new"}, []uint64{80, 90, 140, 150, 900}, 89, []uint64{80, 90, 900}},
-		{"new blocks above the indexed heights", &chain{head: 1000, fork: "new"}, []uint64{90, 150, 900}, 89, []uint64{90}},
-		{"a rewind to below everything", &chain{head: 50, fork: "new"}, []uint64{90, 150}, 0, []uint64{90, 150}},
-		{"nothing indexed", old, nil, 0, nil},
+		{"no rewind", old, []uint64{90, 150}, 0, 149, []uint64{90, 150}},
+		{"a node that is only behind", behind, []uint64{90, 150, 900}, 0, 149, []uint64{90, 150, 900}},
+		{"a node that is behind on another fork", rewound, []uint64{90, 140, 150}, 0, 89, []uint64{90, 140, 150}},
+		{"a rewind to below the indexed blocks", rewound, []uint64{90, 150, 900}, 0, 89, []uint64{90, 150, 900}},
+		{"new blocks at the indexed heights", regrown, []uint64{80, 90, 150, 900}, 0, 89, []uint64{80, 90, 150}},
+		{"an unknown hash above a replaced block", regrown, []uint64{90, 140, 150}, 150, 89, []uint64{90, 140, 150}},
+		{"a rewind to below everything", &chain{head: 50, fork: "new"}, []uint64{90, 150}, 0, 0, []uint64{90, 150}},
+		{"nothing indexed", old, nil, 0, 0, nil},
 	}
 
 	for _, tt := range tests {
@@ -164,19 +184,62 @@ func TestSyncResumesAtTheNewestBlockThatTheChainStillHas(t *testing.T) {
 				repo.hashes[number] = header.Hash()
 			}
 
+			if tt.unknown != 0 {
+				repo.hashes[tt.unknown] = relayer.ZeroHash
+			}
+
 			svc, _ := newTestService(Sync, FilterAndSubscribe)
 			svc.srcEthClient = tt.chain
 			svc.eventRepo = repo
 
 			assert.NoError(t, svc.setInitialIndexingBlockByMode(Sync, svc.srcChainId))
 			assert.Equal(t, tt.want, svc.latestIndexedBlockNumber)
+			assert.ElementsMatch(t, tt.kept, slices.Collect(maps.Keys(repo.hashes)))
+		})
+	}
+}
 
-			var kept []uint64
-			for number := range repo.hashes {
-				kept = append(kept, number)
+func TestSaveEventToDBMovesAMessageToTheBlockThatHoldsItNow(t *testing.T) {
+	for _, event := range []string{relayer.EventNameMessageSent, relayer.EventNameMessageProcessed} {
+		t.Run(event, func(t *testing.T) {
+			repo := mock.NewEventRepository()
+
+			svc, _ := newTestService(Sync, FilterAndSubscribe)
+			svc.eventRepo = repo
+			svc.eventName = event
+
+			save := func(block uint64, hash common.Hash) int {
+				t.Helper()
+
+				raw := &types.Log{BlockNumber: block, BlockHash: hash}
+				data, err := json.Marshal(map[string]any{"Raw": map[string]any{"blockHash": hash}})
+				assert.NoError(t, err)
+
+				id, err := svc.saveEventToDB(
+					t.Context(), data, "0x1", svc.srcChainId, relayer.EventStatusNew, "", nil, big.NewInt(1), raw,
+				)
+				assert.NoError(t, err)
+
+				return id
 			}
 
-			assert.ElementsMatch(t, tt.kept, kept)
+			check := func(block uint64, hash common.Hash) {
+				t.Helper()
+
+				rows := repo.SavedEvents()
+				assert.Len(t, rows, 1)
+				assert.Equal(t, block, rows[0].EmittedBlockID)
+				assert.Equal(t, hash, storedBlockHash(rows[0]))
+			}
+
+			id := save(150, common.HexToHash("0x01"))
+			check(150, common.HexToHash("0x01"))
+
+			assert.Equal(t, id, save(110, common.HexToHash("0x02")))
+			check(110, common.HexToHash("0x02"))
+
+			assert.Equal(t, id, save(110, common.HexToHash("0x03")))
+			check(110, common.HexToHash("0x03"))
 		})
 	}
 }

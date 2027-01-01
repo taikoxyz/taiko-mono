@@ -279,16 +279,14 @@ func (r *EventRepository) CheckpointSyncedEventByBlockNumberOrGreater(
 	return e, nil
 }
 
-// DeleteOrphanedEvents deletes the events of a block that came from another block than the
-// canonical one, and returns their number.
 func (r *EventRepository) DeleteOrphanedEvents(
 	ctx context.Context,
 	event string,
 	srcChainID, destChainID, emittedBlockID uint64,
 	canonicalHash common.Hash,
-) (int, error) {
+) error {
 	if event != relayer.EventNameMessageSent && event != relayer.EventNameMessageProcessed {
-		return 0, errors.Errorf("unexpected message event %q", event)
+		return errors.Errorf("unexpected message event %q", event)
 	}
 
 	// Read candidates first so an ordinary restart takes no write locks.
@@ -303,7 +301,7 @@ func (r *EventRepository) DeleteOrphanedEvents(
 		Where("chain_id = ? AND dest_chain_id = ? AND event = ?", srcChainID, destChainID, event).
 		Where("emitted_block_id = ?", emittedBlockID).
 		Scan(&rows).Error; err != nil {
-		return 0, err
+		return err
 	}
 
 	var ids []int
@@ -316,10 +314,10 @@ func (r *EventRepository) DeleteOrphanedEvents(
 	}
 
 	if len(ids) == 0 {
-		return 0, nil
+		return nil
 	}
 
-	return len(ids), db.Delete(&relayer.Event{}, ids).Error
+	return db.Delete(&relayer.Event{}, ids).Error
 }
 
 // FindLatestBlockID get latest block id
@@ -349,4 +347,27 @@ func (r *EventRepository) FindLatestBlockIDUpTo(
 	}
 
 	return b, nil
+}
+
+// HasEventInBlock returns whether an event at this height is stored with the hash of the block.
+func (r *EventRepository) HasEventInBlock(
+	ctx context.Context,
+	event string,
+	srcChainID, destChainID, emittedBlockID uint64,
+	blockHash common.Hash,
+) (bool, error) {
+	var count int64
+
+	err := r.db.GormDB().WithContext(ctx).Table("events").
+		Where("chain_id = ? AND dest_chain_id = ? AND event = ?", srcChainID, destChainID, event).
+		Where("emitted_block_id = ? AND data->>'$.Raw.blockHash' = ?", emittedBlockID, blockHash.Hex()).
+		Count(&count).Error
+
+	return count > 0, err
+}
+
+// UpdateEmittedBlock moves a stored event to the block that holds it now.
+func (r *EventRepository) UpdateEmittedBlock(ctx context.Context, id int, emittedBlockID uint64, data string) error {
+	return r.db.GormDB().WithContext(ctx).Model(&relayer.Event{}).Where("id = ?", id).
+		Updates(map[string]any{"emitted_block_id": emittedBlockID, "data": datatypes.JSON(data)}).Error
 }
