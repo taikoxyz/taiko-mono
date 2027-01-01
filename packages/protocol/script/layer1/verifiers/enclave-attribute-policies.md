@@ -263,9 +263,9 @@ To retire a build's pin (registration for it then fails closed) use
 `removeEnclaveAttributePolicy(bytes32)`, callable by the owner or the `registrar` (only the owner can set a pin).
 
 > [!NOTE]
-> Removing a pin only blocks **future** registrations; already-registered instances of that
-> `MRENCLAVE` keep verifying until they expire (`INSTANCE_EXPIRY`, 90 days). To revoke them
-> immediately, also call `deleteInstances(uint256[])`. See the verifier's Daybreak audit note.
+> Removing a pin also revokes, at once, every instance already registered under that `MRENCLAVE`:
+> none of them can verify a proof again, even after a new pin is set. Register new instances after
+> you set a new pin.
 
 ---
 

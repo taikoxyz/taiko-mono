@@ -100,6 +100,9 @@ one MRENCLAVE and one MRSIGNER are trusted, no instance can register. Toggle it:
 
 ### Optional
 
+These apply only when you run the Forge script directly. The Bash wrapper overrides them; use its
+`--unset-mrenclave` and `--unset-mrsigner` options instead.
+
 - `MRENCLAVE_ENABLE` - Set to `false` to untrust instead of trust (default: `true`)
 - `MRSIGNER_ENABLE` - Set to `false` to untrust instead of trust (default: `true`)
 
@@ -140,7 +143,8 @@ forge script ... --gas-limit 10000000
 Ensure the private key corresponds to:
 
 - The owner of `SgxVerifier` (for MRENCLAVE/MRSIGNER configuration and the local-report toggle)
-- Any account with ETH (for instance registration via `registerInstance`)
+- The `registrar` of `SgxVerifier`, or any account if the `registrar` is `address(0)` (for instance
+  registration via `registerInstance`)
 
 ## Contract Functions Called
 
