@@ -2,7 +2,11 @@ import { ethers } from "ethers";
 import { Result } from "./interface";
 const path = require("path");
 const ARTIFACTS_PATH = path.join(__dirname, "../../../out/shared");
-const { computeStorageSlots, getStorageLayout } = require("./utils");
+const {
+    computeStorageSlots,
+    getStorageLayout,
+    predeployAddress,
+} = require("./utils");
 
 export const TOKEN_NAME = "RegularERC20";
 export const TOKEN_SYMBOL = "RGL";
@@ -25,12 +29,7 @@ export async function deployERC20(
 
     artifact.contractName = "RegularERC20";
 
-    const address = config.contractAddresses.RegularERC20;
-    if (!ethers.utils.isAddress(address)) {
-        throw new Error(
-            "genesis config: contractAddresses.RegularERC20 must be an address",
-        );
-    }
+    const address = predeployAddress(config, artifact.contractName);
 
     const variables = {
         _name: TOKEN_NAME,

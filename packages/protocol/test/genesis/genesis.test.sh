@@ -201,6 +201,8 @@ echo ""
 echo "Testing the genesis generator's Etna configuration checks..."
 
 expectGeneratorRejects "usesBeaconRoots must be a boolean" 'delete config.usesBeaconRoots;'
+expectGeneratorRejects 'invalid hex string (argument="value", value="1234"' \
+  'config.remoteSignalService = "1234";'
 expectGeneratorRejects "etna.withdrawalDelay 302528 is below" \
   'config.etna.withdrawalDelay = "302528";'
 expectGeneratorRejects "etna.premint needs etna.devnet true" 'config.etna.devnet = false;'

@@ -1,7 +1,11 @@
-import { Config, EtnaConfig, Result } from "./interface";
+import { Config, Result } from "./interface";
 const path = require("path");
 const { ethers } = require("ethers");
-const { computeStorageSlots, getStorageLayout, word } = require("./utils");
+const {
+    computeStorageSlots,
+    getStorageLayout,
+    predeployAddress,
+} = require("./utils");
 const ARTIFACTS_PATH = path.join(__dirname, "../../../out/layer2");
 
 const IMPLEMENTATION_SLOT =
@@ -12,8 +16,7 @@ export async function deployTaikoAnchor(
     config: Config,
     result: Result,
 ): Promise<Result> {
-    const { contractOwner, l1ChainId, usesBeaconRoots, chainId, seedAccounts } =
-        config;
+    const { seedAccounts } = config;
 
     // An Etna network's L2 SignalService is the `EtnaSignalService`, which stores only state roots,
     // and its `usesBeaconRoots` immutable must be set: false keeps checkpoints as its only root
@@ -21,7 +24,7 @@ export async function deployTaikoAnchor(
     // word 0 or 1, so anything but a boolean is refused. Any other network keeps the
     // `SignalService`, which has no such flag.
     if (config.etna !== undefined) {
-        if (typeof usesBeaconRoots !== "boolean") {
+        if (typeof config.usesBeaconRoots !== "boolean") {
             throw new Error(
                 "genesis config: usesBeaconRoots must be a boolean",
             );
@@ -50,15 +53,7 @@ export async function deployTaikoAnchor(
     console.log({ bridgeInitialEtherBalance });
     console.log("\n");
 
-    const contractConfigs: any = await generateContractConfigs(
-        contractOwner,
-        l1ChainId,
-        usesBeaconRoots,
-        chainId,
-        config.contractAddresses,
-        config.remoteSignalService,
-        config.etna,
-    );
+    const contractConfigs: any = await generateContractConfigs(config);
 
     const storageLayouts: any = {};
 
@@ -123,15 +118,15 @@ export async function deployTaikoAnchor(
 
 // generateContractConfigs returns all L2 contracts address, deployedBytecode,
 // and initialized variables.
-async function generateContractConfigs(
-    contractOwner: string,
-    l1ChainId: number,
-    usesBeaconRoots: boolean | undefined,
-    chainId: number,
-    addressMap: any,
-    remoteSignalService: string,
-    etna: EtnaConfig | undefined,
-): Promise<any> {
+async function generateContractConfigs(config: Config): Promise<any> {
+    const {
+        contractOwner,
+        l1ChainId,
+        usesBeaconRoots,
+        chainId,
+        remoteSignalService,
+        etna,
+    } = config;
     const contractArtifacts: any = {
         // ============ Contracts ============
         // Shared Contracts
@@ -184,6 +179,10 @@ async function generateContractConfigs(
                 "./DefaultResolver.sol/DefaultResolver.json",
             ),
         ),
+        // Libraries
+        LibNetwork: require(
+            path.join(ARTIFACTS_PATH, "./LibNetwork.sol/LibNetwork.json"),
+        ),
     };
 
     const proxy = require(
@@ -201,13 +200,13 @@ async function generateContractConfigs(
     contractArtifacts.TaikoAnchor = proxy;
     contractArtifacts.RollupResolver = proxy;
 
+    const addressMap: any = {};
     for (const contractName of Object.keys(contractArtifacts)) {
-        if (!ethers.utils.isAddress(addressMap?.[contractName])) {
-            throw new Error(
-                `genesis config: contractAddresses.${contractName} must be an address`,
-            );
-        }
+        addressMap[contractName] = predeployAddress(config, contractName);
     }
+    // etna.ts checks and deploys it.
+    const bridgedTaikoToken = (config.contractAddresses as any)
+        ?.BridgedTaikoToken;
 
     const essentialContractReferencesMap: any = getImmutableReference(
         "EssentialContract",
@@ -250,7 +249,7 @@ async function generateContractConfigs(
                   getImmutableReference("EtnaSignalService", [
                       "usesBeaconRoots",
                   ]).usesBeaconRoots,
-                  usesBeaconRoots ? 1 : 0,
+                  usesBeaconRoots ? "0x01" : "0x00",
               ],
           ]
         : [];
@@ -263,7 +262,10 @@ async function generateContractConfigs(
             [
                 [uupsImmutableReferencesMap.__self, addressMap[contractName]],
                 ...immutables,
-            ].map(([{ id }, value]) => ({ id, value: word(value) })),
+            ].map(([{ id }, value]) => ({
+                id,
+                value: ethers.utils.hexZeroPad(value, 32),
+            })),
         ).deployedBytecode.object,
     });
     const implementation = (
@@ -335,7 +337,7 @@ async function generateContractConfigs(
             ...(etna
                 ? {
                       bridgedToCanonical: {
-                          [addressMap.BridgedTaikoToken]: {
+                          [bridgedTaikoToken]: {
                               chainId: l1ChainId,
                               addr: etna.l1TaikoToken,
                               decimals: 18,
@@ -345,7 +347,7 @@ async function generateContractConfigs(
                       },
                       canonicalToBridged: {
                           [l1ChainId]: {
-                              [etna.l1TaikoToken]: addressMap.BridgedTaikoToken,
+                              [etna.l1TaikoToken]: bridgedTaikoToken,
                           },
                       },
                   }
@@ -395,7 +397,10 @@ async function generateContractConfigs(
                 taikoAnchorReferencesMap.checkpointStore,
                 addressMap.SignalService,
             ],
-            [taikoAnchorReferencesMap.l1ChainId, l1ChainId],
+            [
+                taikoAnchorReferencesMap.l1ChainId,
+                ethers.utils.hexlify(l1ChainId),
+            ],
         ]),
         TaikoAnchor: proxied("TaikoAnchor", {
             // TaikoAnchor - _blockState will be initialized by first anchor call
@@ -416,14 +421,9 @@ async function generateContractConfigs(
         }),
         // No contract calls this account. The devnet genesis of taiko-client-rs holds it.
         LibNetwork: {
-            address: ethers.utils.getCreate2Address(
-                contractOwner,
-                ethers.utils.id(`${chainId}LibNetwork`),
-                ethers.utils.id(""),
-            ),
-            deployedBytecode: require(
-                path.join(ARTIFACTS_PATH, "./LibNetwork.sol/LibNetwork.json"),
-            ).deployedBytecode.object,
+            address: addressMap.LibNetwork,
+            deployedBytecode:
+                contractArtifacts.LibNetwork.deployedBytecode.object,
         },
     };
 }

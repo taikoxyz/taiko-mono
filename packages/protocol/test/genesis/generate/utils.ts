@@ -377,13 +377,18 @@ function encodeVariable(
 }
 
 /**
- * Encodes a non-negative number or an address as a 32-byte word.
+ * Returns the address of a predeploy: the one the configuration gives it, or a CREATE2 address of
+ * its name.
  */
-export function word(value: any): string {
-    return ethers.utils.hexZeroPad(
-        ethers.BigNumber.from(value).toHexString(),
-        32,
-    );
+export function predeployAddress(config: any, contractName: string): string {
+    const configured = config.contractAddresses?.[contractName];
+    return ethers.utils.isAddress(configured)
+        ? configured
+        : ethers.utils.getCreate2Address(
+              config.contractOwner,
+              ethers.utils.id(`${config.chainId}${contractName}`),
+              ethers.utils.id(""),
+          );
 }
 
 /**
