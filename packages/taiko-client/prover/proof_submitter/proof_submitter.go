@@ -130,8 +130,23 @@ func (s *ProofSubmitter) RequestProof(ctx context.Context, meta *metadata.TaikoP
 	if err != nil {
 		return err
 	}
-	// An L2 reorg between the two reads can leave no blocks in the range. The caller retries and reads both ends again.
+	// The range is empty only after an L1 reorg that replaced the previous proposal as well. If the event of this
+	// proposal is gone, stop: a restart scans L1 again from the last finalized proposal. If not, L2 is not in step
+	// with L1 yet, and the caller's retry reads both ends again.
 	if prevProposalLastBlockID.Cmp(header.Number) >= 0 {
+		l1Header, err := s.rpc.L1.HeaderByNumber(ctx, meta.GetRawBlockHeight())
+		if err != nil {
+			return err
+		}
+		if l1Header.Hash() != meta.GetRawBlockHash() {
+			log.Crit(
+				"L1 reorg replaced a proposal before its proof request, restart the prover to scan L1 again",
+				"proposalID", proposalID,
+				"l1Height", meta.GetRawBlockHeight(),
+				"l1HashOld", meta.GetRawBlockHash(),
+				"l1HashNew", l1Header.Hash(),
+			)
+		}
 		return fmt.Errorf(
 			"proposal %d has no blocks: it ends at %d, the proposal before it at %d",
 			proposalID, header.Number, prevProposalLastBlockID,
@@ -421,12 +436,13 @@ func (s *ProofSubmitter) nextProposalCachedAsOtherType(
 // AggregateProofsByType aggregates the buffered proofs of the given type and sends the result to batchResultCh.
 func (s *ProofSubmitter) AggregateProofsByType(ctx context.Context, proofType proofProducer.ProofType) error {
 	startAt := time.Now()
-	buffer := s.proofBuffers[proofType].ReadAll()
+	proofBuffer := s.proofBuffers[proofType]
+	buffer := proofBuffer.ReadAll()
 	if len(buffer) == 0 {
 		log.Debug("Buffer is empty now, skip aggregating")
 		return nil
 	}
-	return backoff.Retry(
+	if err := backoff.Retry(
 		func() error {
 			result, err := s.zkvmProofProducer.Aggregate(ctx, buffer, startAt)
 			if err != nil {
@@ -448,7 +464,16 @@ func (s *ProofSubmitter) AggregateProofsByType(ctx context.Context, proofType pr
 			return nil
 		},
 		backoff.WithContext(backoff.NewConstantBackOff(s.proofPollingInterval), ctx),
-	)
+	); err != nil {
+		// Besides a canceled context, only an interval of -1ns (backoff.Stop) gets here: it gives up after one error.
+		batchIDs := make([]uint64, 0, len(buffer))
+		for _, proof := range buffer {
+			batchIDs = append(batchIDs, proof.BatchID.Uint64())
+		}
+		proofBuffer.ClearItems(batchIDs...)
+		return err
+	}
+	return nil
 }
 
 // validateBatchProofs validates the batch proofs before submitting them to the L1 chain,
