@@ -16,6 +16,27 @@ import {
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 
+/// @dev What the invariant fuzzer calls: it has one function, which hands a step over to the test
+/// contract that knows the tokens.
+contract ForwardedTokenFuzzer {
+    ForwarderDifferentialTests private immutable _tests;
+
+    constructor(ForwarderDifferentialTests _suite) {
+        _tests = _suite;
+    }
+
+    function step(
+        uint256 _choice,
+        uint256 _seed,
+        address _caller,
+        bytes calldata _data
+    )
+        external
+    {
+        _tests.step(_choice, _seed, _caller, _data);
+    }
+}
+
 /// @dev Compares a forwarded token with the two tokens it has to be indistinguishable from, under
 /// fuzzed sequences of calls: a beacon proxy token of the same vault, which is what the forwarder
 /// makes a legacy token behave like, and a legacy token that did not move, which is what the
@@ -30,10 +51,20 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
     address internal viaBeacon;
     address internal legacy;
 
+    /// @dev The first rule a step of the invariant run broke, if any. A step records it instead of
+    /// asserting, because a step that reverts is one the fuzzer throws away.
+    string internal violation;
+
+    /// @dev The version of the bridged token implementation the vault was last upgraded to by a
+    /// step, zero before the first upgrade.
+    uint256 internal vaultVersion;
+
     /// @dev The selectors of the functions of the implementation the vault names, less the three
     /// that are not the same behind a forwarder by design: `upgradeTo` and `upgradeToAndCall`,
     /// which the forwarder answers itself, and `impl()`, which tells what the token delegates to.
     bytes4[] internal comparable;
+
+    bytes32 private _forwarderCodehash;
 
     /// @dev What a call did: whether it succeeded, what it returned or reverted with, what was
     /// emitted, and what was written to the storage of which contract.
@@ -60,6 +91,15 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
             if (!_differsByDesign(selectors[i])) comparable.push(selectors[i]);
         }
         assertEq(comparable.length + 3, selectors.length, "not the artifact of an implementation");
+
+        _forwarderCodehash = address(forwarder).codehash;
+        targetContract(address(new ForwardedTokenFuzzer(this)));
+        // The fuzzer takes the senders of its calls from the addresses it has seen, those of the
+        // contracts deployed here among them, and with the gas price of foundry.toml it leaves
+        // each sender with ether, whatever the call does: sent by the forwarder, a step would
+        // leave the forwarder with ether no call gave it. Who sends a step does not matter, its
+        // caller is an argument, so one account outside the system sends them all.
+        targetSender(makeAddr("sender of steps"));
     }
 
     // ---------------------------------------------------------------
@@ -184,6 +224,86 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
     }
 
     // ---------------------------------------------------------------
+    // Invariant run
+    // ---------------------------------------------------------------
+
+    /// @dev One step of the invariant run, chosen by `_choice`: most of the time the same call of
+    /// a holder to the forwarded token and to the beacon proxy token; sometimes an attempt of
+    /// somebody who is not the owner to upgrade the forwarded token, a direct call to the
+    /// forwarder, an upgrade of the vault, or a round trip through the vault and the bridges.
+    function step(
+        uint256 _choice,
+        uint256 _seed,
+        address _caller,
+        bytes calldata _data
+    )
+        external
+    {
+        // A step that reverted half way may have left the chain id of the other chain behind.
+        vm.chainId(taikoChainId);
+        uint256 choice = _choice % 16;
+
+        if (choice == 0) {
+            vaultVersion = 1 + _seed % 1000;
+            _upgradeVaultTo(_newImpl(vaultVersion));
+        } else if (choice == 1) {
+            _mintAndBurnThroughVault(forwarded);
+            _mintAndBurnThroughVault(viaBeacon);
+        } else if (choice < 4) {
+            _tryToUpgrade(_caller, _seed % 2 == 0);
+        } else if (choice < 6) {
+            _callForwarder(_caller, _data, _seed);
+        } else {
+            _record(
+                _outcomeDifference(
+                    forwarded,
+                    _fuzzedCall(forwarded, _seed),
+                    viaBeacon,
+                    _fuzzedCall(viaBeacon, _seed)
+                )
+            );
+        }
+    }
+
+    /// @dev Whatever holders, strangers and the owner of the vault do, in whatever order: the
+    /// forwarded token stays behind its forwarder and with its owner, it holds what the beacon
+    /// proxy token holds, both run the implementation the vault names, and the forwarder holds
+    /// nothing.
+    /// @dev How long the fuzzer goes on is set on each of the contracts that run this, at the end
+    /// of this file: forge does not read the configuration of a function a contract inherits.
+    function invariant_ForwardedTokenStaysBehindForwarderAndMatchesBeaconProxyToken() public view {
+        assertEq(violation, "", "a step broke a rule");
+
+        assertEq(_implementationSlot(forwarded), address(forwarder), "implementation changed");
+        assertEq(vm.load(forwarded, BEACON_SLOT), bytes32(0), "beacon slot set");
+        assertEq(vm.load(forwarded, ADMIN_SLOT), bytes32(0), "admin slot set");
+        assertEq(_ownerSlot(forwarded), deployer, "owner changed");
+
+        assertEq(_holdings(forwarded), _holdings(viaBeacon), "different holdings");
+        if (vaultVersion != 0) {
+            assertEq(IVersioned(forwarded).version(), vaultVersion, "forwarded token lags");
+            assertEq(IVersioned(viaBeacon).version(), vaultVersion, "beacon proxy token lags");
+        }
+
+        // The slots a bridged token and a proxy keep their state in are empty in the forwarder.
+        bytes32[8] memory slots = [
+            bytes32(0),
+            bytes32(uint256(1)),
+            OWNER_SLOT,
+            bytes32(uint256(101)),
+            bytes32(uint256(201)),
+            IMPLEMENTATION_SLOT,
+            BEACON_SLOT,
+            ADMIN_SLOT
+        ];
+        for (uint256 i; i < slots.length; ++i) {
+            assertEq(vm.load(address(forwarder), slots[i]), bytes32(0), "forwarder holds state");
+        }
+        assertEq(address(forwarder).balance, 0, "forwarder holds ether");
+        assertEq(address(forwarder).codehash, _forwarderCodehash, "forwarder code changed");
+    }
+
+    // ---------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------
 
@@ -263,10 +383,50 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
         if (kind == 6) return bytes32(32 * (rest % 12));
         return bytes32(_word);
     }
+
+    /// @dev `_caller`, who is not the owner of the forwarded token, tries to upgrade it to the
+    /// implementation the vault names, which its owner could, and to call it if `_andCall`.
+    function _tryToUpgrade(address _caller, bool _andCall) private {
+        if (_caller == deployer || _isForgeAddress(_caller)) return;
+
+        address target = IBeacon(_vault()).implementation();
+        bytes memory upgrade = _andCall
+            ? abi.encodeCall(
+                UUPSUpgradeable.upgradeToAndCall,
+                (target, abi.encodeCall(OwnableUpgradeable.owner, ()))
+            )
+            : abi.encodeCall(UUPSUpgradeable.upgradeTo, (target));
+        (bool success,) = _perform(forwarded, TokenCall(_caller, upgrade));
+        if (success) _record("somebody who is not its owner upgraded the forwarded token");
+    }
+
+    /// @dev `_caller` calls the forwarder itself with `_data` and some ether.
+    function _callForwarder(address _caller, bytes calldata _data, uint256 _value) private {
+        if (_caller == address(forwarder) || _isForgeAddress(_caller)) return;
+
+        // The caller may be anybody, a vault or a bridge included: the ether is added to what
+        // it has.
+        _value = bound(_value, 0, 1 ether);
+        vm.deal(_caller, _caller.balance + _value);
+        vm.prank(_caller);
+        (bool success,) = address(forwarder).call{ value: _value }(_data);
+        if (success && _value != 0) _record("the forwarder took ether");
+    }
+
+    function _record(string memory _violation) private {
+        if (bytes(violation).length == 0) violation = _violation;
+    }
+
+    /// @dev The cheatcode address and the console address, which no test should call as.
+    function _isForgeAddress(address _account) private pure returns (bool) {
+        return _account == address(vm) || _account == 0x000000000000000000636F6e736F6c652e6c6f67;
+    }
 }
 
 /// @dev `ForwarderDifferentialTests` for a legacy ERC20 at initializer version 1: the legacy token
 /// it is compared with runs the plain `BridgedERC20`.
+/// forge-config: default.invariant.runs = 64
+/// forge-config: default.invariant.depth = 100
 contract TestBridgedTokenForwarder_differential_ERC20V1 is
     ForwarderERC20V1Kit,
     ForwarderDifferentialTests
@@ -278,6 +438,8 @@ contract TestBridgedTokenForwarder_differential_ERC20V1 is
 }
 
 /// @dev `ForwarderDifferentialTests` for a legacy ERC20 at initializer version 2.
+/// forge-config: default.invariant.runs = 64
+/// forge-config: default.invariant.depth = 100
 contract TestBridgedTokenForwarder_differential_ERC20V2 is
     ForwarderERC20V2Kit,
     ForwarderDifferentialTests
@@ -289,6 +451,8 @@ contract TestBridgedTokenForwarder_differential_ERC20V2 is
 }
 
 /// @dev `ForwarderDifferentialTests` for a legacy ERC721.
+/// forge-config: default.invariant.runs = 64
+/// forge-config: default.invariant.depth = 100
 contract TestBridgedTokenForwarder_differential_ERC721 is
     ForwarderERC721Kit,
     ForwarderDifferentialTests
@@ -300,6 +464,8 @@ contract TestBridgedTokenForwarder_differential_ERC721 is
 }
 
 /// @dev `ForwarderDifferentialTests` for a legacy ERC1155.
+/// forge-config: default.invariant.runs = 64
+/// forge-config: default.invariant.depth = 100
 contract TestBridgedTokenForwarder_differential_ERC1155 is
     ForwarderERC1155Kit,
     ForwarderDifferentialTests

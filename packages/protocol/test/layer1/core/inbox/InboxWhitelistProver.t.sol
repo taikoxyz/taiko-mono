@@ -46,10 +46,17 @@ contract InboxWhitelistProverTest is InboxTestBase {
         );
     }
 
-    function test_prove_RevertWhen_NonWhitelistedProverAfterPermissionlessProvingDelay() public {
+    /// @dev However old the proposal is: fresh, past the proving window, or past the permissionless
+    /// proving delay.
+    function test_prove_RevertWhen_CallerIsNotWhitelistedProver() public {
         IInbox.ProveInput memory input = _buildBatchInput(1);
-        vm.warp(block.timestamp + config.permissionlessProvingDelay + 1);
+        uint256 proposedAt = input.commitment.transitions[0].timestamp;
+        _expectProveRevert(input, Inbox.ProverNotWhitelisted.selector);
 
+        vm.warp(proposedAt + config.provingWindow + 1);
+        _expectProveRevert(input, Inbox.ProverNotWhitelisted.selector);
+
+        vm.warp(proposedAt + config.permissionlessProvingDelay + 1);
         _expectProveRevert(input, Inbox.ProverNotWhitelisted.selector);
     }
 }

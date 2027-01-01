@@ -473,7 +473,7 @@ contract TestERC20VaultPermit is CommonTest {
 
     /// @dev A bridged token that has been migrated away from is denylisted, and must stay
     /// unbridgeable through the permit entrypoints too -- not just through `sendToken`.
-    function test_20Vault_permit2_rejects_a_denylisted_bridged_token() public {
+    function test_20Vault_permit_entrypoints_reject_a_denylisted_bridged_token() public {
         (address btokenOld, ERC20Vault.CanonicalERC20 memory canonical) = _registerBridgedToken();
 
         vm.prank(address(eVault));
@@ -497,6 +497,12 @@ contract TestERC20VaultPermit is CommonTest {
         vm.prank(Alice);
         vm.expectRevert(ERC20Vault.VAULT_BTOKEN_BLACKLISTED.selector);
         eVault.sendTokenWithPermit2(_op(btokenOld, amount), 0, deadline, sig);
+
+        // Nor is the token asked for a permit before it is rejected.
+        vm.expectCall(btokenOld, abi.encodeWithSelector(IERC20Permit.permit.selector), 0);
+        vm.prank(Alice);
+        vm.expectRevert(ERC20Vault.VAULT_BTOKEN_BLACKLISTED.selector);
+        eVault.sendTokenWithPermit(_op(btokenOld, amount), deadline, 0, bytes32(0), bytes32(0));
     }
 
     // ---------------------------------------------------------------------------------------

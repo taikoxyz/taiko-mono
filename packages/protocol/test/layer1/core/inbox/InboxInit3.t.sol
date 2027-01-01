@@ -71,10 +71,17 @@ contract InboxInit3Test is InboxTestBase {
         assertEq(tail, 2, "tail after consume");
     }
 
-    function test_init3_WorksAfterInit2() public {
+    function test_init3_WorksAfterInit2WithEmptyQueue() public {
         // Mirrors the mainnet upgrade path: init2 (version 2) already consumed, then init3.
         inbox.init2(0, keccak256("trustedBlockHash"));
+
+        vm.expectEmit(address(inbox));
+        emit IInbox.ForcedInclusionsVoided(0, 0);
         inbox.init3();
+
+        (uint48 head, uint48 tail) = inbox.getForcedInclusionState();
+        assertEq(head, 0, "head unchanged");
+        assertEq(tail, 0, "tail unchanged");
     }
 
     function test_init3_RevertWhen_CallerNotOwner() public {

@@ -74,8 +74,8 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2MerkleProofBase {
     }
 
     /// @notice The production cache path: David proves the signal to the signal service himself,
-    /// which caches it, and the message is then claimed without a proof. The claim does not write
-    /// the signal service either.
+    /// which caches it, and the message is then claimed without a proof, once. The cached signal
+    /// vouches for no other message. The claim does not write the signal service either.
     function test_processMessage_EmptyProofSucceedsWhenSignalCachedBeforehand() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
         bytes memory proof = _checkpointAndProveMessageSignal(hash);
@@ -87,6 +87,12 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2MerkleProofBase {
 
         vm.prank(David);
         tSignalService.proveSignalReceived(ethereumChainId, address(eBridge), hash, proof);
+
+        sent.value = 2 * VALUE;
+        vm.expectRevert(Bridge.B_SIGNAL_NOT_RECEIVED.selector);
+        vm.prank(Carol);
+        taikoBridge.processMessage(sent, EMPTY_PROOF);
+        sent.value = VALUE;
 
         vm.expectCall(
             address(tSignalService),
@@ -100,6 +106,11 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2MerkleProofBase {
 
         assertTrue(status == IBridge.Status.DONE);
         assertEq(Zachary.balance, VALUE);
+
+        // The signal is still cached; the message status is what rejects a second claim.
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(Carol);
+        taikoBridge.processMessage(sent, EMPTY_PROOF);
     }
 
     /// @notice The fixture's proofs are not accepted for just anything: one is rejected until the
@@ -264,7 +275,7 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2MerkleProofBase {
     }
 
     /// @notice The production cache path for a recall: once David has proven the failure signal to
-    /// the signal service, the message is recalled without a proof, again without a write.
+    /// the signal service, the message is recalled without a proof, once and again without a write.
     function test_recallMessage_EmptyProofSucceedsWhenSignalCachedBeforehand() public {
         (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();
         bytes32 failureSignal = eBridge.signalForFailedMessage(hash);
@@ -289,6 +300,10 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2MerkleProofBase {
 
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RECALLED);
         assertEq(Bob.balance, VALUE);
+
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(Carol);
+        eBridge.recallMessage(sent, EMPTY_PROOF);
     }
 
     // ---------------------------------------------------------------

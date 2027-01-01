@@ -2,11 +2,14 @@
 pragma solidity ^0.8.24;
 
 import { CommonTest } from "../CommonTest.sol";
+import { FreeMintERC20Token } from "../helpers/FreeMintERC20Token.sol";
 import { ERC1155 } from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import { ERC721 } from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
+import { IQuotaManager } from "src/shared/bridge/IQuotaManager.sol";
+import { QuotaManager } from "src/shared/bridge/QuotaManager.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
@@ -364,6 +367,44 @@ contract TestVaults_bridgeLockCheck is CommonTest {
         _assertRelayRecordsRetriable(message);
     }
 
+    // While a token's quota is used up, a relayed delivery of that token fails inside the vault
+    // and is handled the same way. This pins what the bridge does today, not a guarantee.
+    function test_processMessage_RecordsRetriableWhenTokenQuotaIsExhausted() public {
+        FreeMintERC20Token token = new FreeMintERC20Token("ERC20", "ERC20");
+        token.mint(address(eERC20Vault));
+        vm.startPrank(deployer);
+        QuotaManager quotaManager = deployQuotaManager(address(0), address(eERC20Vault));
+        address bridgedTokenImpl = eERC20Vault.implementation();
+        eERC20Vault.upgradeTo(
+            address(new ERC20Vault(address(resolver), address(quotaManager), bridgedTokenImpl))
+        );
+        quotaManager.updateQuota(address(token), 100);
+        vm.stopPrank();
+
+        // An ordinary delivery to Alice uses up the quota of the token.
+        IBridge.Message memory first =
+            _messageToERC20Vault(1, Alice, _transferPayload(token, Alice, 100));
+        vm.prank(Carol, Carol);
+        (IBridge.Status status,) = eBridge.processMessage(first, _FAKE_PROOF);
+        assertTrue(status == IBridge.Status.DONE);
+        assertEq(token.balanceOf(Alice), 100);
+        assertEq(quotaManager.availableQuota(address(token), 0), 0);
+
+        // The next one gets as far as the quota check inside the vault, and the transfer the
+        // vault made before it is undone with the invocation.
+        IBridge.Message memory second =
+            _messageToERC20Vault(2, Bob, _transferPayload(token, Bob, 1));
+        uint256 vaultBalance = token.balanceOf(address(eERC20Vault));
+        vm.expectCall(
+            address(quotaManager),
+            abi.encodeCall(IQuotaManager.consumeQuota, (address(token), 1)),
+            1
+        );
+        _assertRelayRecordsRetriable(second);
+        assertEq(token.balanceOf(Bob), 0);
+        assertEq(token.balanceOf(address(eERC20Vault)), vaultBalance);
+    }
+
     // ---------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------
@@ -405,6 +446,27 @@ contract TestVaults_bridgeLockCheck is CommonTest {
         // A warm account or slot would shrink the gap by 2,000 or more; the 100 gas of slack is
         // for instructions that may differ between the two calls.
         assertGt(coldGas + 100, warmGas + _COLD_SURCHARGES, _label);
+    }
+
+    /// @dev The payload the ERC20 vault on Taiko sends for a withdrawal of `_amount` of `_token`,
+    /// a token that is canonical on Ethereum, by `_to` to `_to`.
+    function _transferPayload(
+        FreeMintERC20Token _token,
+        address _to,
+        uint256 _amount
+    )
+        private
+        view
+        returns (bytes memory)
+    {
+        ERC20Vault.CanonicalERC20 memory canonical = ERC20Vault.CanonicalERC20({
+            chainId: ethereumChainId,
+            addr: address(_token),
+            decimals: _token.decimals(),
+            symbol: _token.symbol(),
+            name: _token.name()
+        });
+        return abi.encode(canonical, _to, _to, _amount);
     }
 
     /// @dev A message from the ERC20 vault on Taiko to the ERC20 vault on Ethereum, owned by

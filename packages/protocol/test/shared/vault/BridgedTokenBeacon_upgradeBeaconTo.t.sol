@@ -342,6 +342,12 @@ abstract contract UpgradeBeaconToTests is ForwarderKit {
         vm.expectRevert(BridgedTokenBase.BTOKEN_NOT_BEACON_PROXY.selector);
         BridgedTokenBase(legacy).upgradeBeaconTo(vault);
 
+        // What it is given is not looked at: an account without code and a contract that is no
+        // beacon are refused for the same reason.
+        bytes memory notBeaconProxy = _error(BridgedTokenBase.BTOKEN_NOT_BEACON_PROXY.selector);
+        _assertRefused(legacy, deployer, Carol, notBeaconProxy);
+        _assertRefused(legacy, deployer, address(resolver), notBeaconProxy);
+
         // Anybody else is turned away for not being the owner.
         vm.prank(Alice);
         vm.expectRevert(bytes(NOT_OWNER));
@@ -356,6 +362,33 @@ abstract contract UpgradeBeaconToTests is ForwarderKit {
         vm.expectRevert(BridgedTokenBase.BTOKEN_NOT_BEACON_PROXY.selector);
         BridgedTokenBase(legacy).upgradeBeaconTo(beacon);
         _mintAndBurnThroughVault(legacy);
+    }
+
+    // ---------------------------------------------------------------
+    // upgradeBeaconTo: holdings
+    // ---------------------------------------------------------------
+
+    /// @dev Whoever holds whatever after a fuzzed sequence of calls, the holdings are the same
+    /// before the token is pointed at another beacon, while it is, and after it has been pointed
+    /// back at the vault.
+    function testFuzz_upgradeBeaconTo_PreservesHoldings(uint256[8] memory _seeds) public {
+        address token = _bridgeInToken(0);
+        for (uint256 i; i < _seeds.length; ++i) {
+            _perform(token, _fuzzedCall(token, _seeds[i]));
+        }
+        bytes memory holdings = _holdings(token);
+
+        _pointAt(token, _newImpl(5));
+        assertEq(IVersioned(token).version(), 5);
+        assertEq(_holdings(token), holdings, "changed by override");
+
+        _upgradeVaultTo(_newImpl(7));
+        assertEq(_holdings(token), holdings, "changed by vault");
+
+        vm.prank(deployer);
+        BridgedTokenBase(token).upgradeBeaconTo(_vault());
+        assertEq(IVersioned(token).version(), 7);
+        assertEq(_holdings(token), holdings, "changed by return");
     }
 
     // ---------------------------------------------------------------

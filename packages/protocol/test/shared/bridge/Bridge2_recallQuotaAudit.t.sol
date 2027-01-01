@@ -4,10 +4,11 @@ pragma solidity ^0.8.24;
 import "./TestBridge2Base.sol";
 
 /// @dev Runs the Bridge against the real QuotaManager configured like mainnet (250 Ether per 24
-/// hours). A delivery the Ether quota cannot cover reverts in `processMessage`, so the message stays
-/// NEW and can be neither delivered nor failed (and a recall needs it to be failed).
-/// @dev This asserts what the bridge does today, not a guarantee. A change to how the quota works
-/// is expected to break the test, and must then rewrite it.
+/// hours). A recall is not bounded by the Ether quota. A delivery the quota cannot cover reverts in
+/// `processMessage`, so the message stays NEW and can be neither delivered nor failed (and a recall
+/// needs it to be failed).
+/// @dev The tests assert what the bridge does today, not a guarantee. A change to how the quota
+/// works is expected to break them, and must then rewrite them.
 contract TestBridge2_recallQuotaAudit is TestBridge2Base {
     uint256 private constant ETH_QUOTA = 250 ether;
     address private constant ETHER = address(0);
@@ -33,18 +34,34 @@ contract TestBridge2_recallQuotaAudit is TestBridge2Base {
     }
 
     // ---------------------------------------------------------------
+    // recallMessage
+    // ---------------------------------------------------------------
+
+    // recallMessage does not draw on the Ether quota: more than a day's quota leaves the bridge
+    // while the quota is used up.
+    function test_recallMessage_ReleasesMoreThanTheQuotaWhileItIsUsedUp() public {
+        uint256 value = 2 * ETH_QUOTA;
+        vm.deal(Bob, value);
+        vm.prank(Bob);
+        (, IBridge.Message memory sent) =
+            eBridge.sendMessage{ value: value }(_l1ToL2Message(Bob, value));
+        _useUpQuota();
+
+        eBridge.recallMessage(sent, FAKE_PROOF);
+
+        assertTrue(eBridge.messageStatus(eBridge.hashMessage(sent)) == IBridge.Status.RECALLED);
+        assertEq(Bob.balance, value);
+        assertEq(qm.availableQuota(ETHER, 0), 0);
+    }
+
+    // ---------------------------------------------------------------
     // processMessage
     // ---------------------------------------------------------------
 
     // While the quota is used up, a message carrying only a small fee cannot be processed by a
     // relayer or by its owner, and since it stays NEW it cannot be failed either.
     function test_processMessage_RevertWhen_QuotaExhaustedAndMessageCannotBeFailed() public {
-        // Use up the quota with one ordinary delivery.
-        IBridge.Message memory delivery = _l2ToL1Message(David, ETH_QUOTA);
-        delivery.id = 4000;
-        vm.prank(Carol);
-        eBridge.processMessage(delivery, FAKE_PROOF);
-        assertEq(qm.availableQuota(ETHER, 0), 0);
+        _useUpQuota();
 
         // No value at all, only a relayer fee: the fee is debited from the same Ether quota.
         IBridge.Message memory message = _l2ToL1Message(Alice, 0);
@@ -68,5 +85,14 @@ contract TestBridge2_recallQuotaAudit is TestBridge2Base {
         eBridge.failMessage(message);
 
         assertTrue(eBridge.messageStatus(eBridge.hashMessage(message)) == IBridge.Status.NEW);
+    }
+
+    /// @dev Uses up the quota with one ordinary delivery.
+    function _useUpQuota() private {
+        IBridge.Message memory delivery = _l2ToL1Message(David, ETH_QUOTA);
+        delivery.id = 4000;
+        vm.prank(Carol);
+        eBridge.processMessage(delivery, FAKE_PROOF);
+        assertEq(qm.availableQuota(ETHER, 0), 0);
     }
 }

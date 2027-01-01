@@ -322,19 +322,22 @@ contract InboxProveTest is InboxTestBase {
     // ---------------------------------------------------------------------
     // Checkpoint syncing (prove always saves a checkpoint)
     // ---------------------------------------------------------------------
-    function test_prove_RevertWhen_CheckpointBlockHashZero() public {
+    function test_prove_RevertWhen_CheckpointBlockHashOrStateRootZero() public {
         ProposedEvent memory payload = _proposeOne();
-        uint48 proposalTimestamp = uint48(block.timestamp);
+        bytes32[2] memory blockHashes = [bytes32(0), keccak256("blockHash")];
+        bytes32[2] memory stateRoots = [keccak256("stateRoot"), bytes32(0)];
 
-        IInbox.ProveInput memory input = _buildInputWithCheckpoint(
-            payload.id,
-            inbox.getCoreState().lastFinalizedBlockHash,
-            _transitionArrayFor(payload, proposalTimestamp, bytes32(0)),
-            uint48(block.number),
-            keccak256("stateRoot")
-        );
+        for (uint256 i; i < blockHashes.length; ++i) {
+            IInbox.ProveInput memory input = _buildInputWithCheckpoint(
+                payload.id,
+                inbox.getCoreState().lastFinalizedBlockHash,
+                _transitionArrayFor(payload, uint48(block.timestamp), blockHashes[i]),
+                uint48(block.number),
+                stateRoots[i]
+            );
 
-        _expectProveRevert(input, SignalService.SS_INVALID_CHECKPOINT.selector);
+            _expectProveRevert(input, SignalService.SS_INVALID_CHECKPOINT.selector);
+        }
     }
 
     // ---------------------------------------------------------------------

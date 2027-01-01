@@ -305,8 +305,7 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
     }
 
     /// @dev Makes `_callA` to `_tokenA` and `_callB` to `_tokenB` and asserts that the two have
-    /// the same outcome: both succeed or both revert, with the same return or revert data, and
-    /// each token emits the same events, itself.
+    /// the same outcome.
     function _assertSameOutcome(
         address _tokenA,
         TokenCall memory _callA,
@@ -315,20 +314,40 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
     )
         internal
     {
+        assertEq(_outcomeDifference(_tokenA, _callA, _tokenB, _callB), "");
+    }
+
+    /// @dev Makes `_callA` to `_tokenA` and `_callB` to `_tokenB` and returns how their outcomes
+    /// differ. It is empty if both succeed or both revert, with the same return or revert data,
+    /// and each token emits the same events, itself.
+    function _outcomeDifference(
+        address _tokenA,
+        TokenCall memory _callA,
+        address _tokenB,
+        TokenCall memory _callB
+    )
+        internal
+        returns (string memory)
+    {
         (bool successA, bytes memory returnDataA, Vm.Log[] memory logsA) =
             _performRecorded(_tokenA, _callA);
         (bool successB, bytes memory returnDataB, Vm.Log[] memory logsB) =
             _performRecorded(_tokenB, _callB);
 
-        assertEq(successA, successB, "one call succeeded, the other reverted");
-        assertEq(returnDataA, returnDataB, "different return data");
-        assertEq(logsA.length, logsB.length, "different number of events");
+        if (successA != successB) return "one call succeeded, the other reverted";
+        if (keccak256(returnDataA) != keccak256(returnDataB)) return "different return data";
+        if (logsA.length != logsB.length) return "different number of events";
         for (uint256 i; i < logsA.length; ++i) {
-            assertEq(logsA[i].emitter, _tokenA, "event not emitted by the first token");
-            assertEq(logsB[i].emitter, _tokenB, "event not emitted by the second token");
-            assertEq(logsA[i].topics, logsB[i].topics, "different event topics");
-            assertEq(logsA[i].data, logsB[i].data, "different event data");
+            if (logsA[i].emitter != _tokenA) return "event not emitted by the first token";
+            if (logsB[i].emitter != _tokenB) return "event not emitted by the second token";
+            if (keccak256(abi.encode(logsA[i].topics)) != keccak256(abi.encode(logsB[i].topics))) {
+                return "different event topics";
+            }
+            if (keccak256(logsA[i].data) != keccak256(logsB[i].data)) {
+                return "different event data";
+            }
         }
+        return "";
     }
 
     /// @dev The number of delegatecalls to `_target` among `_accesses`, which

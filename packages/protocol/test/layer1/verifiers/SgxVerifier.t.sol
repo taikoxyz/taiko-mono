@@ -34,7 +34,6 @@ abstract contract SgxVerifierTestBase is Test {
     uint8 internal constant TCB_OUT_OF_DATE = uint8(TCBStatus.TCB_OUT_OF_DATE);
     uint8 internal constant TCB_OUT_OF_DATE_CONFIG =
         uint8(TCBStatus.TCB_OUT_OF_DATE_CONFIGURATION_NEEDED);
-    uint8 internal constant TCB_REVOKED = uint8(TCBStatus.TCB_REVOKED); // rejected
 
     bytes32 internal constant MR_ENCLAVE = bytes32(uint256(0x1111));
     bytes32 internal constant MR_SIGNER = bytes32(uint256(0x2222));
@@ -352,12 +351,19 @@ abstract contract SgxVerifierTestBase is Test {
         assertEq(id, 0);
     }
 
-    function test_registerInstance_RevertWhen_TcbRevoked() external {
+    /// @dev Registration follows `isTcbStatusAccepted` for every status; the subclasses pin which
+    /// statuses that accepts.
+    function test_registerInstance_FollowsTcbStatusPolicy() external {
         _trustStandardEnclave();
-        bytes memory quote =
-            _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xBEEF), 3, 1, TCB_REVOKED);
-        vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
-        verifier.registerInstance(quote);
+        for (uint8 status; status <= uint8(type(TCBStatus).max); ++status) {
+            address instance = address(uint160(0x1000 + uint256(status)));
+            bytes memory quote =
+                _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, instance, 3, 1, status);
+            bool accepted = verifier.isTcbStatusAccepted(status);
+            if (!accepted) vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
+            verifier.registerInstance(quote);
+            assertEq(verifier.addressRegistered(instance), accepted);
+        }
     }
 
     function test_registerInstance_RevertWhen_WrongQuoteVersion() external {
@@ -928,15 +934,6 @@ contract SecureSgxVerifierTest is SgxVerifierTestBase {
     // Strict TCB-status policy
     // ---------------------------------------------------------------
 
-    function test_registerInstance_RevertWhen_TcbOutOfDate() external {
-        // The strict mainnet policy rejects out-of-date platforms.
-        _trustStandardEnclave();
-        bytes memory quote =
-            _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xC0FFEE), 3, 1, TCB_OUT_OF_DATE);
-        vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
-        verifier.registerInstance(quote);
-    }
-
     /// @dev Exhaustively check all 256 status bytes: exactly {OK, SW_HARDENING_NEEDED,
     /// CONFIGURATION_AND_SW_HARDENING_NEEDED} are accepted; every other value (the out-of-date
     /// statuses and any out-of-enum byte) is rejected - exact, never over-scoped.
@@ -1280,17 +1277,6 @@ contract InsecureSgxVerifierTest is SgxVerifierTestBase {
     {
         // InsecureSgxVerifier has no ATTRIBUTES pin (the base hook is a no-op) and no validity delay.
         return new InsecureSgxVerifier(_chainId, _owner, _attestation, _registrar);
-    }
-
-    function test_registerInstance_AcceptsOutOfDateTcb() external {
-        // The lenient policy accepts out-of-date platforms for dev-hardware liveness.
-        _trustStandardEnclave();
-        address instance = address(0xC0FFEE);
-        bytes memory quote =
-            _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, instance, 3, 1, TCB_OUT_OF_DATE);
-        uint256 id = verifier.registerInstance(quote);
-        assertEq(id, 0);
-        assertTrue(verifier.addressRegistered(instance));
     }
 
     /// @dev Exhaustively check all 256 status bytes: the lenient policy accepts exactly the
