@@ -422,6 +422,11 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         BridgedERC20V2 b = BridgedERC20V2(_bridgeIn(eTokenB, Bob, Bob, 1_000_000));
         _transferTokenOwnership(address(a), Emma);
 
+        // Owning a token gives no power over the vault.
+        vm.prank(Emma);
+        vm.expectRevert(bytes(NOT_OWNER));
+        tVault.pause();
+
         vm.expectEmit();
         emit EssentialContract.Paused(Emma);
         vm.prank(Emma);

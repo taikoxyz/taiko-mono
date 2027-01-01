@@ -39,6 +39,7 @@ contract TestBridge2_recallDisabled is TestBridge2Base {
         bytes32 hash = eBridge.hashMessage(sent);
 
         vm.chainId(taikoChainId);
+        assertFalse(taikoBridge.recallEnabled());
 
         // The state a pre-switch `failMessage` left behind; no entry point can write it now.
         stdstore.target(address(taikoBridge)).sig("messageStatus(bytes32)").with_key(hash)

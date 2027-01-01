@@ -715,6 +715,10 @@ contract TestERC20VaultPermit is CommonTest {
 
         vm.prank(Alice);
         vm.expectRevert(BaseVault.VAULT_INSUFFICIENT_FEE.selector);
+        eVault.sendTokenWithPermit2{ value: 999 }(op, 0, deadline, "");
+
+        vm.prank(Alice);
+        vm.expectRevert(BaseVault.VAULT_INSUFFICIENT_FEE.selector);
         eVault.sendToken(op);
     }
 

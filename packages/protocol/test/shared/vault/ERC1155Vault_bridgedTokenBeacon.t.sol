@@ -186,6 +186,9 @@ contract TestERC1155Vault_bridgedTokenBeacon is BridgedERC1155BeaconTestBase {
         vm.prank(Emma);
         vm.expectRevert(bytes(NOT_OWNER));
         tVault.upgradeTo(newVaultImpl);
+        vm.prank(Emma);
+        vm.expectRevert(bytes(NOT_OWNER));
+        tVault.upgradeToAndCall(newVaultImpl, "");
 
         // A single transaction of the vault owner, which touches none of the tokens.
         vm.record();

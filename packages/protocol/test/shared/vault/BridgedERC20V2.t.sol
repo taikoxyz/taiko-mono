@@ -65,7 +65,7 @@ contract TestBridgedERC20V2 is CommonTest {
         newToken.changeMigrationStatus(address(oldToken), true);
         vm.stopPrank();
 
-        // Nobody can mint except the vault and the owner
+        // Bob cannot mint directly.
         vm.prank(Bob);
         vm.expectRevert();
         newToken.mint(Bob, 10);
