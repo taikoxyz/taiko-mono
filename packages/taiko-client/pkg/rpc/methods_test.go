@@ -106,14 +106,10 @@ func TestGetSyncedL1SnippetFromAnchor(t *testing.T) {
 	)
 	require.Nil(t, err)
 
-	syncedL1StateRoot,
-		syncedL1Height,
-		syncedParentGasUsed,
-		err := client.GetSyncedL1SnippetFromAnchor(tx)
+	syncedL1StateRoot, syncedL1Height, err := client.GetSyncedL1SnippetFromAnchor(tx)
 	require.Nil(t, err)
 	require.Equal(t, l1StateRoot, syncedL1StateRoot)
 	require.Equal(t, l1Height, syncedL1Height)
-	require.Zero(t, syncedParentGasUsed)
 }
 
 func TestWaitTillL2ExecutionEngineSyncedContextErr(t *testing.T) {

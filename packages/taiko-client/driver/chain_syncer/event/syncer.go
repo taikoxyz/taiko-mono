@@ -284,11 +284,11 @@ func proposalParent(ctx context.Context, id *big.Int,
 
 func parentAnchorNumber(ctx context.Context, chainID, proposalID *big.Int, parent *types.Block,
 	getState func(*bind.CallOpts) (*shastaBindings.AnchorBlockState, error),
-	readTx func(*types.Transaction) (common.Hash, uint64, uint32, error),
+	readTx func(*types.Transaction) (common.Hash, uint64, error),
 ) (uint64, error) {
 	if chainID.Cmp(params.TaikoMainnetNetworkID) == 0 &&
 		proposalID.Uint64() <= manifest.MainnetAnchorCheckSkipProposalOffset {
-		_, n, _, err := readTx(parent.Transactions()[0])
+		_, n, err := readTx(parent.Transactions()[0])
 		return n, err
 	}
 	state, err := getState(&bind.CallOpts{BlockHash: parent.Hash(), Context: ctx})
@@ -296,7 +296,7 @@ func parentAnchorNumber(ctx context.Context, chainID, proposalID *big.Int, paren
 		return 0, err
 	}
 	if proposalID.Cmp(common.Big1) == 0 && parent.Number().Sign() != 0 {
-		_, n, _, err := readTx(parent.Transactions()[0])
+		_, n, err := readTx(parent.Transactions()[0])
 		return n, err
 	}
 	return state.AnchorBlockNumber.Uint64(), nil

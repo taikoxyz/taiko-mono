@@ -1,11 +1,12 @@
 package anchortxvalidator
 
 import (
+	"bytes"
 	"fmt"
 	"math/big"
 
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/consensus/taiko"
 	"github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
@@ -40,7 +41,7 @@ func New(taikoAnchor common.Address, chainID *big.Int, rpc *rpc.Client) (*Anchor
 	}, nil
 }
 
-// ValidateAnchorTx checks whether the given transaction is a valid `TaikoAnchor.anchorV3` transaction.
+// ValidateAnchorTx checks whether the given transaction is a valid `Anchor.anchorV4` transaction.
 func (v *AnchorTxValidator) ValidateAnchorTx(tx *types.Transaction) error {
 	if tx.To() == nil || *tx.To() != v.taikoAnchorAddress {
 		return fmt.Errorf(
@@ -59,16 +60,18 @@ func (v *AnchorTxValidator) ValidateAnchorTx(tx *types.Transaction) error {
 		return fmt.Errorf("invalid anchor transaction sender: %s", sender)
 	}
 
-	var method *abi.Method
-	if method, err = encoding.ShastaAnchorABI.MethodById(tx.Data()); err != nil {
-		if method, err = encoding.TaikoAnchorABI.MethodById(tx.Data()); err != nil {
-			return fmt.Errorf("failed to get anchor transaction method: %w", err)
+	// The execution client, not this check, refuses a block with the anchor of a retired fork.
+	for _, selector := range [][]byte{taiko.AnchorSelector, taiko.AnchorV2Selector, taiko.AnchorV3Selector} {
+		if bytes.HasPrefix(tx.Data(), selector) {
+			return nil
 		}
 	}
 
-	switch method.Name {
-	case "anchor", "anchorV2", "anchorV3", "anchorV4":
-	default:
+	method, err := encoding.ShastaAnchorABI.MethodById(tx.Data())
+	if err != nil {
+		return fmt.Errorf("failed to get anchor transaction method: %w", err)
+	}
+	if method.Name != "anchorV4" {
 		return fmt.Errorf("invalid anchor transaction method: %s", method.Name)
 	}
 

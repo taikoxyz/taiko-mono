@@ -12,7 +12,6 @@ import (
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/rawdb"
@@ -137,11 +136,7 @@ func (s *DriverTestSuite) TestProcessL1Blocks() {
 		anchorTx, err := s.d.rpc.L2.TransactionInBlock(context.Background(), header.Hash(), 0)
 		s.Nil(err)
 
-		var method *abi.Method
-		method, err = encoding.ShastaAnchorABI.MethodById(anchorTx.Data())
-		if err != nil {
-			method, err = encoding.TaikoAnchorABI.MethodById(anchorTx.Data())
-		}
+		method, err := encoding.ShastaAnchorABI.MethodById(anchorTx.Data())
 		s.Nil(err)
 		s.Contains(method.Name, "anchor")
 	}

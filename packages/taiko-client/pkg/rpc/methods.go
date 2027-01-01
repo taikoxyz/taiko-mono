@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"math/big"
 	"os"
-	"reflect"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
 	"github.com/ethereum/go-ethereum"
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -667,28 +665,10 @@ func (c *Client) canonicalAnchorHeader(ctx context.Context, blockID *big.Int) (*
 		log.Error("Failed to fetch L2 block", "blockID", blockID, "error", err)
 		return nil, err
 	}
-	parent, err := c.L2.BlockByHash(ctx, block.ParentHash())
-	if err != nil {
-		log.Error("Failed to fetch L2 parent block", "blockID", blockID, "parentHash", block.ParentHash(), "error", err)
-		return nil, err
-	}
-
-	l1StateRoot, l1HeightInAnchor, parentGasUsed, err := c.GetSyncedL1SnippetFromAnchor(
-		block.Transactions()[0],
-	)
+	l1StateRoot, l1HeightInAnchor, err := c.GetSyncedL1SnippetFromAnchor(block.Transactions()[0])
 	if err != nil {
 		log.Error("Failed to parse L1 snippet from anchor transaction", "blockID", blockID, "error", err)
 		return nil, err
-	}
-
-	if parentGasUsed != 0 && parentGasUsed != uint32(parent.GasUsed()) {
-		log.Info(
-			"Reorg detected due to parent gas used mismatch",
-			"blockID", blockID,
-			"parentGasUsedInAnchor", parentGasUsed,
-			"parentGasUsed", parent.GasUsed(),
-		)
-		return nil, nil
 	}
 
 	l1Header, err := c.L1.HeaderByNumber(ctx, new(big.Int).SetUint64(l1HeightInAnchor))
@@ -732,114 +712,26 @@ func (c *Client) ProposalLastBlockID(ctx context.Context, proposalID *big.Int) (
 	return blockID.ToInt(), nil
 }
 
-// GetSyncedL1SnippetFromAnchor parses the anchor transaction calldata, and returns the synced L1 snippet,
-func (c *Client) GetSyncedL1SnippetFromAnchor(tx *types.Transaction) (
-	l1StateRoot common.Hash,
-	l1Height uint64,
-	parentGasUsed uint32,
-	err error,
-) {
-	var method *abi.Method
-	if method, err = encoding.ShastaAnchorABI.MethodById(tx.Data()); err != nil {
-		if method, err = encoding.TaikoAnchorABI.MethodById(tx.Data()); err != nil {
-			return common.Hash{}, 0, 0, fmt.Errorf("failed to get anchor method by ID: %w", err)
-		}
+// GetSyncedL1SnippetFromAnchor returns the L1 state root and the L1 height in the calldata of an anchorV4 transaction.
+func (c *Client) GetSyncedL1SnippetFromAnchor(tx *types.Transaction) (common.Hash, uint64, error) {
+	method, err := encoding.ShastaAnchorABI.MethodById(tx.Data())
+	if err != nil {
+		return common.Hash{}, 0, fmt.Errorf("failed to get anchor method by ID: %w", err)
 	}
-
-	var ok bool
-	switch method.Name {
-	case "anchorV2", "anchorV3":
-		args := map[string]interface{}{}
-
-		if err := method.Inputs.UnpackIntoMap(args, tx.Data()[4:]); err != nil {
-			return common.Hash{}, 0, 0, err
-		}
-
-		l1Height, ok = args["_anchorBlockId"].(uint64)
-		if !ok {
-			return common.Hash{},
-				0,
-				0,
-				errors.New("failed to parse anchorBlockId from anchorV2 / anchorV3 transaction calldata")
-		}
-		l1StateRoot, ok = args["_anchorStateRoot"].([32]byte)
-		if !ok {
-			return common.Hash{},
-				0,
-				0,
-				errors.New("failed to parse anchorStateRoot from anchorV2 / anchorV3 transaction calldata")
-		}
-		parentGasUsed, ok = args["_parentGasUsed"].(uint32)
-		if !ok {
-			return common.Hash{},
-				0,
-				0,
-				errors.New("failed to parse parentGasUsed from anchorV2 / anchorV3 transaction calldata")
-		}
-	case "anchorV4":
-		args := map[string]interface{}{}
-
-		if err := method.Inputs.UnpackIntoMap(args, tx.Data()[4:]); err != nil {
-			return common.Hash{}, 0, 0, err
-		}
-
-		checkpointParams, exists := args["_checkpoint"]
-		if !exists {
-			return common.Hash{},
-				0,
-				0,
-				errors.New("anchor transaction calldata missing checkpoint params")
-		}
-
-		blockValue := reflect.ValueOf(checkpointParams)
-		if blockValue.Kind() != reflect.Struct {
-			return common.Hash{},
-				0,
-				0,
-				errors.New("unexpected checkpoint params type in anchor transaction calldata")
-		}
-
-		blockNumberField := blockValue.FieldByName("BlockNumber")
-		if !blockNumberField.IsValid() {
-			return common.Hash{},
-				0,
-				0,
-				errors.New("anchorBlockNumber field missing in anchor transaction calldata")
-		}
-
-		blockNumber, ok := blockNumberField.Interface().(*big.Int)
-		if !ok {
-			return common.Hash{},
-				0,
-				0,
-				errors.New("failed to parse anchorBlockNumber from anchor transaction calldata")
-		}
-		l1Height = blockNumber.Uint64()
-
-		stateRootField := blockValue.FieldByName("StateRoot")
-		if !stateRootField.IsValid() {
-			return common.Hash{},
-				0,
-				0,
-				errors.New("anchorStateRoot field missing in anchor transaction calldata")
-		}
-
-		root, ok := stateRootField.Interface().([32]byte)
-		if !ok {
-			return common.Hash{},
-				0,
-				0,
-				errors.New("failed to parse anchorStateRoot from anchor transaction calldata")
-		}
-		l1StateRoot = root
-	default:
-		return common.Hash{}, 0, 0, fmt.Errorf(
-			"invalid method name for anchor / anchorV2 / anchorV3 / anchorV4 transaction: %s",
-			method.Name,
-		)
+	if method.Name != "anchorV4" {
+		return common.Hash{}, 0, fmt.Errorf("invalid anchor transaction method: %s", method.Name)
 	}
-
-	return l1StateRoot, l1Height, parentGasUsed, nil
+	args, err := method.Inputs.Unpack(tx.Data()[4:])
+	if err != nil {
+		return common.Hash{}, 0, err
+	}
+	var anchor struct {
+		Checkpoint shastaBindings.ICheckpointStoreCheckpoint
+	}
+	if err := method.Inputs.Copy(&anchor, args); err != nil {
+		return common.Hash{}, 0, err
+	}
+	return anchor.Checkpoint.StateRoot, anchor.Checkpoint.BlockNumber.Uint64(), nil
 }
 
 // CalculateBaseFee calculates the base fee after fork from the L2 protocol.
@@ -1109,7 +1001,7 @@ func (c *Client) GetProposalByID(
 		return nil, nil, fmt.Errorf("failed to get L2 block by ID %d: %w", blockID.ToInt(), err)
 	}
 
-	_, anchorNumber, _, err := c.GetSyncedL1SnippetFromAnchor(block.Transactions()[0])
+	_, anchorNumber, err := c.GetSyncedL1SnippetFromAnchor(block.Transactions()[0])
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get synced L1 snippet from anchor transaction: %w", err)
 	}

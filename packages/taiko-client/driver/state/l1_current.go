@@ -84,7 +84,7 @@ func (s *State) ResetL1Current(ctx context.Context, blockID *big.Int) error {
 			return fmt.Errorf("no transactions found in block %d", blockIDFromLastProposal.ToInt())
 		}
 		// Fetch the anchor block number from the anchorV4 transaction for blocks.
-		_, anchorBlockNumber, _, err := s.rpc.GetSyncedL1SnippetFromAnchor(blockFromLastProposal.Transactions()[0])
+		_, anchorBlockNumber, err := s.rpc.GetSyncedL1SnippetFromAnchor(blockFromLastProposal.Transactions()[0])
 		if err != nil {
 			return fmt.Errorf("failed to decode anchorV4 block params: %w", err)
 		}

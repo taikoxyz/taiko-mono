@@ -266,12 +266,11 @@ func (s *ChainSyncerTestSuite) TestShastaInvalidBlobs() {
 	protocolCfg, err := s.RPCClient.ShastaClients.Inbox.GetConfig(nil)
 	s.Nil(err)
 
-	l1StateRoot, l1Height, parentGasUsed, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head.Transactions()[0])
+	l1StateRoot, l1Height, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head.Transactions()[0])
 	s.Nil(err)
 	s.NotEqual(common.Hash{}, l1StateRoot)
 	s.Equal(common.HexToAddress(os.Getenv("L2_SUGGESTED_FEE_RECIPIENT")), head.Coinbase())
 	s.NotZero(l1Height)
-	s.Zero(parentGasUsed)
 
 	txCandidate, err := s.proposalBuilder.Build(
 		context.Background(),
@@ -296,19 +295,18 @@ func (s *ChainSyncerTestSuite) TestShastaInvalidBlobs() {
 	s.Equal(head.Extra()[0], head2.Extra()[0])
 	s.Equal(protocolCfg.BasefeeSharingPctg, core.DecodeShastaBasefeeSharingPctg(head2.Header().Extra))
 
-	l1StateRoot2, l1Height2, parentGasUsed2, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head2.Transactions()[0])
+	l1StateRoot2, l1Height2, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head2.Transactions()[0])
 	s.Nil(err)
 	s.NotZero(l1Height2)
 	s.NotEqual(common.Hash{}, l1StateRoot2)
 	s.Equal(l1Height, l1Height2)
-	s.Zero(parentGasUsed2)
 }
 
 func (s *ChainSyncerTestSuite) TestShastaValidBlobs() {
 	head, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
 	s.Nil(err)
 
-	l1StateRoot, l1Height, _, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head.Transactions()[0])
+	l1StateRoot, l1Height, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head.Transactions()[0])
 	s.Nil(err)
 	s.NotEqual(common.Hash{}, l1StateRoot)
 
@@ -333,12 +331,11 @@ func (s *ChainSyncerTestSuite) TestShastaValidBlobs() {
 	s.Equal(head.Extra()[0], head2.Extra()[0])
 	s.Equal(protocolCfg.BasefeeSharingPctg, core.DecodeShastaBasefeeSharingPctg(head2.Header().Extra))
 
-	l1StateRoot2, l1Height2, parentGasUsed, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head2.Transactions()[0])
+	l1StateRoot2, l1Height2, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head2.Transactions()[0])
 	s.Nil(err)
 	s.NotEqual(common.Hash{}, l1StateRoot2)
 	s.NotZero(l1Height2)
 	s.Less(l1Height, l1Height2)
-	s.Zero(parentGasUsed)
 }
 
 func (s *ChainSyncerTestSuite) TestShastaProposalWithMultipleBlocks() {

@@ -160,10 +160,7 @@ func (c *reorgedChain) GetBlockByNumber(number gethrpc.BlockNumber, full bool) (
 	return c.l1[number], nil
 }
 
-func (c *reorgedChain) GetBlockByHash(hash common.Hash, full bool) (any, error) {
-	if full {
-		return l2Block(0)
-	}
+func (c *reorgedChain) GetBlockByHash(hash common.Hash, _ bool) (any, error) {
 	for _, header := range c.l1 {
 		if header.Hash() == hash {
 			return header, nil

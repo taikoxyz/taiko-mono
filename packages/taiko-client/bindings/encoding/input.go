@@ -6,13 +6,10 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
 
-	ontakeBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/ontake"
-	pacayaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/pacaya"
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
 )
 
@@ -38,105 +35,35 @@ var (
 
 // Contract ABIs.
 var (
-	// Ontake fork
-	TaikoL1ABI      *abi.ABI
-	TaikoL2ABI      *abi.ABI
-	LibProposingABI *abi.ABI
-	LibProvingABI   *abi.ABI
-	LibUtilsABI     *abi.ABI
-	LibVerifyingABI *abi.ABI
-	SGXVerifierABI  *abi.ABI
-	ForkRouterABI   *abi.ABI
-
-	// Pacaya fork
-	TaikoAnchorABI *abi.ABI
-
 	// Shasta / Unzen fork
-	ShastaInboxABI           *abi.ABI
-	ShastaAnchorABI          *abi.ABI
-	BondManagerABI           *abi.ABI
-	ShastaProposedEventTopic common.Hash
-	ShastaProvedEventTopic   common.Hash
+	ShastaInboxABI  *abi.ABI
+	ShastaAnchorABI *abi.ABI
 
 	customErrorMaps []map[string]abi.Error
+
+	// sgxVerifierErrors are the errors of SgxVerifier.verifyProof that Inbox.prove can return. The client has no
+	// binding of that contract.
+	sgxVerifierErrors = map[string]abi.Error{
+		"SGX_INVALID_PROOF":    abi.NewError("SGX_INVALID_PROOF", nil),
+		"SGX_INVALID_INSTANCE": abi.NewError("SGX_INVALID_INSTANCE", nil),
+	}
 )
 
 func init() {
 	var err error
 
-	if TaikoL1ABI, err = ontakeBindings.TaikoL1ClientMetaData.GetAbi(); err != nil {
-		log.Crit("Get TaikoL1 ABI error", "error", err)
-	}
-
-	if TaikoL2ABI, err = ontakeBindings.TaikoL2ClientMetaData.GetAbi(); err != nil {
-		log.Crit("Get TaikoL2 ABI error", "error", err)
-	}
-
-	if LibProposingABI, err = ontakeBindings.LibProposingMetaData.GetAbi(); err != nil {
-		log.Crit("Get LibProposing ABI error", "error", err)
-	}
-
-	if LibProvingABI, err = ontakeBindings.LibProvingMetaData.GetAbi(); err != nil {
-		log.Crit("Get LibProving ABI error", "error", err)
-	}
-
-	if LibUtilsABI, err = ontakeBindings.LibUtilsMetaData.GetAbi(); err != nil {
-		log.Crit("Get LibUtils ABI error", "error", err)
-	}
-
-	if LibVerifyingABI, err = ontakeBindings.LibVerifyingMetaData.GetAbi(); err != nil {
-		log.Crit("Get LibVerifying ABI error", "error", err)
-	}
-
-	if SGXVerifierABI, err = ontakeBindings.SgxVerifierMetaData.GetAbi(); err != nil {
-		log.Crit("Get SGXVerifier ABI error", "error", err)
-	}
-
-	if ForkRouterABI, err = ontakeBindings.ForkRouterMetaData.GetAbi(); err != nil {
-		log.Crit("Get ForkRouter ABI error", "error", err)
-	}
-
-	if TaikoAnchorABI, err = pacayaBindings.TaikoAnchorClientMetaData.GetAbi(); err != nil {
-		log.Crit("Get TaikoAnchor ABI error", "error", err)
-	}
-
 	if ShastaInboxABI, err = shastaBindings.ShastaInboxClientMetaData.GetAbi(); err != nil {
 		log.Crit("Get inbox ABI error", "error", err)
-	}
-
-	if proposedEvent, ok := ShastaInboxABI.Events["Proposed"]; ok {
-		ShastaProposedEventTopic = proposedEvent.ID
-	} else {
-		log.Crit("Proposed event not found in inbox ABI")
-	}
-
-	if provedEvent, ok := ShastaInboxABI.Events["Proved"]; ok {
-		ShastaProvedEventTopic = provedEvent.ID
-	} else {
-		log.Crit("Proved event not found in inbox ABI")
 	}
 
 	if ShastaAnchorABI, err = shastaBindings.ShastaAnchorMetaData.GetAbi(); err != nil {
 		log.Crit("Get Anchor ABI error", "error", err)
 	}
 
-	if BondManagerABI, err = shastaBindings.BondManagerMetaData.GetAbi(); err != nil {
-		log.Crit("Get BondManager ABI error", "error", err)
-	}
-
 	customErrorMaps = []map[string]abi.Error{
-		TaikoL1ABI.Errors,
-		TaikoL2ABI.Errors,
-		LibProposingABI.Errors,
-		LibProvingABI.Errors,
-		LibUtilsABI.Errors,
-		LibVerifyingABI.Errors,
-		SGXVerifierABI.Errors,
-		ForkRouterABI.Errors,
-		TaikoAnchorABI.Errors,
 		ShastaInboxABI.Errors,
 		ShastaAnchorABI.Errors,
-		BondManagerABI.Errors,
+		sgxVerifierErrors,
 	}
 }
 
