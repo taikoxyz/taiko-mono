@@ -65,7 +65,12 @@ func (h *ProposalEventHandler) Handle(
 
 	metrics.ProverReceivedProposedBlockGauge.Set(float64(proposalID.Uint64()))
 
-	h.SharedState.SetL1Current(l1Header)
+	// If a reorg has dropped the block since the check above, the cursors must not move past this proposal ID.
+	newL1Current, err := h.RPC.L1.HeaderByHash(ctx, meta.GetRawBlockHash())
+	if err != nil {
+		return err
+	}
+	h.SharedState.SetL1Current(newL1Current)
 	h.SharedState.SetLastHandledProposalID(proposalID.Uint64())
 
 	go func() {
@@ -94,13 +99,13 @@ func (h *ProposalEventHandler) Handle(
 			}
 			// Roll the cursors back, so that the periodic proposal re-scan can pick this
 			// proposal up again, otherwise it would be skipped forever.
-			if !h.SharedState.RollbackProposalCursor(ctx, proposalID.Uint64()-1, l1Header) {
+			if !h.SharedState.RollbackProposalCursor(ctx, proposalID.Uint64()-1, newL1Current) {
 				return
 			}
 			log.Error(
 				"Handle proposed event error, rolled back the proposal cursor for a re-scan",
 				"proposalID", proposalID,
-				"l1Height", l1Header.Number,
+				"l1Height", newL1Current.Number,
 				"error", err,
 			)
 		}
