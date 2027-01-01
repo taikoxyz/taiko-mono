@@ -124,6 +124,15 @@ updates:
       timezone: "America/New_York"
     open-pull-requests-limit: 3
     groups:
+      # viem and wagmi change runtime behavior in minor releases, so bridge-ui needs a check with a
+      # connected wallet. This group stays first: a dependency joins the first group it matches.
+      npm-wallet-updates:
+        applies-to: version-updates
+        patterns:
+          - "@wagmi/*"
+          - "@web3modal/*"
+          - "abitype"
+          - "viem"
       npm-updates:
         applies-to: version-updates
         patterns:
