@@ -8,6 +8,7 @@ import {
   ExecutionRevertedError,
   type Hex,
   isAddressEqual,
+  isHex,
 } from 'viem';
 
 import { erc20VaultAbi } from '$abi';
@@ -62,8 +63,8 @@ const contractAnswered = (error: unknown): boolean => {
   );
   if (!(cause instanceof ContractFunctionRevertedError)) return cause !== null;
   // viem builds this class for rpc code 3 and for -32603 alike, so a gateway's internal error
-  // arrives wearing a revert's class.
-  const hasRevertData = !!cause.raw && cause.raw !== '0x';
+  // arrives wearing a revert's class. `raw` is the error's data field as it came, which can be text.
+  const hasRevertData = isHex(cause.raw) && cause.raw !== '0x';
   return hasRevertData || /revert/i.test(cause.reason ?? '');
 };
 
