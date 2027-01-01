@@ -62,8 +62,9 @@ fails, the finalization check alone decides). Set a distance only when the
 configured Raiko host serves `risc0` proofs.
 
 `--prover.sp1ProofPercentage` proves a fixed share of the proposals with SP1, and
-`--prover.forceSP1Proof` requests SP1 for all of them. `bin/taiko-client prover --help`
-lists their rules, environment variables and defaults.
+`--prover.forceSP1Proof` requests SP1 for all of them, unless `--prover.forceSGXProof`
+is set. `bin/taiko-client prover --help` lists their rules, environment variables and
+defaults.
 
 ### SGX_RETH companion proofs
 

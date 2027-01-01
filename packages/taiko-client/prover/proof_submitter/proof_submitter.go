@@ -130,6 +130,13 @@ func (s *ProofSubmitter) RequestProof(ctx context.Context, meta *metadata.TaikoP
 	if err != nil {
 		return err
 	}
+	// An L2 reorg between the two reads can leave no blocks in the range. The caller retries and reads both ends again.
+	if prevProposalLastBlockID.Cmp(header.Number) >= 0 {
+		return fmt.Errorf(
+			"proposal %d has no blocks: it ends at %d, the proposal before it at %d",
+			proposalID, header.Number, prevProposalLastBlockID,
+		)
+	}
 	blockStateOpts := &bind.CallOpts{Context: ctx}
 	if prevProposalLastBlockID.Cmp(common.Big0) == 0 {
 		blockStateOpts.BlockNumber = common.Big0

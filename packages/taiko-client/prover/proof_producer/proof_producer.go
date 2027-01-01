@@ -11,7 +11,6 @@ import (
 
 var (
 	ErrEmptyProof      = errors.New("proof is empty")
-	ErrInvalidLength   = errors.New("invalid items length")
 	ErrProofInProgress = errors.New("work_in_progress")
 	ErrRetry           = errors.New("retry")
 	ErrProofFailed     = errors.New("proof task failed")

@@ -204,9 +204,6 @@ func (s *ComposeProofProducer) requestBatchProof(
 
 	proposals := make([]*RaikoProposalV4, 0, len(opts))
 	for i, meta := range metas {
-		if opts[i].FirstBlockNumber.Cmp(opts[i].LastHeader.Number) > 0 {
-			return nil, ErrInvalidLength
-		}
 		proposals = append(proposals, &RaikoProposalV4{
 			ProposalID: meta.GetProposalID(),
 			Checkpoint: &RaikoCheckpoint{
