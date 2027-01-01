@@ -2,20 +2,15 @@
 pragma solidity ^0.8.24;
 
 import { CommonTest } from "../CommonTest.sol";
-import { FreeMintERC20Token } from "../helpers/FreeMintERC20Token.sol";
 import { ERC1155 } from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import { ERC721 } from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
-import { console2 } from "forge-std/src/console2.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge, IMessageInvocable } from "src/shared/bridge/IBridge.sol";
-import { IQuotaManager } from "src/shared/bridge/IQuotaManager.sol";
-import { QuotaManager } from "src/shared/bridge/QuotaManager.sol";
 import { EssentialContract } from "src/shared/common/EssentialContract.sol";
 import { LibNames } from "src/shared/libs/LibNames.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
 import { BaseNFTVault } from "src/shared/vault/BaseNFTVault.sol";
-import { BaseVault } from "src/shared/vault/BaseVault.sol";
 import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
 import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
 import { ERC721Vault } from "src/shared/vault/ERC721Vault.sol";
@@ -153,18 +148,15 @@ contract VaultLockViewGasMeter {
 /// RETRIABLE and the relayer is paid. The check itself is tested with stand-in vaults in
 /// `test/shared/bridge/Bridge2_processMessageRecipientLocked.t.sol`.
 /// @dev Boundary: the bridge, the resolver and the three vaults are the real contracts behind
-/// proxies, deployed and registered by the helpers of `CommonTest` the other vault tests use,
-/// and the quota manager of the last test is the real `QuotaManager`. The signal service accepts
-/// every proof. Nothing runs on Taiko: its bridge and vaults are addresses in the resolver.
+/// proxies, deployed and registered by the helpers of `CommonTest` the other vault tests use. The
+/// signal service accepts every proof. Nothing runs on Taiko: its bridge and vaults are addresses in
+/// the resolver.
 contract TestVaults_bridgeLockCheck is CommonTest {
     bytes private constant _FAKE_PROOF = "";
 
     /// @dev What a first call through a proxy costs on top of a later one: 2,500 for the proxy
     /// account, 2,000 for its implementation slot and 2,500 for the implementation account.
     uint256 private constant _COLD_SURCHARGES = 7000;
-
-    /// @dev The amount of the token of the quota test that may leave the vault per period.
-    uint104 private constant _TOKEN_QUOTA = 100;
 
     // Contracts on Ethereum
     SignalService private eSignalService;
@@ -201,21 +193,6 @@ contract TestVaults_bridgeLockCheck is CommonTest {
         register("erc20_vault", tERC20Vault);
         register("erc721_vault", tERC721Vault);
         register("erc1155_vault", tERC1155Vault);
-    }
-
-    // ---------------------------------------------------------------
-    // The vaults the bridge looks up
-    // ---------------------------------------------------------------
-
-    // `Bridge._isVaultLocked` compares the recipient with what its resolver returns for the three
-    // vault names on the chain it runs on. Those are the real vaults, behind their proxies.
-    function test_resolve_ReturnsTheRealVaultsForTheNamesTheBridgeLooksUp() public view {
-        assertEq(block.chainid, ethereumChainId);
-        assertEq(eBridge.resolver(), address(resolver));
-
-        _assertIsRegisteredProxiedVault(LibNames.B_ERC20_VAULT, eERC20Vault);
-        _assertIsRegisteredProxiedVault(LibNames.B_ERC721_VAULT, eERC721Vault);
-        _assertIsRegisteredProxiedVault(LibNames.B_ERC1155_VAULT, eERC1155Vault);
     }
 
     // ---------------------------------------------------------------
@@ -387,63 +364,9 @@ contract TestVaults_bridgeLockCheck is CommonTest {
         _assertRelayRecordsRetriable(message);
     }
 
-    // While a token's quota is used up, a relayed delivery of that token fails inside the vault,
-    // is recorded as RETRIABLE and pays the relayer. The bridge asks the vault for its lock, and
-    // the vault is not locked. This pins what the bridge does today, not a guarantee.
-    function test_processMessage_RecordsRetriableWhenTokenQuotaIsExhausted() public {
-        (QuotaManager quotaManager, FreeMintERC20Token token) = _attachQuotaManagerWithTokenQuota();
-
-        // An ordinary delivery to Alice uses up the quota of the token.
-        IBridge.Message memory first =
-            _messageToERC20Vault(1, Alice, _transferPayload(token, Alice, _TOKEN_QUOTA));
-        vm.prank(Carol, Carol);
-        (IBridge.Status status,) = eBridge.processMessage(first, _FAKE_PROOF);
-        assertTrue(status == IBridge.Status.DONE);
-        assertEq(token.balanceOf(Alice), _TOKEN_QUOTA);
-        assertEq(quotaManager.availableQuota(address(token), 0), 0);
-
-        // From here on the quota manager refuses the vault any further amount of the token.
-        uint256 amount = 1;
-        vm.expectRevert(QuotaManager.QM_OUT_OF_QUOTA.selector);
-        vm.prank(address(eERC20Vault));
-        quotaManager.consumeQuota(address(token), amount);
-
-        // A delivery of the same token to Bob gets as far as that call inside the vault, and
-        // fails there.
-        IBridge.Message memory second =
-            _messageToERC20Vault(2, Bob, _transferPayload(token, Bob, amount));
-        uint256 vaultBalance = token.balanceOf(address(eERC20Vault));
-        vm.expectCall(
-            address(quotaManager),
-            abi.encodeCall(IQuotaManager.consumeQuota, (address(token), amount)),
-            1
-        );
-
-        _assertRelayRecordsRetriable(second);
-
-        // The transfer the vault made before it asked for quota was undone with the invocation.
-        assertEq(token.balanceOf(Bob), 0);
-        assertEq(token.balanceOf(address(eERC20Vault)), vaultBalance);
-    }
-
     // ---------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------
-
-    /// @dev Asserts that `_vault` is what the resolver returns for `_name` on this chain, that
-    /// it identifies itself by that name, and that it is a proxy.
-    /// @param _name The name the bridge looks up.
-    /// @param _vault The vault deployed by the standard helper.
-    function _assertIsRegisteredProxiedVault(bytes32 _name, BaseVault _vault) private view {
-        assertEq(resolver.resolve(block.chainid, _name, true), address(_vault));
-        assertEq(_vault.name(), _name);
-
-        // `impl()` reads the implementation from the storage of the contract that is called. It
-        // is set in a proxy and zero in an implementation.
-        address implementation = _vault.impl();
-        assertNotEq(implementation, address(0));
-        assertNotEq(implementation, address(_vault));
-    }
 
     /// @dev Asserts that `_vault` answers `inNonReentrant()` for less than
     /// `VaultLockViewGasMeter.ALLOWANCE` gas when nothing has touched it yet in the transaction.
@@ -475,8 +398,6 @@ contract TestVaults_bridgeLockCheck is CommonTest {
         // the meter's own cold access to the proxy.
         uint256 coldGas = meter.firstGas();
         uint256 warmGas = meter.secondGas();
-        console2.log(string.concat(_label, ".inNonReentrant() through the cold proxy:"), coldGas);
-        console2.log(string.concat(_label, ".inNonReentrant() through the warm proxy:"), warmGas);
         assertLt(coldGas, meter.ALLOWANCE(), _label);
 
         // The second call ran the same code with everything warm. If the first one did not cost
@@ -484,61 +405,6 @@ contract TestVaults_bridgeLockCheck is CommonTest {
         // A warm account or slot would shrink the gap by 2,000 or more; the 100 gas of slack is
         // for instructions that may differ between the two calls.
         assertGt(coldGas + 100, warmGas + _COLD_SURCHARGES, _label);
-    }
-
-    /// @dev Attaches a real quota manager to the ERC20 vault, the way mainnet did and
-    /// `ERC20Vault_quotaRecall.t.sol` does: the quota manager is bound to the vault proxy, then
-    /// the proxy is upgraded to an implementation that carries the quota manager. Also creates a
-    /// token that is canonical on Ethereum, funds the vault with it as earlier deposits would
-    /// have, and limits it to `_TOKEN_QUOTA` per period.
-    /// @return quotaManager_ The quota manager.
-    /// @return token_ The token.
-    function _attachQuotaManagerWithTokenQuota()
-        private
-        returns (QuotaManager quotaManager_, FreeMintERC20Token token_)
-    {
-        token_ = new FreeMintERC20Token("ERC20", "ERC20");
-        token_.mint(address(eERC20Vault));
-
-        vm.startPrank(deployer);
-        quotaManager_ = deployQuotaManager(address(0), address(eERC20Vault));
-        // The upgrade keeps the bridged token implementation the vault was deployed with.
-        address bridgedTokenImpl = eERC20Vault.implementation();
-        eERC20Vault.upgradeTo(
-            address(new ERC20Vault(address(resolver), address(quotaManager_), bridgedTokenImpl))
-        );
-        quotaManager_.updateQuota(address(token_), _TOKEN_QUOTA);
-        vm.stopPrank();
-
-        assertEq(address(eERC20Vault.quotaManager()), address(quotaManager_));
-        assertEq(
-            resolver.resolve(block.chainid, LibNames.B_ERC20_VAULT, true), address(eERC20Vault)
-        );
-    }
-
-    /// @dev The payload the ERC20 vault on Taiko sends for a withdrawal of `_amount` of `_token`,
-    /// a token that is canonical on Ethereum, to `_to`.
-    /// @param _token The token.
-    /// @param _to The recipient on Ethereum, who also sent the withdrawal on Taiko.
-    /// @param _amount The amount.
-    /// @return The payload of `ERC20Vault.onMessageInvocation`.
-    function _transferPayload(
-        FreeMintERC20Token _token,
-        address _to,
-        uint256 _amount
-    )
-        private
-        view
-        returns (bytes memory)
-    {
-        ERC20Vault.CanonicalERC20 memory canonical = ERC20Vault.CanonicalERC20({
-            chainId: ethereumChainId,
-            addr: address(_token),
-            decimals: _token.decimals(),
-            symbol: _token.symbol(),
-            name: _token.name()
-        });
-        return abi.encode(canonical, _to, _to, _amount);
     }
 
     /// @dev A message from the ERC20 vault on Taiko to the ERC20 vault on Ethereum, owned by

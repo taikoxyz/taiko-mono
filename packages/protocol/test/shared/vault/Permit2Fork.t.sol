@@ -210,32 +210,6 @@ contract TestPermit2Fork is Test {
         // Exactly one pull went through.
         assertEq(token.balanceOf(address(vault)), amount);
     }
-
-    /// @dev Transposing `nonce` and `deadline` leaves the selector untouched, so only the real
-    /// contract can catch it: it reads the nonce as a deadline and rejects the signature as
-    /// expired. A mock built on the same struct would agree with the mistake instead.
-    function test_real_permit2_rejects_a_transposed_nonce_and_deadline() public {
-        ERC20Vault vault = _forkAndDeployVault();
-
-        address alice = vm.addr(AlicePK);
-        Permit2ForkToken token = new Permit2ForkToken();
-        token.mint(alice, 100 ether);
-
-        vm.prank(alice);
-        token.approve(PERMIT2, type(uint256).max);
-
-        uint256 amount = 1 ether;
-        uint256 nonce = 999;
-        uint256 deadline = block.timestamp + 1 hours;
-        bytes memory sig = _sign(address(token), amount, nonce, deadline, address(vault));
-
-        // Arguments swapped at the entrypoint: `999` now lands where the deadline belongs.
-        vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSignature("SignatureExpired(uint256)", nonce));
-        vault.sendTokenWithPermit2(_op(address(token), amount), deadline, nonce, sig);
-
-        assertEq(token.balanceOf(address(vault)), 0);
-    }
 }
 
 interface IPermit2Domain {

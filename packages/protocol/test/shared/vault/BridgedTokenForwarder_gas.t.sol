@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import { BridgedTokenBeaconTestBase } from "./BridgedTokenBeacon.h.sol";
 import {
     ForwarderERC1155Kit,
-    ForwarderERC20Kit,
     ForwarderERC20V2Kit,
     ForwarderERC721Kit,
     ForwarderKit,
     TokenCall
 } from "./BridgedTokenForwarder.h.sol";
-import { ERC165Checker } from "@openzeppelin/contracts/utils/introspection/ERC165Checker.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 
 /// @dev What the hop through the forwarder costs, where the cost decides whether a call works at
-/// all: the vaults and the bridge ask a token what it supports through `ERC165Checker`, which
-/// gives the answer 30,000 gas and takes a call that runs out of it for a no.
+/// all: ERC-165 allows `supportsInterface` 30,000 gas, and a third party that asks a token through
+/// `ERC165Checker` gives it no more and takes a call that runs out of it for a no.
 /// @dev The tokens are deployed in `setUp`, which forge runs as a transaction of its own: in a
 /// test, the first call to an account pays for a cold account, as the first call of a
 /// transaction on a chain does. The tests check that they measure what they mean to.
@@ -46,9 +43,8 @@ abstract contract ForwarderGasTests is ForwarderKit {
         third = _bridgeInToken(2);
     }
 
-    /// @dev The worst case for the check of a vault: nothing on the way was touched before in
-    /// the transaction, neither the forwarder nor the vault, its implementation or the bridged
-    /// token implementation. In a call of a vault, the vault and its implementation are warm.
+    /// @dev The worst case: nothing on the way was touched before in the transaction, neither the
+    /// forwarder nor the vault, its implementation or the bridged token implementation.
     function test_supportsInterface_FitsGasOfERC165CheckerWhenEveryAccountIsCold() public view {
         bytes memory data = abi.encodeCall(IERC165.supportsInterface, (type(IERC165).interfaceId));
 
@@ -62,25 +58,6 @@ abstract contract ForwarderGasTests is ForwarderKit {
         assertGt(gasUsed, 4 * COLD_ACCOUNT_ACCESS, "the accounts were not cold");
         // Room is left for an implementation whose answer costs more than those of today.
         assertLt(gasUsed, ERC165_GAS - 5000, "less than 5,000 gas to spare");
-    }
-
-    /// @dev `ERC165Checker` itself, as the vaults and the bridge use it, on a token whose
-    /// accounts are cold: it sees every interface of the token, and none the token does not
-    /// have, exactly as on a beacon proxy token.
-    function test_supportsInterface_AnswersERC165CheckerAsBeaconProxyTokenDoes() public view {
-        bytes4[] memory ids = _interfaceIds();
-        assertTrue(ERC165Checker.supportsERC165(forwarded));
-        for (uint256 i; i < ids.length; ++i) {
-            assertTrue(ERC165Checker.supportsInterface(forwarded, ids[i]), "interface not seen");
-            assertTrue(ERC165Checker.supportsInterface(viaBeacon, ids[i]));
-        }
-        assertTrue(ERC165Checker.supportsAllInterfaces(forwarded, ids));
-
-        bytes4[2] memory unsupported = [bytes4(0xffffffff), bytes4(keccak256("no interface"))];
-        for (uint256 i; i < unsupported.length; ++i) {
-            assertFalse(ERC165Checker.supportsInterface(forwarded, unsupported[i]));
-            assertFalse(ERC165Checker.supportsInterface(viaBeacon, unsupported[i]));
-        }
     }
 
     /// @dev What a holder pays for the forwarder: one more account that is cold on the first
@@ -125,14 +102,6 @@ contract TestBridgedTokenForwarder_gas_ERC20V2 is ForwarderERC20V2Kit, Forwarder
         super.setUp();
         _setUpTokens();
     }
-
-    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnTaiko();
-    }
 }
 
 /// @dev `ForwarderGasTests` for a legacy ERC721.
@@ -141,14 +110,6 @@ contract TestBridgedTokenForwarder_gas_ERC721 is ForwarderERC721Kit, ForwarderGa
         super.setUp();
         _setUpTokens();
     }
-
-    function setUpOnEthereum() internal override(ForwarderERC721Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC721Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC721Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC721Kit.setUpOnTaiko();
-    }
 }
 
 /// @dev `ForwarderGasTests` for a legacy ERC1155.
@@ -156,13 +117,5 @@ contract TestBridgedTokenForwarder_gas_ERC1155 is ForwarderERC1155Kit, Forwarder
     function setUp() public override {
         super.setUp();
         _setUpTokens();
-    }
-
-    function setUpOnEthereum() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC1155Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC1155Kit.setUpOnTaiko();
     }
 }

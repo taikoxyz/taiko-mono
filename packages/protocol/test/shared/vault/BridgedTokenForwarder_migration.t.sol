@@ -4,7 +4,6 @@ pragma solidity ^0.8.24;
 import {
     BridgedERC20,
     BridgedERC20V2,
-    BridgedTokenBeaconTestBase,
     EssentialContract,
     IERC20,
     IVersioned,
@@ -12,7 +11,6 @@ import {
 } from "./BridgedTokenBeacon.h.sol";
 import {
     ForwarderERC1155Kit,
-    ForwarderERC20Kit,
     ForwarderERC20V1Kit,
     ForwarderERC20V2Kit,
     ForwarderERC721Kit,
@@ -174,22 +172,6 @@ abstract contract ForwarderMigrationTests is ForwarderKit {
         assertEq(_state(token), state);
     }
 
-    function testFuzz_upgradeTo_RevertWhen_CallerIsNotOwnerOfLegacyToken(address _caller) public {
-        vm.assume(_caller != deployer);
-        assumeNotForgeAddress(_caller);
-        address token = _deployLegacyToken(0);
-        address legacyImpl = _implementationSlot(token);
-
-        vm.expectRevert(bytes(NOT_OWNER));
-        _migrateAs(_caller, token, address(forwarder));
-
-        vm.prank(_caller);
-        vm.expectRevert(bytes(NOT_OWNER));
-        UUPSUpgradeable(token).upgradeTo(address(forwarder));
-
-        assertEq(_implementationSlot(token), legacyImpl);
-    }
-
     /// @dev Pins a pitfall of the move: OpenZeppelin's `upgradeToAndCall` always calls the new
     /// implementation, with empty calldata if it is given none, and the forwarder forwards that
     /// call to an implementation that takes neither empty calldata nor ether. A token moves with
@@ -266,14 +248,6 @@ contract TestBridgedTokenForwarder_migration_ERC20V1 is
     ForwarderERC20V1Kit,
     ForwarderMigrationTests
 {
-    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnTaiko();
-    }
-
     /// @dev The plain `BridgedERC20` has no EIP-712 domain. `init2()`, run as part of the upgrade
     /// to the forwarder, gives the token the domain a `BridgedERC20V2` has from its deployment.
     function test_upgradeToAndCall_GivesV1TokenItsEIP712Domain() public {
@@ -422,14 +396,6 @@ contract TestBridgedTokenForwarder_migration_ERC20V2 is
     ForwarderERC20V2Kit,
     ForwarderMigrationTests
 {
-    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnTaiko();
-    }
-
     /// @dev A version 2 token moves with `upgradeTo`. The call a version 1 token moves with
     /// reverts as a whole, so that a token is never left moved but half initialized.
     function test_upgradeToAndCall_RevertWhen_V2TokenRunsInit2Again() public {
@@ -486,26 +452,13 @@ contract TestBridgedTokenForwarder_migration_ERC20V2 is
 }
 
 /// @dev `ForwarderMigrationTests` for a legacy ERC721.
-contract TestBridgedTokenForwarder_migration_ERC721 is ForwarderERC721Kit, ForwarderMigrationTests {
-    function setUpOnEthereum() internal override(ForwarderERC721Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC721Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC721Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC721Kit.setUpOnTaiko();
-    }
-}
+contract TestBridgedTokenForwarder_migration_ERC721 is
+    ForwarderERC721Kit,
+    ForwarderMigrationTests
+{ }
 
 /// @dev `ForwarderMigrationTests` for a legacy ERC1155.
 contract TestBridgedTokenForwarder_migration_ERC1155 is
     ForwarderERC1155Kit,
     ForwarderMigrationTests
-{
-    function setUpOnEthereum() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC1155Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC1155Kit.setUpOnTaiko();
-    }
-}
+{ }

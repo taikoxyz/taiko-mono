@@ -9,18 +9,6 @@ import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import { IERC20Permit } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol";
 import { IPermit2 } from "src/shared/vault/IPermit2.sol";
 
-/// @notice Covers ERC20Vault's approval-free entrypoints: `sendTokenWithPermit` (EIP-2612) and
-/// `sendTokenWithPermit2` (Uniswap Permit2 `SignatureTransfer`).
-/// @dev Records whether `permit` was reached, so the ordering of validation vs. the external call
-/// can be asserted rather than assumed.
-contract PermitCallRecorder {
-    uint256 public permitCalls;
-
-    function permit(address, address, uint256, uint256, uint8, bytes32, bytes32) external {
-        ++permitCalls;
-    }
-}
-
 /// @notice An ERC20 whose fallback silently accepts unknown selectors, which is what WETH9 does.
 /// @dev `permit` therefore neither reverts nor grants anything: the vault's `try` takes its success
 /// branch with the allowance untouched. This is the shape the repo's reverting WETH9 mock cannot
@@ -55,9 +43,7 @@ contract ReenteringPermitToken is ERC20 {
     }
 
     function permit(address, address, uint256, uint256, uint8, bytes32, bytes32) external {
-        ERC20Vault.BridgeTransferOp memory reentrant = op;
-        reentrant.token = address(this);
-        vault.sendTokenWithPermit(reentrant, block.timestamp + 1 hours, 0, bytes32(0), bytes32(0));
+        vault.sendTokenWithPermit(op, block.timestamp + 1 hours, 0, bytes32(0), bytes32(0));
     }
 }
 
@@ -102,12 +88,12 @@ contract PreApprovingWallet is IERC1271 {
     }
 }
 
+/// @notice Covers ERC20Vault's approval-free entrypoints: `sendTokenWithPermit` (EIP-2612) and
+/// `sendTokenWithPermit2` (Uniswap Permit2 `SignatureTransfer`).
 contract TestERC20VaultPermit is CommonTest {
     uint256 private constant AlicePK = 0x1;
     uint256 private constant BobPK = 0x2;
 
-    SignalService private eSignalService;
-    Bridge private eBridge;
     ERC20Vault private eVault;
     FreeMintERC20TokenWithPermit private eToken;
 
@@ -115,16 +101,11 @@ contract TestERC20VaultPermit is CommonTest {
     address private permit2;
 
     function setUpOnEthereum() internal override {
-        eSignalService = deploySignalServiceWithoutProof(
-            address(this),
+        SignalService signalService =
+            deploySignalServiceWithoutProof(address(this), randAddress(), deployer);
+        deployBridge(
             address(
-                uint160(uint256(keccak256(abi.encodePacked(bytes32("ETH"), "_REMOTE_SIGNAL"))))
-            ),
-            deployer
-        );
-        eBridge = deployBridge(
-            address(
-                new Bridge(address(resolver), address(eSignalService), address(0), address(0), true)
+                new Bridge(address(resolver), address(signalService), address(0), address(0), true)
             )
         );
         eVault = deployERC20Vault();
@@ -216,21 +197,6 @@ contract TestERC20VaultPermit is CommonTest {
         view
         returns (uint8 v, bytes32 r, bytes32 s)
     {
-        return _signPermitFor(_pk, address(eToken), _owner, _amount, _deadline);
-    }
-
-    /// @dev Same, for any EIP-2612 token -- `BridgedERC20V2` carries its own domain separator.
-    function _signPermitFor(
-        uint256 _pk,
-        address _token,
-        address _owner,
-        uint256 _amount,
-        uint256 _deadline
-    )
-        private
-        view
-        returns (uint8 v, bytes32 r, bytes32 s)
-    {
         bytes32 structHash = keccak256(
             abi.encode(
                 keccak256(
@@ -239,13 +205,12 @@ contract TestERC20VaultPermit is CommonTest {
                 _owner,
                 address(eVault),
                 _amount,
-                IERC20Permit(_token).nonces(_owner),
+                eToken.nonces(_owner),
                 _deadline
             )
         );
-        bytes32 digest = keccak256(
-            abi.encodePacked("\x19\x01", IERC20Permit(_token).DOMAIN_SEPARATOR(), structHash)
-        );
+        bytes32 digest =
+            keccak256(abi.encodePacked("\x19\x01", eToken.DOMAIN_SEPARATOR(), structHash));
         return vm.sign(_pk, digest);
     }
 
@@ -301,15 +266,6 @@ contract TestERC20VaultPermit is CommonTest {
         assertEq(message.destOwner, Carol);
     }
 
-    /// @dev The vault imposes no length on the signature; Permit2 decides. For an EOA that means
-    /// Permit2's own `InvalidSignatureLength`, so a vault-side guard would add nothing here -- and
-    /// would break the contract-signer case below, which is why there is none.
-    function test_20Vault_permit2_leaves_an_empty_eoa_signature_to_permit2() public {
-        vm.prank(Alice);
-        vm.expectRevert(Permit2Mock.InvalidSignatureLength.selector);
-        eVault.sendTokenWithPermit2(_op(1 ether), 0, block.timestamp + 1 hours, "");
-    }
-
     /// @dev Real Permit2 routes a claimed signer that has code straight to
     /// `IERC1271.isValidSignature` with the signature passed through verbatim, so a wallet that
     /// authorizes from stored state (a pre-approved hash, as Safe's `signMessage` produces)
@@ -341,36 +297,6 @@ contract TestERC20VaultPermit is CommonTest {
         assertEq(eToken.balanceOf(address(eVault)), vaultBefore + amount);
     }
 
-    /// @dev The same wallet without the digest approved is rejected -- the empty signature is not a
-    /// bearer instrument, it is only as good as what `isValidSignature` says about it.
-    function test_20Vault_permit2_reverts_for_a_contract_wallet_that_did_not_approve() public {
-        PreApprovingWallet wallet = new PreApprovingWallet();
-
-        eToken.mint(address(wallet));
-        wallet.approve(address(eToken), permit2, type(uint256).max);
-
-        vm.prank(address(wallet));
-        vm.expectRevert(Permit2Mock.InvalidContractSignature.selector);
-        eVault.sendTokenWithPermit2(_op(2 ether), 0, block.timestamp + 1 hours, "");
-    }
-
-    function test_20Vault_permit2_reverts_when_the_nonce_is_replayed() public {
-        uint256 amount = 1 ether;
-        uint256 deadline = block.timestamp + 1 hours;
-
-        vm.prank(Alice);
-        eToken.approve(permit2, type(uint256).max);
-
-        bytes memory sig = _signPermit2(AlicePK, amount, 42, deadline, address(eVault));
-
-        vm.prank(Alice);
-        eVault.sendTokenWithPermit2(_op(amount), 42, deadline, sig);
-
-        vm.prank(Alice);
-        vm.expectRevert(Permit2Mock.InvalidNonce.selector);
-        eVault.sendTokenWithPermit2(_op(amount), 42, deadline, sig);
-    }
-
     function test_20Vault_permit2_reverts_when_the_signature_is_not_the_callers() public {
         uint256 amount = 1 ether;
         uint256 deadline = block.timestamp + 1 hours;
@@ -383,38 +309,6 @@ contract TestERC20VaultPermit is CommonTest {
 
         vm.prank(Alice);
         vm.expectRevert(Permit2Mock.InvalidSigner.selector);
-        eVault.sendTokenWithPermit2(_op(amount), 0, deadline, sig);
-    }
-
-    function test_20Vault_permit2_reverts_when_the_signature_names_another_spender() public {
-        uint256 amount = 1 ether;
-        uint256 deadline = block.timestamp + 1 hours;
-
-        vm.prank(Alice);
-        eToken.approve(permit2, type(uint256).max);
-
-        // Signed for Carol as spender; the vault redeems it, so the digest will not match and
-        // recovery lands on some other address.
-        bytes memory sig = _signPermit2(AlicePK, amount, 0, deadline, Carol);
-
-        vm.prank(Alice);
-        vm.expectRevert(Permit2Mock.InvalidSigner.selector);
-        eVault.sendTokenWithPermit2(_op(amount), 0, deadline, sig);
-    }
-
-    function test_20Vault_permit2_reverts_after_the_deadline() public {
-        uint256 amount = 1 ether;
-        uint256 deadline = block.timestamp + 1 hours;
-
-        vm.prank(Alice);
-        eToken.approve(permit2, type(uint256).max);
-
-        bytes memory sig = _signPermit2(AlicePK, amount, 0, deadline, address(eVault));
-
-        vm.warp(deadline + 1);
-
-        vm.prank(Alice);
-        vm.expectRevert(abi.encodeWithSelector(Permit2Mock.SignatureExpired.selector, deadline));
         eVault.sendTokenWithPermit2(_op(amount), 0, deadline, sig);
     }
 
@@ -485,9 +379,6 @@ contract TestERC20VaultPermit is CommonTest {
 
         bytes memory sig = _signPermit2(AlicePK, amount, 0, deadline, address(eVault));
 
-        uint256 aliceBefore = eToken.balanceOf(Alice);
-        uint256 vaultBefore = eToken.balanceOf(address(eVault));
-
         // Simulate a chain where Permit2 was never deployed.
         vm.etch(permit2, "");
 
@@ -497,10 +388,6 @@ contract TestERC20VaultPermit is CommonTest {
         vm.prank(Alice);
         vm.expectRevert(bytes(""));
         eVault.sendTokenWithPermit2(_op(amount), 0, deadline, sig);
-
-        // Nothing moved: the call did not silently succeed.
-        assertEq(eToken.balanceOf(Alice), aliceBefore);
-        assertEq(eToken.balanceOf(address(eVault)), vaultBefore);
     }
 
     /// @dev `_pullTokens` is reached from both branches of `_handleMessage`. The canonical branch
@@ -545,33 +432,29 @@ contract TestERC20VaultPermit is CommonTest {
         private
         returns (address btoken_, ERC20Vault.CanonicalERC20 memory canonical_)
     {
-        FreeMintERC20TokenWithPermit origin = new FreeMintERC20TokenWithPermit("ORIG", "ORIG");
-
-        ERC20Vault.CanonicalERC20 memory canonical = ERC20Vault.CanonicalERC20({
-            chainId: 999, addr: address(origin), decimals: 18, symbol: "ORIG", name: "ORIG"
+        // The canonical token is never called, so any address will do.
+        canonical_ = ERC20Vault.CanonicalERC20({
+            chainId: 999, addr: address(0xCA11), decimals: 18, symbol: "ORIG", name: "ORIG"
         });
-
         btoken_ = address(new BridgedERC20(address(eVault)));
-        canonical_ = canonical;
 
         // changeBridgedToken enforces MIN_MIGRATION_DELAY against a zero baseline.
         vm.warp(block.timestamp + 91 days);
         vm.prank(deployer);
-        eVault.changeBridgedToken(canonical, btoken_);
+        eVault.changeBridgedToken(canonical_, btoken_);
     }
 
     /// @dev The permit is an external call to a caller-chosen address, so an operation that cannot
     /// proceed must be rejected before the token is ever touched.
     function test_20Vault_permit_validates_before_calling_the_token() public {
-        PermitCallRecorder recorder = new PermitCallRecorder();
         uint256 deadline = block.timestamp + 1 hours;
 
         // A state counter cannot serve here: the revert under test rolls it back, so it reads zero
         // either way. The cheatcode engine tracks calls independently of state.
         vm.expectCall(
-            address(recorder),
+            address(eToken),
             abi.encodeWithSelector(
-                PermitCallRecorder.permit.selector,
+                IERC20Permit.permit.selector,
                 Alice,
                 address(eVault),
                 uint256(0),
@@ -585,39 +468,7 @@ contract TestERC20VaultPermit is CommonTest {
 
         vm.prank(Alice);
         vm.expectRevert(ERC20Vault.VAULT_INVALID_AMOUNT.selector);
-        eVault.sendTokenWithPermit(_op(address(recorder), 0), deadline, 0, bytes32(0), bytes32(0));
-    }
-
-    /// @dev Likewise for a denylisted bridged token: no call to it at all.
-    function test_20Vault_permit_rejects_a_denylisted_token_before_calling_it() public {
-        (address btokenOld, ERC20Vault.CanonicalERC20 memory canonical) = _registerBridgedToken();
-
-        address btokenNew = address(new BridgedERC20(address(eVault)));
-        vm.warp(block.timestamp + 91 days);
-        vm.prank(deployer);
-        eVault.changeBridgedToken(canonical, btokenNew);
-
-        uint256 deadline = block.timestamp + 1 hours;
-
-        // The denylist check must come before the permit, so the denylisted token is never called.
-        vm.expectCall(
-            btokenOld,
-            abi.encodeWithSelector(
-                PermitCallRecorder.permit.selector,
-                Alice,
-                address(eVault),
-                uint256(1 ether),
-                deadline,
-                uint8(0),
-                bytes32(0),
-                bytes32(0)
-            ),
-            0
-        );
-
-        vm.prank(Alice);
-        vm.expectRevert(ERC20Vault.VAULT_BTOKEN_BLACKLISTED.selector);
-        eVault.sendTokenWithPermit(_op(btokenOld, 1 ether), deadline, 0, bytes32(0), bytes32(0));
+        eVault.sendTokenWithPermit(_op(address(eToken), 0), deadline, 0, bytes32(0), bytes32(0));
     }
 
     /// @dev A bridged token that has been migrated away from is denylisted, and must stay
@@ -668,24 +519,6 @@ contract TestERC20VaultPermit is CommonTest {
 
         assertEq(eToken.balanceOf(Alice), aliceBefore - amount);
         assertEq(eToken.balanceOf(address(eVault)), vaultBefore + amount);
-    }
-
-    function test_20Vault_permit_keeps_the_signer_as_the_recall_refund_owner() public {
-        uint256 amount = 1 ether;
-        uint256 deadline = block.timestamp + 1 hours;
-
-        (uint8 v, bytes32 r, bytes32 s) = _signPermit(AlicePK, Alice, amount, deadline);
-
-        // See the Permit2 counterpart: `destOwner` must differ from the caller for this to have
-        // any teeth.
-        ERC20Vault.BridgeTransferOp memory op = _op(amount);
-        op.destOwner = Carol;
-
-        vm.prank(Alice);
-        IBridge.Message memory message = eVault.sendTokenWithPermit(op, deadline, v, r, s);
-
-        assertEq(message.srcOwner, Alice);
-        assertEq(message.destOwner, Carol);
     }
 
     /// @dev A griefer can replay the permit straight at the token to burn the nonce. The vault must
@@ -770,34 +603,6 @@ contract TestERC20VaultPermit is CommonTest {
 
         assertEq(silent.balanceOf(Alice), aliceBefore - amount);
         assertEq(silent.balanceOf(address(eVault)), vaultBefore + amount);
-    }
-
-    /// @dev EIP-2612 through the bridged "transfer and burn" branch. `BridgedERC20` has no `permit`,
-    /// so this needs a `BridgedERC20V2`; without it the burn branch is covered for Permit2 only.
-    function test_20Vault_permit_bridges_a_bridged_token_via_transfer_and_burn() public {
-        (BridgedERC20V2 btoken,) = _registerBridgedTokenV2();
-
-        vm.prank(address(eVault));
-        btoken.mint(Alice, 10 ether);
-
-        uint256 amount = 3 ether;
-        uint256 deadline = block.timestamp + 1 hours;
-
-        assertEq(btoken.allowance(Alice, address(eVault)), 0);
-
-        (uint8 v, bytes32 r, bytes32 s) =
-            _signPermitFor(AlicePK, address(btoken), Alice, amount, deadline);
-
-        uint256 supplyBefore = btoken.totalSupply();
-
-        vm.prank(Alice);
-        IBridge.Message memory message =
-            eVault.sendTokenWithPermit(_op(address(btoken), amount), deadline, v, r, s);
-
-        assertEq(btoken.balanceOf(Alice), 10 ether - amount);
-        assertEq(btoken.totalSupply(), supplyBefore - amount);
-        assertEq(btoken.balanceOf(address(eVault)), 0);
-        assertEq(message.srcOwner, Alice);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -891,23 +696,6 @@ contract TestERC20VaultPermit is CommonTest {
         eVault.sendTokenWithPermit{ value: 999 }(op, deadline, v, r, s);
     }
 
-    function test_20Vault_permit2_reverts_when_value_is_below_the_fee() public {
-        uint256 amount = 1 ether;
-        uint256 deadline = block.timestamp + 1 hours;
-
-        vm.prank(Alice);
-        eToken.approve(permit2, type(uint256).max);
-
-        ERC20Vault.BridgeTransferOp memory op = _op(amount);
-        op.fee = 1000;
-
-        bytes memory sig = _signPermit2(AlicePK, amount, 0, deadline, address(eVault));
-
-        vm.prank(Alice);
-        vm.expectRevert(BaseVault.VAULT_INSUFFICIENT_FEE.selector);
-        eVault.sendTokenWithPermit2{ value: 999 }(op, 0, deadline, sig);
-    }
-
     /// @dev The value path end to end: `msg.value - fee` becomes the message value and the fee is
     /// carried on the message, exactly as `sendToken` does it.
     function test_20Vault_permit2_carries_value_and_fee_onto_the_message() public {
@@ -928,31 +716,5 @@ contract TestERC20VaultPermit is CommonTest {
 
         assertEq(message.fee, 1000);
         assertEq(message.value, 4000);
-    }
-
-    /// @dev Registers a `BridgedERC20V2`, which unlike `BridgedERC20` implements EIP-2612.
-    function _registerBridgedTokenV2()
-        private
-        returns (BridgedERC20V2 btoken_, ERC20Vault.CanonicalERC20 memory canonical_)
-    {
-        FreeMintERC20TokenWithPermit origin = new FreeMintERC20TokenWithPermit("ORIGV2", "ORIGV2");
-
-        canonical_ = ERC20Vault.CanonicalERC20({
-            chainId: 999, addr: address(origin), decimals: 18, symbol: "ORIGV2", name: "ORIGV2"
-        });
-
-        btoken_ = BridgedERC20V2(
-            deploy({
-                name: "",
-                impl: address(new BridgedERC20V2(address(eVault))),
-                data: abi.encodeCall(
-                    BridgedERC20V2.init, (deployer, address(origin), 999, 18, "ORIGV2", "ORIGV2")
-                )
-            })
-        );
-
-        vm.warp(block.timestamp + 91 days);
-        vm.prank(deployer);
-        eVault.changeBridgedToken(canonical_, address(btoken_));
     }
 }

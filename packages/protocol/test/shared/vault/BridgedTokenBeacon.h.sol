@@ -63,35 +63,8 @@ contract CanonicalERC1155Token is ERC1155 {
 // Bridged token implementations a vault upgrade switches to
 // ---------------------------------------------------------------
 
-/// @dev A later `BridgedERC20V2`: same storage, one more function.
-contract BridgedERC20V2_Versioned is BridgedERC20V2 {
-    constructor(address _erc20Vault) BridgedERC20V2(_erc20Vault) { }
-
-    function version() external pure returns (uint256) {
-        return 3;
-    }
-}
-
-/// @dev A later `BridgedERC721`: same storage, one more function.
-contract BridgedERC721_Versioned is BridgedERC721 {
-    constructor(address _erc721Vault) BridgedERC721(_erc721Vault) { }
-
-    function version() external pure returns (uint256) {
-        return 2;
-    }
-}
-
-/// @dev A later `BridgedERC1155`: same storage, one more function.
-contract BridgedERC1155_Versioned is BridgedERC1155 {
-    constructor(address _erc1155Vault) BridgedERC1155(_erc1155Vault) { }
-
-    function version() external pure returns (uint256) {
-        return 2;
-    }
-}
-
-/// @dev A later `BridgedERC20V2` whose version is chosen at deployment, so that a test can tell
-/// several of them apart.
+/// @dev A later `BridgedERC20V2`: same storage, one more function. Its version is chosen at
+/// deployment, so that a test can tell several of them apart.
 contract BridgedERC20V2_VersionedAs is BridgedERC20V2 {
     uint256 public immutable version;
 
@@ -268,16 +241,24 @@ contract BeaconNamingAnyImplementation is IBeacon {
         SignalService internal tSignalService;
         Bridge internal tBridge;
 
-        function setUpOnEthereum() internal virtual override {
+        function setUpOnEthereum() internal override {
             // A placeholder remote: `setUpOnTaiko` links this signal service to Taiko's.
             eSignalService = deploySignalServiceWithoutProof(address(this), randAddress(), deployer);
             eBridge = _deployRealBridge(eSignalService);
+            _deployOnEthereum();
         }
 
-        function setUpOnTaiko() internal virtual override {
+        function setUpOnTaiko() internal override {
             tSignalService = deployLinkedSignalService(eSignalService, deployer);
             tBridge = _deployRealBridge(tSignalService);
+            _deployOnTaiko();
         }
+
+        /// @dev Deploys the vault under test and its canonical tokens on Ethereum.
+        function _deployOnEthereum() internal virtual;
+
+        /// @dev Deploys the vault under test on Taiko.
+        function _deployOnTaiko() internal virtual;
 
         /// @dev Delivers `_message` on its destination chain, as its destination owner, and requires
         /// the invocation of the destination vault to succeed. Returns on the destination chain.
@@ -317,6 +298,16 @@ contract BeaconNamingAnyImplementation is IBeacon {
             _destVault.unpause();
 
             vm.chainId(_message.srcChainId);
+        }
+
+        /// @dev Hands `_token` over to `_newOwner` in the two steps `Ownable2Step` takes.
+        function _transferTokenOwnership(address _token, address _newOwner) internal {
+            address tokenOwner = BridgedTokenBase(_token).owner();
+            vm.prank(tokenOwner);
+            BridgedTokenBase(_token).transferOwnership(_newOwner);
+            vm.prank(_newOwner);
+            BridgedTokenBase(_token).acceptOwnership();
+            assertEq(BridgedTokenBase(_token).owner(), _newOwner);
         }
 
         function _bridgeOn(uint64 _chainId) internal view returns (Bridge) {
@@ -383,16 +374,14 @@ contract BeaconNamingAnyImplementation is IBeacon {
         CanonicalERC20Token internal eTokenB;
         CanonicalERC20Token internal eTokenC;
 
-        function setUpOnEthereum() internal virtual override {
-            super.setUpOnEthereum();
+        function _deployOnEthereum() internal override {
             eVault = deployERC20Vault();
             eTokenA = new CanonicalERC20Token("Token A", "TKA", 18);
             eTokenB = new CanonicalERC20Token("Token B", "TKB", 6);
             eTokenC = new CanonicalERC20Token("Token C", "TKC", 8);
         }
 
-        function setUpOnTaiko() internal virtual override {
-            super.setUpOnTaiko();
+        function _deployOnTaiko() internal virtual override {
             tVault = deployERC20Vault();
         }
 
@@ -426,17 +415,7 @@ contract BeaconNamingAnyImplementation is IBeacon {
 
             vm.startPrank(_from);
             _token.approve(address(eVault), _amount);
-            message_ = eVault.sendToken(
-                ERC20Vault.BridgeTransferOp({
-                    destChainId: taikoChainId,
-                    destOwner: _to,
-                    to: _to,
-                    fee: 0,
-                    token: address(_token),
-                    gasLimit: 0,
-                    amount: _amount
-                })
-            );
+            message_ = eVault.sendToken(_op(taikoChainId, _to, address(_token), _amount));
             vm.stopPrank();
         }
 
@@ -471,18 +450,29 @@ contract BeaconNamingAnyImplementation is IBeacon {
 
             vm.startPrank(_from);
             IERC20(_btoken).approve(address(tVault), _amount);
-            message_ = tVault.sendToken(
-                ERC20Vault.BridgeTransferOp({
-                    destChainId: ethereumChainId,
-                    destOwner: _to,
-                    to: _to,
-                    fee: 0,
-                    token: _btoken,
-                    gasLimit: 0,
-                    amount: _amount
-                })
-            );
+            message_ = tVault.sendToken(_op(ethereumChainId, _to, _btoken, _amount));
             vm.stopPrank();
+        }
+
+        function _op(
+            uint64 _destChainId,
+            address _to,
+            address _token,
+            uint256 _amount
+        )
+            internal
+            pure
+            returns (ERC20Vault.BridgeTransferOp memory)
+        {
+            return ERC20Vault.BridgeTransferOp({
+                destChainId: _destChainId,
+                destOwner: _to,
+                to: _to,
+                fee: 0,
+                token: _token,
+                gasLimit: 0,
+                amount: _amount
+            });
         }
 
         /// @dev Upgrades the Taiko vault, as its owner, to a new `ERC20Vault` implementation that
@@ -587,30 +577,15 @@ contract BeaconNamingAnyImplementation is IBeacon {
         CanonicalERC721Token internal eNftB;
         CanonicalERC721Token internal eNftC;
 
-        function setUpOnEthereum() internal virtual override {
-            super.setUpOnEthereum();
+        function _deployOnEthereum() internal override {
             eVault = deployERC721Vault();
             eNftA = new CanonicalERC721Token("Collection A", "NFTA");
             eNftB = new CanonicalERC721Token("Collection B", "NFTB");
             eNftC = new CanonicalERC721Token("Collection C", "NFTC");
         }
 
-        function setUpOnTaiko() internal virtual override {
-            super.setUpOnTaiko();
+        function _deployOnTaiko() internal virtual override {
             tVault = deployERC721Vault();
-        }
-
-        function _canonical(CanonicalERC721Token _token)
-            internal
-            view
-            returns (BaseNFTVault.CanonicalNFT memory)
-        {
-            return BaseNFTVault.CanonicalNFT({
-                chainId: ethereumChainId,
-                addr: address(_token),
-                symbol: _token.symbol(),
-                name: _token.name()
-            });
         }
 
         /// @dev `_from` locks the freshly minted `_tokenIds` of `_token` in the Ethereum vault for
@@ -727,7 +702,12 @@ contract BeaconNamingAnyImplementation is IBeacon {
             returns (address btoken_)
         {
             vm.chainId(taikoChainId);
-            BaseNFTVault.CanonicalNFT memory ctoken = _canonical(_token);
+            BaseNFTVault.CanonicalNFT memory ctoken = BaseNFTVault.CanonicalNFT({
+                chainId: ethereumChainId,
+                addr: address(_token),
+                symbol: _token.symbol(),
+                name: _token.name()
+            });
             address vaultOwner = tVault.owner();
             address vaultImpl = tVault.impl();
             address oldVaultImpl = address(
@@ -753,30 +733,15 @@ contract BeaconNamingAnyImplementation is IBeacon {
         CanonicalERC1155Token internal eNftB;
         CanonicalERC1155Token internal eNftC;
 
-        function setUpOnEthereum() internal virtual override {
-            super.setUpOnEthereum();
+        function _deployOnEthereum() internal override {
             eVault = deployERC1155Vault();
             eNftA = new CanonicalERC1155Token("Collection A", "MTA");
             eNftB = new CanonicalERC1155Token("Collection B", "MTB");
             eNftC = new CanonicalERC1155Token("Collection C", "MTC");
         }
 
-        function setUpOnTaiko() internal virtual override {
-            super.setUpOnTaiko();
+        function _deployOnTaiko() internal virtual override {
             tVault = deployERC1155Vault();
-        }
-
-        function _canonical(CanonicalERC1155Token _token)
-            internal
-            view
-            returns (BaseNFTVault.CanonicalNFT memory)
-        {
-            return BaseNFTVault.CanonicalNFT({
-                chainId: ethereumChainId,
-                addr: address(_token),
-                symbol: _token.symbol(),
-                name: _token.name()
-            });
         }
 
         /// @dev `_from` locks freshly minted `_amounts` of `_tokenIds` of `_token` in the Ethereum
@@ -902,7 +867,12 @@ contract BeaconNamingAnyImplementation is IBeacon {
             returns (address btoken_)
         {
             vm.chainId(taikoChainId);
-            BaseNFTVault.CanonicalNFT memory ctoken = _canonical(_token);
+            BaseNFTVault.CanonicalNFT memory ctoken = BaseNFTVault.CanonicalNFT({
+                chainId: ethereumChainId,
+                addr: address(_token),
+                symbol: _token.symbol(),
+                name: _token.name()
+            });
             address vaultOwner = tVault.owner();
             address vaultImpl = tVault.impl();
             address oldVaultImpl = address(
