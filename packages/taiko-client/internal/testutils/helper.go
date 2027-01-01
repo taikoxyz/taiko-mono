@@ -41,7 +41,6 @@ func (s *ClientTestSuite) ProposeAndInsertEmptyBlocks(
 	s.Nil(proposer.ProposeTxLists(context.Background(), []types.Transactions{{}}))
 	s.Nil(chainSyncer.ProcessL1Blocks(context.Background()))
 
-	// Valid transactions lists.
 	s.ProposeValidBlock(proposer)
 	s.Nil(chainSyncer.ProcessL1Blocks(context.Background()))
 

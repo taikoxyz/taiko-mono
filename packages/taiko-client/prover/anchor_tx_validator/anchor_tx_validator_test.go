@@ -34,18 +34,15 @@ func (s *AnchorTxValidatorTestSuite) TestValidateAnchorTx() {
 	wrongPrivKey, err := crypto.HexToECDSA("2bdd21761a483f71054e14f5b827213567971c676928d9a1808cbfa4b7501200")
 	s.Nil(err)
 
-	// 0x92954368afd3caa1f3ce3ead0069c1af414054aefe1ef9aeacc1bf426222ce38
 	goldenTouchPriKey, err := crypto.HexToECDSA(encoding.GoldenTouchPrivKey)
 	s.Nil(err)
 
-	// invalid To
 	tx := types.NewTransaction(
 		0,
 		common.BytesToAddress(testutils.RandomBytes(1024)), common.Big0, 0, common.Big0, []byte{},
 	)
 	s.ErrorContains(s.v.ValidateAnchorTx(tx), "invalid anchor transaction recipient")
 
-	// invalid sender
 	dynamicFeeTxTx := &types.DynamicFeeTx{
 		ChainID:    s.v.rpc.L2.ChainID,
 		Nonce:      0,
@@ -65,7 +62,6 @@ func (s *AnchorTxValidatorTestSuite) TestValidateAnchorTx() {
 		s.v.ValidateAnchorTx(tx), "invalid anchor transaction sender",
 	)
 
-	// invalid method selector
 	tx = types.MustSignNewTx(goldenTouchPriKey, signer, dynamicFeeTxTx)
 	s.ErrorContains(s.v.ValidateAnchorTx(tx), "failed to get anchor transaction method")
 }

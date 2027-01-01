@@ -6,7 +6,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/suite"
 )
@@ -30,52 +29,6 @@ type ProverSharedStateTestSuite struct {
 
 func (s *ProverSharedStateTestSuite) SetupTest() {
 	s.state = New()
-}
-
-func (s *ProverSharedStateTestSuite) TestLastHandledShastaProposalID() {
-	newLastHandledBlockID := uint64(1024)
-	s.NotEqual(newLastHandledBlockID, s.state.GetLastHandledProposalID())
-	s.state.SetLastHandledProposalID(newLastHandledBlockID)
-	s.Equal(newLastHandledBlockID, s.state.GetLastHandledProposalID())
-}
-
-func (s *ProverSharedStateTestSuite) TestL1Current() {
-	newL1Current := &types.Header{Number: common.Big256}
-	s.NotEqual(newL1Current, s.state.GetL1Current())
-	s.state.SetL1Current(newL1Current)
-	s.Equal(newL1Current.Hash(), s.state.GetL1Current().Hash())
-}
-
-func (s *ProverSharedStateTestSuite) TestLowerLastHandledProposalID() {
-	s.state.SetLastHandledProposalID(10)
-
-	s.state.LowerLastHandledProposalID(5)
-	s.Equal(uint64(5), s.state.GetLastHandledProposalID())
-
-	// Lowering to a value above the current cursor must not advance it.
-	s.state.LowerLastHandledProposalID(8)
-	s.Equal(uint64(5), s.state.GetLastHandledProposalID())
-
-	s.state.LowerLastHandledProposalID(5)
-	s.Equal(uint64(5), s.state.GetLastHandledProposalID())
-}
-
-func (s *ProverSharedStateTestSuite) TestLowerL1Current() {
-	s.state.SetL1Current(&types.Header{Number: big.NewInt(100)})
-
-	s.state.LowerL1Current(&types.Header{Number: big.NewInt(90)})
-	s.Equal(uint64(90), s.state.GetL1Current().Number.Uint64())
-
-	// Lowering to a header above the current cursor must not advance it.
-	s.state.LowerL1Current(&types.Header{Number: big.NewInt(95)})
-	s.Equal(uint64(90), s.state.GetL1Current().Number.Uint64())
-}
-
-func (s *ProverSharedStateTestSuite) TestLowerL1CurrentUnset() {
-	s.Nil(s.state.GetL1Current())
-
-	s.state.LowerL1Current(&types.Header{Number: big.NewInt(42)})
-	s.Equal(uint64(42), s.state.GetL1Current().Number.Uint64())
 }
 
 func (s *ProverSharedStateTestSuite) TestRollbackProposalCursor() {

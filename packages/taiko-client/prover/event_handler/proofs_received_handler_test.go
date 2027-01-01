@@ -33,7 +33,6 @@ type EventHandlerTestSuite struct {
 func (s *EventHandlerTestSuite) SetupTest() {
 	s.ClientTestSuite.SetupTest()
 
-	// Init driver
 	jwtSecret, err := jwt.ParseSecretFromFile(os.Getenv("JWT_SECRET"))
 	s.Nil(err)
 	s.NotEmpty(jwtSecret)
@@ -67,7 +66,6 @@ func (s *EventHandlerTestSuite) SetupTest() {
 	)
 	s.Nil(err)
 
-	// Init proposer
 	var (
 		l1ProposerPrivKey = s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY")
 		prop              = new(proposer.Proposer)

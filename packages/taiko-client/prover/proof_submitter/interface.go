@@ -11,8 +11,7 @@ import (
 var (
 	_ Submitter = (*ProofSubmitter)(nil)
 
-	ErrInvalidProof  = errors.New("invalid proof found")
-	ErrCacheNotFound = errors.New("cache not found")
+	ErrInvalidProof = errors.New("invalid proof found")
 )
 
 const (
@@ -20,7 +19,6 @@ const (
 	MaxNumSupportedProofTypes = MaxNumSupportedZkTypes
 )
 
-// Submitter is the interface for submitting proofs of the L2 blocks.
 type Submitter interface {
 	RequestProof(ctx context.Context, meta metadata.TaikoProposalMetaData) error
 	BatchSubmitProofs(ctx context.Context, proofsWithHeaders *proofProducer.BatchProofs) error

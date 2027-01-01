@@ -37,7 +37,6 @@ type ProverTestSuite struct {
 func (s *ProverTestSuite) SetupTest() {
 	s.ClientTestSuite.SetupTest()
 
-	// Init prover
 	var (
 		prop              = new(proposer.Proposer)
 		l1ProverPrivKey   = s.KeyFromEnv("L1_PROVER_PRIVATE_KEY")
@@ -93,7 +92,6 @@ func (s *ProverTestSuite) SetupTest() {
 	s.initProver(ctx, l1ProverPrivKey)
 	s.cancel = cancel
 
-	// Init driver
 	jwtSecret, err := jwt.ParseSecretFromFile(os.Getenv("JWT_SECRET"))
 	s.Nil(err)
 	s.NotEmpty(jwtSecret)
@@ -112,7 +110,6 @@ func (s *ProverTestSuite) SetupTest() {
 	}))
 	s.d = d
 
-	// Init proposer
 	s.Nil(prop.InitFromConfig(context.Background(), &proposer.Config{
 		ClientConfig: &rpc.ClientConfig{
 			L1Endpoint:         os.Getenv("L1_WS"),
@@ -178,7 +175,6 @@ func (s *ProverTestSuite) TestOnProposal() {
 	// Propose a second proposal to seal the first proposal inserted by the shared test setup.
 	secondProposal := s.ProposeAndInsertValidBlock(s.proposer, s.d.ChainSyncer().EventSyncer())
 
-	// Prove the first proposal inserted by shared test setup.
 	header, err := s.RPCClient.L1.HeaderByHash(context.Background(), eventLog.BlockHash)
 	s.Nil(err)
 	meta := metadata.NewTaikoProposalMetadataShasta(payload, header.Time)
@@ -188,7 +184,6 @@ func (s *ProverTestSuite) TestOnProposal() {
 	s.Nil(s.p.aggregateOp(<-s.p.batchesAggregationNotify))
 	s.Nil(s.p.submitProofAggregationOp(<-s.p.batchProofGenerationCh))
 
-	// Propose a third proposal to seal the second proposal, then prove the second proposal.
 	s.ProposeAndInsertValidBlock(s.proposer, s.d.ChainSyncer().EventSyncer())
 	s.Nil(s.p.eventHandlers.proposalHandler.Handle(context.Background(), secondProposal, func() {}))
 	req = <-s.p.proofSubmissionCh
@@ -204,13 +199,12 @@ func (s *ProverTestSuite) TestGetSubmitterShastaOnly() {
 				{
 					BatchID: common.Big1,
 					Meta:    metadata.NewTaikoProposalMetadataShasta(&shastaBindings.ShastaInboxClientProposed{}, 0),
-					Proof:   []byte{},
 					Opts:    &proofProducer.ProposalProofRequestOptions{},
 				},
 			},
 			BatchProof: []byte{},
 			BatchIDs:   []*big.Int{common.Big1},
-			ProofType:  proofProducer.ProofTypeOp,
+			ProofType:  proofProducer.ProofTypeSgx,
 		})
 		s.Nil(err)
 		s.NotNil(submitter)

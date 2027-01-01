@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum"
@@ -22,14 +21,12 @@ import (
 
 var ErrUnretryableSubmission = errors.New("unretryable submission error")
 
-// Sender is responsible for sending proof submission transactions with a backoff policy.
 type Sender struct {
 	rpc           *rpc.Client
 	txmgrSelector *utils.TxMgrSelector
 	gasLimit      uint64
 }
 
-// NewSender creates a new Sener instance.
 func NewSender(
 	cli *rpc.Client,
 	txmgr txmgr.TxManager,
@@ -43,17 +40,14 @@ func NewSender(
 	}
 }
 
-// SendBatchProof sends the batch proof transaction to the L1 protocol.
 func (s *Sender) SendBatchProof(ctx context.Context, buildTx TxBuilder, batchProof *producer.BatchProofs) error {
 	txMgr, isPrivate := s.txmgrSelector.Select()
 
-	// Assemble the inbox.prove transaction.
 	txCandidate, err := buildTx(&bind.TransactOpts{GasLimit: s.gasLimit, Context: ctx, From: txMgr.From()})
 	if err != nil {
 		return err
 	}
 
-	// Send the transaction.
 	receipt, err := txMgr.Send(ctx, *txCandidate)
 	if err != nil {
 		if isPrivate {
@@ -110,56 +104,4 @@ func (s *Sender) revertReason(ctx context.Context, from common.Address, receipt 
 	}, header.ParentHash)
 
 	return encoding.TryParsingCustomError(err)
-}
-
-// ValidateProof checks if the proof's corresponding L1 block is still in the canonical chain and if the
-// latest verified proposal is not ahead of this proof.
-func (s *Sender) ValidateProof(
-	ctx context.Context,
-	proofResponse *producer.ProofResponse,
-	latestVerifiedID *big.Int,
-) (bool, error) {
-	// 1. Check if the corresponding L1 block is still in the canonical chain.
-	l1Header, err := s.rpc.L1.HeaderByNumber(ctx, proofResponse.Meta.GetRawBlockHeight())
-	if err != nil {
-		log.Warn(
-			"Failed to fetch L1 block",
-			"blockID", proofResponse.BatchID,
-			"l1Height", proofResponse.Meta.GetRawBlockHeight(),
-			"error", err,
-		)
-		return false, err
-	}
-	if l1Header.Hash() != proofResponse.Opts.GetRawBlockHash() {
-		log.Warn(
-			"Reorg detected, skip the current proof submission",
-			"blockID", proofResponse.BatchID,
-			"l1Height", proofResponse.Meta.GetRawBlockHeight(),
-			"l1HashOld", proofResponse.Opts.GetRawBlockHash(),
-			"l1HashNew", l1Header.Hash(),
-		)
-		return false, nil
-	}
-
-	var verifiedID = latestVerifiedID
-	// 2. Check if latest verified head is ahead of the current proposal.
-	if verifiedID == nil {
-		coreState, err := s.rpc.GetCoreState(&bind.CallOpts{Context: ctx})
-		if err != nil {
-			return false, err
-		}
-		verifiedID = coreState.LastFinalizedProposalId
-	}
-
-	proposalID := proofResponse.Meta.Shasta().GetEventData().Id
-	if verifiedID.Cmp(proposalID) >= 0 {
-		log.Info(
-			"Proposal is already verified, skip current proof submission",
-			"proposalID", proposalID,
-			"latestVerifiedID", latestVerifiedID,
-		)
-		return false, nil
-	}
-
-	return true, nil
 }

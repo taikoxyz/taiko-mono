@@ -14,7 +14,6 @@ import (
 	state "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/shared_state"
 )
 
-// ProposalEventHandler is responsible for handling proposal events as a prover.
 type ProposalEventHandler struct {
 	sharedState              *state.SharedState
 	proverAddress            common.Address
@@ -64,7 +63,7 @@ func (h *ProposalEventHandler) Handle(
 	return h.handleProposal(ctx, meta, end)
 }
 
-// shouldProve checks whether the current running prover is assigned to prove the proposal.
+// shouldProve checks whether the assigned prover is this prover or one of the local proposers.
 func (h *ProposalEventHandler) shouldProve(assignedProver common.Address) bool {
 	return assignedProver == h.proverAddress ||
 		slices.Contains(h.localProposerAddresses, assignedProver)

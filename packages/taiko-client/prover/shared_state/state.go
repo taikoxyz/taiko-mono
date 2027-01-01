@@ -3,16 +3,17 @@ package state
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
 // SharedState represents the internal state of a prover.
 type SharedState struct {
-	lastHandledProposalID atomic.Uint64
-	l1Current             atomic.Value
-	proposalCursorMu      sync.Mutex
+	lastHandledProposalID uint64
+	l1Current             *types.Header
+	// proposalCursorMu guards both cursors once the prover loops run. The getters and setters do
+	// not take it, because their callers run inside WithProposalCursor.
+	proposalCursorMu sync.Mutex
 }
 
 // New creates a new prover shared state instance.
@@ -22,12 +23,12 @@ func New() *SharedState {
 
 // GetLastHandledProposalID returns the last handled proposal ID.
 func (s *SharedState) GetLastHandledProposalID() uint64 {
-	return s.lastHandledProposalID.Load()
+	return s.lastHandledProposalID
 }
 
 // SetLastHandledProposalID sets the last handled proposal ID.
 func (s *SharedState) SetLastHandledProposalID(proposalID uint64) {
-	s.lastHandledProposalID.Store(proposalID)
+	s.lastHandledProposalID = proposalID
 }
 
 // WithProposalCursor runs fn while holding the proposal cursor lock.
@@ -50,66 +51,26 @@ func (s *SharedState) RollbackProposalCursor(
 		return false
 	}
 
-	rolledBack := false
-	_ = s.WithProposalCursor(func() error {
-		if ctx.Err() != nil {
-			return nil
-		}
+	s.proposalCursorMu.Lock()
+	defer s.proposalCursorMu.Unlock()
 
-		s.lowerLastHandledProposalID(proposalID)
-		s.lowerL1Current(header)
-		rolledBack = true
-		return nil
-	})
-
-	return rolledBack
-}
-
-// LowerLastHandledProposalID rolls the last handled proposal ID back to the given
-// value, it never advances the cursor.
-func (s *SharedState) LowerLastHandledProposalID(proposalID uint64) {
-	s.lowerLastHandledProposalID(proposalID)
-}
-
-func (s *SharedState) lowerLastHandledProposalID(proposalID uint64) {
-	for {
-		current := s.lastHandledProposalID.Load()
-		if current <= proposalID || s.lastHandledProposalID.CompareAndSwap(current, proposalID) {
-			return
-		}
+	if ctx.Err() != nil {
+		return false
 	}
+
+	s.lastHandledProposalID = min(s.lastHandledProposalID, proposalID)
+	if s.l1Current.Number.Cmp(header.Number) > 0 {
+		s.l1Current = header
+	}
+	return true
 }
 
 // GetL1Current returns the current L1 header cursor.
 func (s *SharedState) GetL1Current() *types.Header {
-	if val := s.l1Current.Load(); val != nil {
-		return val.(*types.Header)
-	}
-	return nil
+	return s.l1Current
 }
 
 // SetL1Current sets the current L1 header cursor.
 func (s *SharedState) SetL1Current(header *types.Header) {
-	s.l1Current.Store(header)
-}
-
-// LowerL1Current rolls the L1 cursor back to the given header, it never advances
-// the cursor.
-func (s *SharedState) LowerL1Current(header *types.Header) {
-	s.lowerL1Current(header)
-}
-
-func (s *SharedState) lowerL1Current(header *types.Header) {
-	for {
-		val := s.l1Current.Load()
-		if val == nil {
-			// atomic.Value.CompareAndSwap panics on a nil old value, and the cursor
-			// is always initialized before event handlers run, so a plain store is fine.
-			s.l1Current.Store(header)
-			return
-		}
-		if val.(*types.Header).Number.Cmp(header.Number) <= 0 || s.l1Current.CompareAndSwap(val, header) {
-			return
-		}
-	}
+	s.l1Current = header
 }

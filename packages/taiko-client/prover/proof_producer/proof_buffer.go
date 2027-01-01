@@ -2,15 +2,12 @@ package producer
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
 
-var (
-	ErrBufferOverflow = errors.New("proof buffer overflow")
-	ErrNotEnoughProof = errors.New("not enough proof")
-	ErrNilBatchID     = errors.New("batch ID cannot be nil")
-)
+var ErrBufferOverflow = errors.New("proof buffer overflow")
 
 // ProofBuffer caches all single proof with a fixed size.
 type ProofBuffer struct {
@@ -19,10 +16,8 @@ type ProofBuffer struct {
 	lastItemAt    time.Time
 	isAggregating bool
 	mutex         sync.RWMutex
-	lastInsertID  uint64
 }
 
-// NewProofBuffer creates a new ProofBuffer instance.
 func NewProofBuffer(maxLength uint64) *ProofBuffer {
 	return &ProofBuffer{
 		buffer:    make([]*ProofResponse, 0, maxLength),
@@ -30,18 +25,11 @@ func NewProofBuffer(maxLength uint64) *ProofBuffer {
 	}
 }
 
-// Write adds new item to the buffer.
 func (pb *ProofBuffer) Write(item *ProofResponse) (int, error) {
 	pb.mutex.Lock()
 	defer pb.mutex.Unlock()
 
-	// Validate that BatchID is not nil
-	if item.BatchID == nil {
-		return len(pb.buffer), ErrNilBatchID
-	}
-
-	// Check for duplicate BatchID (idempotency check)
-	// If duplicate found, return success without adding the item
+	// A duplicate counts as success, also when the buffer is full.
 	for _, existingItem := range pb.buffer {
 		if existingItem.BatchID.Cmp(item.BatchID) == 0 {
 			return len(pb.buffer), nil
@@ -52,39 +40,24 @@ func (pb *ProofBuffer) Write(item *ProofResponse) (int, error) {
 		return len(pb.buffer), ErrBufferOverflow
 	}
 
-	insertedAt := time.Now()
 	pb.buffer = append(pb.buffer, item)
-	pb.lastItemAt = insertedAt
-	pb.lastInsertID = item.BatchID.Uint64()
+	pb.lastItemAt = time.Now()
 	return len(pb.buffer), nil
 }
 
-// Read returns the content with given length in the buffer.
-func (pb *ProofBuffer) Read(length int) ([]*ProofResponse, error) {
+// ReadAll returns a copy of all the content in the buffer.
+func (pb *ProofBuffer) ReadAll() []*ProofResponse {
 	pb.mutex.RLock()
 	defer pb.mutex.RUnlock()
-	if length > len(pb.buffer) {
-		return nil, ErrNotEnoughProof
-	}
-
-	data := make([]*ProofResponse, length)
-	copy(data, pb.buffer[:length])
-	return data, nil
+	return slices.Clone(pb.buffer)
 }
 
-// ReadAll returns all the content in the buffer.
-func (pb *ProofBuffer) ReadAll() ([]*ProofResponse, error) {
-	return pb.Read(pb.Len())
-}
-
-// Len returns current length of the buffer.
 func (pb *ProofBuffer) Len() int {
 	pb.mutex.RLock()
 	defer pb.mutex.RUnlock()
 	return len(pb.buffer)
 }
 
-// AvailableCapacity returns current available capacity of the buffer.
 func (pb *ProofBuffer) AvailableCapacity() uint64 {
 	pb.mutex.RLock()
 	defer pb.mutex.RUnlock()
@@ -98,44 +71,28 @@ func (pb *ProofBuffer) LastItemAt() time.Time {
 	return pb.lastItemAt
 }
 
-// LastInsertID returns the last item insert batch ID.
+// LastInsertID returns the batch ID of the last item, or 0 if the buffer is empty.
 func (pb *ProofBuffer) LastInsertID() uint64 {
 	pb.mutex.RLock()
 	defer pb.mutex.RUnlock()
-	return pb.lastInsertID
+	if len(pb.buffer) == 0 {
+		return 0
+	}
+	return pb.buffer[len(pb.buffer)-1].BatchID.Uint64()
 }
 
-// ClearItems clears items that has given block ids in the buffer.
-func (pb *ProofBuffer) ClearItems(blockIDs ...uint64) int {
+// ClearItems removes the items with the given batch IDs and resets the aggregating mark.
+func (pb *ProofBuffer) ClearItems(batchIDs ...uint64) {
 	pb.mutex.Lock()
 	defer pb.mutex.Unlock()
 
-	clearMap := make(map[uint64]bool)
-	for _, blockID := range blockIDs {
-		clearMap[blockID] = true
-	}
-
-	newBuffer := make([]*ProofResponse, 0, len(pb.buffer))
-	clearedCount := 0
-
-	for _, b := range pb.buffer {
-		batchID := b.BatchID.Uint64()
-		if !clearMap[batchID] {
-			newBuffer = append(newBuffer, b)
-		} else {
-			clearedCount++
-		}
-	}
-
-	pb.buffer = newBuffer
+	pb.buffer = slices.DeleteFunc(pb.buffer, func(item *ProofResponse) bool {
+		return slices.Contains(batchIDs, item.BatchID.Uint64())
+	})
 	if len(pb.buffer) == 0 {
 		pb.lastItemAt = time.Time{}
-		pb.lastInsertID = 0
-	} else {
-		pb.lastInsertID = pb.buffer[len(pb.buffer)-1].BatchID.Uint64()
 	}
 	pb.isAggregating = false
-	return clearedCount
 }
 
 // MarkAggregatingIfNot atomically marks a nonempty buffer as aggregating.
@@ -151,7 +108,6 @@ func (pb *ProofBuffer) MarkAggregatingIfNot() bool {
 	return true
 }
 
-// IsAggregating returns if the proofs in this buffer are aggregating.
 func (pb *ProofBuffer) IsAggregating() bool {
 	pb.mutex.RLock()
 	defer pb.mutex.RUnlock()

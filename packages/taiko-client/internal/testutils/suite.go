@@ -33,7 +33,6 @@ type ClientTestSuite struct {
 
 func (s *ClientTestSuite) SetupTest() {
 	LoadEnv()
-	// Default logger
 	ver, err := strconv.Atoi(os.Getenv("VERBOSITY"))
 	s.Nil(err)
 	glogger := log.NewGlogHandler(log.NewTerminalHandler(os.Stdout, true))

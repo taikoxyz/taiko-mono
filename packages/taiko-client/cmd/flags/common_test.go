@@ -18,15 +18,12 @@ func newWSContext(l1, l2 string) *cli.Context {
 }
 
 func TestCheckWSEndpointsRequired(t *testing.T) {
-	// Both present: no error.
 	require.NoError(t, flags.CheckWSEndpointsRequired(newWSContext("ws://l1", "ws://l2"), "proposer"))
 
-	// L1 missing: error names the L1 flag and the component.
 	err := flags.CheckWSEndpointsRequired(newWSContext("", "ws://l2"), "proposer")
 	require.ErrorContains(t, err, "--"+flags.L1WSEndpoint.Name)
 	require.ErrorContains(t, err, "proposer")
 
-	// L2 missing: error names the L2 flag and the component.
 	err = flags.CheckWSEndpointsRequired(newWSContext("ws://l1", ""), "prover")
 	require.ErrorContains(t, err, "--"+flags.L2WSEndpoint.Name)
 	require.ErrorContains(t, err, "prover")

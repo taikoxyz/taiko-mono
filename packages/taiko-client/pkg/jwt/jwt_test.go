@@ -12,11 +12,9 @@ func TestParseSecretFromFile(t *testing.T) {
 	require.Nil(t, err)
 	require.Nil(t, secret)
 
-	// File not exists
 	_, err = ParseSecretFromFile("TestParseSecretFromFile")
 	require.NotNil(t, err)
 
-	// Empty file
 	file, err := os.CreateTemp("", "TestParseSecretFromFile")
 	require.Nil(t, err)
 	defer file.Close()

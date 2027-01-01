@@ -157,14 +157,10 @@ func InitFromConfig(
 		); err != nil {
 			return err
 		}
-	default:
-		p.privateTxmgr = nil
 	}
 
 	// Proof submitter
-	if err := p.initProofSubmitter(ctx, txBuilder); err != nil {
-		return err
-	}
+	p.initProofSubmitter(ctx, txBuilder)
 
 	// Initialize event handlers.
 	if err := p.initEventHandlers(); err != nil {
@@ -314,12 +310,6 @@ func (p *Prover) submitProofAggregationOp(batchProof *proofProducer.BatchProofs)
 	}
 	if err := submitter.BatchSubmitProofs(p.ctx, batchProof); err != nil {
 		if strings.Contains(err.Error(), proofSubmitter.ErrInvalidProof.Error()) {
-			log.Warn(
-				"Detected proven proposals",
-				"proposalIDs", batchProof.BatchIDs,
-				"proofType", batchProof.ProofType,
-				"error", err,
-			)
 			return nil
 		} else if strings.Contains(err.Error(), vm.ErrExecutionReverted.Error()) ||
 			strings.Contains(err.Error(), transaction.ErrUnretryableSubmission.Error()) {
@@ -359,7 +349,7 @@ func (p *Prover) clearProofBuffer(batchProof *proofProducer.BatchProofs, resend 
 	return submitter.ClearProofBuffers(batchProof, resend)
 }
 
-// getSubmitter returns the mapping proof submitter if it can be found.
+// getSubmitter returns the proof submitter, or an error for an empty batch.
 func (p *Prover) getSubmitter(batchProof *proofProducer.BatchProofs) (proofSubmitter.Submitter, error) {
 	if batchProof == nil || len(batchProof.ProofResponses) == 0 {
 		return nil, fmt.Errorf("empty batch proof")

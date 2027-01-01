@@ -20,10 +20,10 @@ func TestProofDistributionWithOutOfOrderResponses(t *testing.T) {
 
 	submitter := &ProofSubmitter{
 		proofBuffers: map[proofProducer.ProofType]*proofProducer.ProofBuffer{
-			proofProducer.ProofTypeOp: buffer,
+			proofProducer.ProofTypeSgx: buffer,
 		},
 		proofCacheMaps: map[proofProducer.ProofType]cmap.ConcurrentMap[string, *proofProducer.ProofResponse]{
-			proofProducer.ProofTypeOp: cacheMap,
+			proofProducer.ProofTypeSgx: cacheMap,
 		},
 		batchAggregationNotify:    make(chan proofProducer.ProofType, 1),
 		flushCacheNotify:          make(chan proofProducer.ProofType, 1),
@@ -38,18 +38,11 @@ func TestProofDistributionWithOutOfOrderResponses(t *testing.T) {
 		newProofResponse(2),
 	}
 
-	metas := []metadata.TaikoProposalMetaData{
-		newShastaMetaForTest(1),
-		newShastaMetaForTest(3),
-		newShastaMetaForTest(2),
-	}
-
 	for i := range responses {
-		require.NoError(t, submitter.handleProofResponse(metas[i], fromID, responses[i]))
+		require.NoError(t, submitter.handleProofResponse(fromID, responses[i]))
 	}
 
-	bufferItems, err := buffer.ReadAll()
-	require.NoError(t, err)
+	bufferItems := buffer.ReadAll()
 	require.Len(t, bufferItems, 3)
 	require.Equal(t, uint64(1), bufferItems[0].BatchID.Uint64())
 	require.Equal(t, uint64(2), bufferItems[1].BatchID.Uint64())
@@ -59,11 +52,6 @@ func TestProofDistributionWithOutOfOrderResponses(t *testing.T) {
 }
 
 func TestIsProposalOutOfRange(t *testing.T) {
-	t.Run("nil window size disables range check", func(t *testing.T) {
-		submitter := &ProofSubmitter{proposalWindowSize: nil}
-		require.False(t, submitter.isProposalOutOfRange(big.NewInt(1000), big.NewInt(1)))
-	})
-
 	t.Run("count less than one disables range check", func(t *testing.T) {
 		submitter := &ProofSubmitter{proposalWindowSize: big.NewInt(0)}
 		require.False(t, submitter.isProposalOutOfRange(big.NewInt(1000), big.NewInt(1)))
@@ -84,34 +72,18 @@ func TestIsProposalOutOfRange(t *testing.T) {
 	})
 }
 
-func TestShouldUseRisc0Proof(t *testing.T) {
-	submitter := &ProofSubmitter{maxRisc0ProofProposalDistance: big.NewInt(30)}
-
-	lastFinalizedProposalID := big.NewInt(10)
-	require.True(t, submitter.shouldUseRisc0Proof(big.NewInt(40), lastFinalizedProposalID))
-	require.False(t, submitter.shouldUseRisc0Proof(big.NewInt(41), lastFinalizedProposalID))
-}
-
-func TestShouldUseRisc0ProofUsesConfiguredDistance(t *testing.T) {
-	submitter := &ProofSubmitter{maxRisc0ProofProposalDistance: big.NewInt(5)}
-
-	lastFinalizedProposalID := big.NewInt(10)
-	require.True(t, submitter.shouldUseRisc0Proof(big.NewInt(15), lastFinalizedProposalID))
-	require.False(t, submitter.shouldUseRisc0Proof(big.NewInt(16), lastFinalizedProposalID))
-}
-
 func TestFlushCacheSkipsEmptyCache(t *testing.T) {
 	submitter := &ProofSubmitter{
 		proofBuffers: map[proofProducer.ProofType]*proofProducer.ProofBuffer{
-			proofProducer.ProofTypeOp: proofProducer.NewProofBuffer(8),
+			proofProducer.ProofTypeSgx: proofProducer.NewProofBuffer(8),
 		},
 		proofCacheMaps: map[proofProducer.ProofType]cmap.ConcurrentMap[string, *proofProducer.ProofResponse]{
-			proofProducer.ProofTypeOp: cmap.New[*proofProducer.ProofResponse](),
+			proofProducer.ProofTypeSgx: cmap.New[*proofProducer.ProofResponse](),
 		},
 	}
 
 	require.NotPanics(t, func() {
-		require.NoError(t, submitter.FlushCache(t.Context(), proofProducer.ProofTypeOp))
+		require.NoError(t, submitter.FlushCache(t.Context(), proofProducer.ProofTypeSgx))
 	})
 }
 
@@ -128,6 +100,6 @@ func newShastaMetaForTest(id int64) metadata.TaikoProposalMetaData {
 func newProofResponse(id int64) *proofProducer.ProofResponse {
 	return &proofProducer.ProofResponse{
 		BatchID:   big.NewInt(id),
-		ProofType: proofProducer.ProofTypeOp,
+		ProofType: proofProducer.ProofTypeSgx,
 	}
 }

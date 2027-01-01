@@ -121,7 +121,6 @@ func TestWaitTillL2ExecutionEngineSyncedContextErr(t *testing.T) {
 	require.ErrorContains(t, err, "context canceled")
 }
 
-// randomHash generates a random blob of data and returns it as a hash.
 func randomHash() common.Hash {
 	var hash common.Hash
 	if n, err := rand.Read(hash[:]); n != common.HashLength || err != nil {

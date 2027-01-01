@@ -12,12 +12,10 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
-// ProofsReceivedEventHandler is responsible for handling proof-received events.
 type ProofsReceivedEventHandler struct {
 	rpc *rpc.Client
 }
 
-// NewProofsReceivedEventHandler creates a new ProofsReceivedEventHandler instance.
 func NewProofsReceivedEventHandler(rpc *rpc.Client) *ProofsReceivedEventHandler {
 	return &ProofsReceivedEventHandler{rpc: rpc}
 }

@@ -40,12 +40,7 @@ func enabledProofTypes(forceSGXProof bool) []producer.ProofType {
 }
 
 // initProofSubmitter initializes the proof submitter, with a proof buffer and a cache for each enabled proof type.
-func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.ProveBatchesTxBuilder) error {
-	var (
-		proofTypes = enabledProofTypes(p.cfg.ForceSGXProof)
-		err        error
-	)
-
+func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.ProveBatchesTxBuilder) {
 	if p.cfg.ForceSGXProof {
 		if inboxConfig, err := p.rpc.ShastaClients.Inbox.GetConfig(&bind.CallOpts{Context: ctx}); err != nil {
 			log.Warn("Force SGX proof mode is enabled, but fetching the inbox's proof verifier failed", "error", err)
@@ -103,30 +98,20 @@ func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.
 			proofSubmitter.MaxNumSupportedProofTypes,
 		)
 	)
-	// nolint:exhaustive
-	// We deliberately handle only known proof types and catch others in default case
-	for _, proofType := range proofTypes {
+	for _, proofType := range enabledProofTypes(p.cfg.ForceSGXProof) {
 		cacheMaps[proofType] = cmap.New[*producer.ProofResponse]()
-		switch proofType {
-		case producer.ProofTypeSgx, producer.ProofTypeZKR0, producer.ProofTypeZKSP1:
-			proofBuffers[proofType] = producer.NewProofBuffer(p.cfg.ZKVMProofBufferSize)
-		default:
-			return fmt.Errorf("unexpected proof type: %s", proofType)
-		}
+		proofBuffers[proofType] = producer.NewProofBuffer(p.cfg.ZKVMProofBufferSize)
 	}
 
-	if p.proofSubmitter, err = proofSubmitter.NewProofSubmitter(
+	p.proofSubmitter = proofSubmitter.NewProofSubmitter(
 		p.ctx,
 		zkvmProducer,
 		p.batchProofGenerationCh,
 		p.batchesAggregationNotify,
 		p.proofSubmissionCh,
-		&proofSubmitter.SenderOptions{
-			RPCClient:    p.rpc,
-			Txmgr:        p.txmgr,
-			PrivateTxmgr: p.privateTxmgr,
-			GasLimit:     p.cfg.ProveBatchesGasLimit,
-		},
+		p.rpc,
+		transaction.NewSender(p.rpc, p.txmgr, p.privateTxmgr, p.cfg.ProveBatchesGasLimit),
+		p.ProverAddress(),
 		txBuilder,
 		p.cfg.ProofPollingInterval,
 		proofBuffers,
@@ -139,11 +124,7 @@ func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.
 		p.cfg.SP1ProofPercentage,
 		p.cfg.ForceSGXProof,
 		p.cfg.SGXRethCompanionProof,
-	); err != nil {
-		return fmt.Errorf("failed to initialize proof submitter: %w", err)
-	}
-
-	return nil
+	)
 }
 
 // initL1Current initializes prover's L1Current cursor.

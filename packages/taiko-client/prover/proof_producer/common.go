@@ -14,7 +14,6 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/metrics"
 )
 
-// RaikoRequestProofBodyResponse represents the JSON body of the response of the proof requests.
 type RaikoRequestProofBodyResponse struct {
 	Data            *RaikoProofData `json:"data"`
 	ErrorMessage    string          `json:"message"`
@@ -24,7 +23,6 @@ type RaikoRequestProofBodyResponse struct {
 	ProposalIDEnd   uint64          `json:"proposal_id_end"`
 }
 
-// Validate validates the response of the proof requests.
 func (res *RaikoRequestProofBodyResponse) Validate() error {
 	if len(res.ErrorMessage) > 0 || len(res.Error) > 0 {
 		return fmt.Errorf(
@@ -54,7 +52,6 @@ func (res *RaikoRequestProofBodyResponse) Validate() error {
 			res.ProofType,
 		)
 	}
-	// Note: Since the single sp1 proof from raiko is null, we need to ignore the case.
 	if ProofTypeZKSP1 != res.ProofType &&
 		len(res.Data.Proof) == 0 {
 		return ErrEmptyProof
@@ -74,15 +71,13 @@ func decodeRaikoProof(proof string) ([]byte, error) {
 	return b, nil
 }
 
-// RaikoProofData represents the JSON body of the response of the proof requests.
 type RaikoProofData struct {
 	Proof  string `json:"proof"`
 	Status string `json:"status"`
 	Error  string `json:"error"`
 }
 
-// raikoHTTPClient is the shared resty client used for all raiko HTTP requests.
-// Each request carries its own deadline via the per-call context.
+// raikoHTTPClient is shared by all raiko requests; the context of each request sets its deadline.
 var raikoHTTPClient = resty.New()
 
 // requestRaiko sends an HTTP request to a raiko endpoint with the shared resty
@@ -115,7 +110,6 @@ func requestRaiko[U any](
 	}
 
 	if resp.StatusCode() != http.StatusOK {
-		// Check for rate limiting (429 Too Many Requests)
 		if resp.StatusCode() == http.StatusTooManyRequests {
 			log.Error("Rate limit on L2 RPC has been reached. Using your own Taiko L2 node as RPC for Raiko is recommended")
 		}
@@ -125,12 +119,6 @@ func requestRaiko[U any](
 
 	log.Debug("Raiko response", "url", url, "body", string(resp.Body()))
 	return &output, nil
-}
-
-// requestHTTPProof sends a POST request with the given JSON body to a raiko proof
-// endpoint and unmarshals the response into U.
-func requestHTTPProof[T, U any](ctx context.Context, url string, apiKey string, reqBody T) (*U, error) {
-	return requestRaiko[U](ctx, http.MethodPost, url, apiKey, reqBody)
 }
 
 func raikoRequestLogBody(body any) any {
@@ -159,8 +147,6 @@ var (
 	}
 )
 
-// updateProvingMetrics updates the metrics for the given proof type, including
-// the generation time and the number of proofs generated.
 func updateProvingMetrics(proofType ProofType, requestAt time.Time, isAggregation bool) {
 	byProofType := proofMetrics
 	if isAggregation {

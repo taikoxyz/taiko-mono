@@ -16,16 +16,13 @@ import (
 	proofProducer "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_producer"
 )
 
-// TxBuilder will build a transaction with the given nonce.
 type TxBuilder func(txOpts *bind.TransactOpts) (*txmgr.TxCandidate, error)
 
-// ProveBatchesTxBuilder is responsible for building inbox.prove transactions.
 type ProveBatchesTxBuilder struct {
 	rpc          *rpc.Client
 	inboxAddress common.Address
 }
 
-// NewProveBatchesTxBuilder creates a new ProveBatchesTxBuilder instance.
 func NewProveBatchesTxBuilder(
 	rpc *rpc.Client,
 	inboxAddress common.Address,
@@ -33,7 +30,6 @@ func NewProveBatchesTxBuilder(
 	return &ProveBatchesTxBuilder{rpc: rpc, inboxAddress: inboxAddress}
 }
 
-// BuildProveBatchesShasta creates a new inbox prove transaction.
 func (a *ProveBatchesTxBuilder) BuildProveBatchesShasta(
 	ctx context.Context,
 	batchProof *proofProducer.BatchProofs,
@@ -46,47 +42,34 @@ func (a *ProveBatchesTxBuilder) BuildProveBatchesShasta(
 			}
 		)
 
-		if len(batchProof.ProofResponses) == 0 {
-			return nil, fmt.Errorf("no proof responses in batch proof")
-		}
-
 		for i, proofResponse := range batchProof.ProofResponses {
-			if len(proofResponse.Opts.ProposalOptions().Headers) == 0 {
-				return nil, fmt.Errorf(
-					"no headers in proof response options for proposal ID %d",
-					proofResponse.Meta.Shasta().GetEventData().Id,
-				)
-			}
 			proposals[i] = proofResponse.Meta.Shasta().GetEventData()
-			lastHeader := proofResponse.Opts.ProposalOptions().Headers[len(proofResponse.Opts.ProposalOptions().Headers)-1]
+			lastHeader := proofResponse.Opts.LastHeader
 
 			proposalHash, err := a.rpc.GetProposalHash(nil, proposals[i].Id)
 			if err != nil {
 				return nil, encoding.TryParsingCustomError(err)
 			}
 
-			// Set first proposal information.
 			if i == 0 {
 				input.Commitment.FirstProposalId = proposals[i].Id
 				// The parent of the first proposal's first block is the previous proposal's
 				// last block, so its hash is exactly that block's ParentHash. Reading the
 				// block by number works for beacon-synced blocks (no L1Origin) and the
 				// genesis-parent case alike.
-				block, err := a.rpc.L2.BlockByNumber(ctx, proofResponse.Opts.ProposalOptions().L2BlockNums[0])
+				block, err := a.rpc.L2.BlockByNumber(ctx, proofResponse.Opts.FirstBlockNumber)
 				if err != nil {
 					return nil, err
 				}
 				input.Commitment.FirstProposalParentBlockHash = block.ParentHash()
 			}
 
-			// Set last proposal information.
 			if i == len(batchProof.ProofResponses)-1 {
 				input.Commitment.LastProposalHash = proposalHash
 				input.Commitment.EndBlockNumber = lastHeader.Number
 				input.Commitment.EndStateRoot = lastHeader.Root
 			}
 
-			// Set transition information.
 			input.Commitment.Transitions = append(input.Commitment.Transitions, shastaBindings.IInboxTransition{
 				Proposer:  proposals[i].Proposer,
 				Timestamp: new(big.Int).SetUint64(proofResponse.Meta.Shasta().GetTimestamp()),
@@ -97,15 +80,13 @@ func (a *ProveBatchesTxBuilder) BuildProveBatchesShasta(
 				"Build proposal proof submission transaction",
 				"proposalID", proposals[i].Id,
 				"proposalHash", proposalHash,
-				"start", proofResponse.Opts.ProposalOptions().Headers[0].Number,
-				"end", proofResponse.Opts.ProposalOptions().Headers[len(proofResponse.Opts.ProposalOptions().Headers)-1].Number,
-				"designatedProver", batchProof.ProofResponses[i].Opts.ProposalOptions().DesignatedProver,
+				"end", lastHeader.Number,
+				"designatedProver", proposals[i].Proposer,
 				"actualProver", txOpts.From,
 				"firstProposalParentBlockHash", common.Bytes2Hex(input.Commitment.FirstProposalParentBlockHash[:]),
 			)
 		}
 
-		// Validate consecutive proposals.
 		for i := 1; i < len(proposals); i++ {
 			if proposals[i].Id.Uint64() != proposals[i-1].Id.Uint64()+1 {
 				return nil, fmt.Errorf(
@@ -124,10 +105,14 @@ func (a *ProveBatchesTxBuilder) BuildProveBatchesShasta(
 			"companionVerifierID", batchProof.CompanionVerifierID,
 			"companionProof", common.Bytes2Hex(batchProof.CompanionBatchProof),
 			"VerifierID", batchProof.VerifierID,
-			"Proof", common.Bytes2Hex(batchProof.BatchProof),
 		)
 
-		encodedSubProofs, err := encoding.EncodeBatchesSubProofs(orderedSubProofs(batchProof))
+		// ComposeVerifier requires ascending verifier IDs. The companion is SGX_GETH (1) or SGX_RETH (4),
+		// always below the primary proof's ID (see prover/init.go).
+		encodedSubProofs, err := encoding.EncodeBatchesSubProofs([]encoding.SubProofShasta{
+			{VerifierId: batchProof.CompanionVerifierID, Proof: batchProof.CompanionBatchProof},
+			{VerifierId: batchProof.VerifierID, Proof: batchProof.BatchProof},
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -140,22 +125,7 @@ func (a *ProveBatchesTxBuilder) BuildProveBatchesShasta(
 		return &txmgr.TxCandidate{
 			TxData:   data,
 			To:       &a.inboxAddress,
-			Blobs:    nil,
 			GasLimit: txOpts.GasLimit,
-			Value:    txOpts.Value,
 		}, nil
 	}
-}
-
-// orderedSubProofs returns the batch's companion and primary sub-proofs in ascending
-// verifier ID order, as required by ComposeVerifier.
-func orderedSubProofs(batchProof *proofProducer.BatchProofs) []encoding.SubProofShasta {
-	subProofs := []encoding.SubProofShasta{
-		{VerifierId: batchProof.CompanionVerifierID, Proof: batchProof.CompanionBatchProof},
-		{VerifierId: batchProof.VerifierID, Proof: batchProof.BatchProof},
-	}
-	if subProofs[0].VerifierId > subProofs[1].VerifierId {
-		subProofs[0], subProofs[1] = subProofs[1], subProofs[0]
-	}
-	return subProofs
 }

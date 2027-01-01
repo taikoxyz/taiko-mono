@@ -127,7 +127,6 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 			nil,
 		)
 		s.Nil(err)
-		// Send ETHs to the new sender address
 		_, err = testutils.AssembleAndSendTestTx(
 			s.RPCClient.L2,
 			s.KeyFromEnv("L1_CONTRACT_OWNER_PRIVATE_KEY"),
@@ -224,7 +223,6 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 
 		nonceMap := maps.Clone(originalNonceMap)
 		totalTxs := 0
-		// Check the order of nonce.
 		for _, txList := range poolContent {
 			totalTxs += txList.TxList.Len()
 			for _, tx := range txList.TxList {
