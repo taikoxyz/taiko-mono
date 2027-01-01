@@ -8,7 +8,8 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// maxScans covers the 3,600 blocks that an Etna recovery can discard, at one scan every 10 seconds.
+// maxScans covers more than 3 hours, at one scan every 10 seconds. If the chain replaced all of
+// these scans, the indexer resumes as after a restart.
 const maxScans = 1200
 
 // scan is the last block of a finished scan, or the block that the first scan starts after.

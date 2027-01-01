@@ -259,7 +259,7 @@ func TestSyncUsesTheHeadOnlyIfTheNodeHasNoFinalizedBlock(t *testing.T) {
 		require.NoError(t, svc.setInitialIndexingBlockByMode(Sync, svc.srcChainId))
 	}
 
-	for _, err := range []error{context.DeadlineExceeded, errors.New("limit exceeded")} {
+	for _, err := range []error{context.DeadlineExceeded, errors.New("404 page not found")} {
 		svc.srcEthClient = &noFinalizedBlock{&chain{head: 50}, err}
 		require.ErrorIs(t, svc.setInitialIndexingBlockByMode(Sync, svc.srcChainId), err)
 	}
