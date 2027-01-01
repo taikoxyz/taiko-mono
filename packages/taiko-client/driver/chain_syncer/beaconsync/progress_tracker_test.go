@@ -1,57 +1,31 @@
 package beaconsync
 
 import (
+	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
-	"github.com/stretchr/testify/suite"
-
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
 )
 
-type BeaconSyncProgressTrackerTestSuite struct {
-	testutils.ClientTestSuite
-	t *SyncProgressTracker
-}
+func TestSyncProgressTracker(t *testing.T) {
+	tracker := NewSyncProgressTracker(nil)
+	needResync, err := tracker.NeedReSync(common.Big1)
+	require.NoError(t, err)
+	require.True(t, needResync)
 
-func (s *BeaconSyncProgressTrackerTestSuite) SetupTest() {
-	s.ClientTestSuite.SetupTest()
+	// A gap of 64 blocks needs a new sync. The nil client proves that no RPC call is made.
+	tracker.UpdateMeta(common.Big1)
+	require.True(t, tracker.Triggered())
+	require.Equal(t, common.Big1, tracker.LastSyncedBlockID())
+	needResync, err = tracker.NeedReSync(big.NewInt(65))
+	require.NoError(t, err)
+	require.True(t, needResync)
 
-	s.t = NewSyncProgressTracker(s.RPCClient.L2)
-}
-
-func (s *BeaconSyncProgressTrackerTestSuite) TestClearMeta() {
-	s.t.triggered = true
-	s.t.ClearMeta()
-	s.False(s.t.triggered)
-}
-
-func (s *BeaconSyncProgressTrackerTestSuite) TestHeadChanged() {
-	s.True(s.t.NeedReSync(common.Big256))
-	s.t.triggered = true
-	s.True(s.t.NeedReSync(common.Big256))
-}
-
-func (s *BeaconSyncProgressTrackerTestSuite) TestTriggered() {
-	s.False(s.t.Triggered())
-}
-
-func (s *BeaconSyncProgressTrackerTestSuite) TestLastSyncedBlockID() {
-	s.Nil(s.t.LastSyncedBlockID())
-	s.t.lastSyncedBlockID = common.Big1
-	s.Equal(common.Big1.Uint64(), s.t.LastSyncedBlockID().Uint64())
-}
-
-func (s *BeaconSyncProgressTrackerTestSuite) TestLastSyncedVerifiedBlockHash() {
-	s.Equal(
-		common.HexToHash("0x0000000000000000000000000000000000000000000000000000000000000000"),
-		s.t.LastSyncedBlockHash(),
-	)
-	randomHash := testutils.RandomHash()
-	s.t.lastSyncedBlockHash = randomHash
-	s.Equal(randomHash, s.t.LastSyncedBlockHash())
+	tracker.ClearMeta()
+	require.False(t, tracker.Triggered())
+	require.Nil(t, tracker.LastSyncedBlockID())
 }
 
 func TestLastSyncProgress(t *testing.T) {
@@ -64,8 +38,4 @@ func TestLastSyncProgress(t *testing.T) {
 	tracker.mutex.Unlock()
 
 	require.Equal(t, progress, tracker.LastSyncProgress())
-}
-
-func TestBeaconSyncProgressTrackerTestSuite(t *testing.T) {
-	suite.Run(t, new(BeaconSyncProgressTrackerTestSuite))
 }

@@ -17,7 +17,7 @@ func PrepareSourcePayload(
 	cli *rpc.Client,
 	sourcePayload *DerivationSourcePayload,
 	parent *types.Block,
-	meta metadata.TaikoProposalMetaDataShasta,
+	meta *metadata.TaikoProposalMetadataShasta,
 	parentAnchorBlockNumber uint64,
 	isForcedInclusion bool,
 ) {
@@ -65,7 +65,7 @@ func PrepareSourcePayload(
 // ProcessSources fetches every source before insertion and prepares each against the parent
 // returned by the previous insertion. The callbacks supply blob data and execution-chain state.
 func ProcessSources(
-	cli *rpc.Client, meta metadata.TaikoProposalMetaDataShasta, parent *types.Block,
+	cli *rpc.Client, meta *metadata.TaikoProposalMetadataShasta, parent *types.Block,
 	fetch func(int) (*DerivationSourcePayload, error),
 	anchorAt func(*types.Block) (uint64, error),
 	insert func(int, *DerivationSourcePayload) (*types.Block, error),

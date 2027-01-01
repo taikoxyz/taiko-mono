@@ -61,7 +61,6 @@ func ReadL1PrivKey(c *cli.Context, privKeyFlag string) (*ecdsa.PrivateKey, error
 	return key, err
 }
 
-// InitTxmgrConfigsFromCli initializes the transaction manager configs from the command line flags.
 func InitTxmgrConfigsFromCli(l1Endpoint string, privateKey *ecdsa.PrivateKey, c *cli.Context) *txmgr.CLIConfig {
 	return &txmgr.CLIConfig{
 		L1RPCURL:                  l1Endpoint,

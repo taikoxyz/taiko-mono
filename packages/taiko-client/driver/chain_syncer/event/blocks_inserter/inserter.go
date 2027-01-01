@@ -2,7 +2,6 @@ package blocksinserter
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/big"
 	"sync"
@@ -18,18 +17,15 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
 	anchorTxConstructor "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/anchor_tx_constructor"
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/beaconsync"
 	derivation "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/event/derivation"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/metrics"
-	eventIterator "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/chain_iterator/event_iterator"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/preconf"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
-// tryLastFinalizedCheckpoint tries to fetch the last finalized checkpoint for the given proposal ID.
-// If the last finalized checkpoint is found and valid, it returns the checkpoint, otherwise it returns nil without
-// error.
+// tryLastFinalizedCheckpoint fetches the last finalized checkpoint. It returns nil without an error if the finalized
+// proposal is not before proposalID, the core state or block ID cannot be read, or the local block has another hash.
 func tryLastFinalizedCheckpoint(
 	ctx context.Context,
 	proposalID *big.Int,
@@ -47,7 +43,6 @@ func tryLastFinalizedCheckpoint(
 		return nil, nil
 	}
 
-	// We can skip this check when proposalID is nil or LastFinalizedProposalId is larger than proposalID
 	if proposalID != nil && coreState.LastFinalizedProposalId.Cmp(proposalID) >= 0 {
 		return nil, nil
 	}
@@ -88,47 +83,33 @@ func tryLastFinalizedCheckpoint(
 // Shasta is responsible for inserting Shasta blocks to the L2 execution engine.
 type Shasta struct {
 	rpc                  *rpc.Client
-	progressTracker      *beaconsync.SyncProgressTracker
 	latestSeenProposalCh chan *encoding.LastSeenProposal
 	anchorConstructor    *anchorTxConstructor.AnchorTxConstructor
 	mutex                sync.Mutex
 }
 
-// NewBlocksInserter creates a new Shasta instance.
 func NewBlocksInserter(
 	rpc *rpc.Client,
-	progressTracker *beaconsync.SyncProgressTracker,
 	anchorConstructor *anchorTxConstructor.AnchorTxConstructor,
 	latestSeenProposalCh chan *encoding.LastSeenProposal,
 ) *Shasta {
 	return &Shasta{
 		rpc:                  rpc,
-		progressTracker:      progressTracker,
 		anchorConstructor:    anchorConstructor,
 		latestSeenProposalCh: latestSeenProposalCh,
 	}
 }
 
-// InsertBlocksWithManifest inserts new Shasta / Unzen blocks to the L2 execution engine based on the given derivation
-// source payload.
 func (i *Shasta) InsertBlocksWithManifest(
 	ctx context.Context,
-	metadata metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	sourcePayload *derivation.DerivationSourcePayload,
-	endIter eventIterator.EndProposalEventIterFunc,
 ) (*big.Int, error) {
-	if !metadata.IsShasta() {
-		return nil, errors.New("metadata is not for Shasta / Unzen fork blocks")
-	}
-
 	i.mutex.Lock()
 	defer i.mutex.Unlock()
 
 	var (
-		// We assume the proposal won't cause a reorg, if so, we will resend a new proposal
-		// to the channel.
-		latestSeenProposal = &encoding.LastSeenProposal{TaikoProposalMetaData: metadata}
-		meta               = metadata.Shasta()
+		latestSeenProposal = &encoding.LastSeenProposal{TaikoProposalMetadataShasta: meta}
 	)
 
 	log.Debug(
@@ -142,7 +123,7 @@ func (i *Shasta) InsertBlocksWithManifest(
 		ctx,
 		meta.GetEventData().Id,
 		func(opts *bind.CallOpts) (*shastaBindings.IInboxCoreState, error) {
-			opts.BlockHash = metadata.GetRawBlockHash()
+			opts.BlockHash = meta.GetRawBlockHash()
 			return i.rpc.GetCoreState(opts)
 		},
 		i.rpc.L2Engine.LastBlockIDByBatchID,
@@ -158,13 +139,6 @@ func (i *Shasta) InsertBlocksWithManifest(
 	)
 
 	for j := range sourcePayload.BlockPayloads {
-		log.Debug(
-			"Parent block",
-			"blockID", parent.Number,
-			"hash", parent.Hash(),
-			"beaconSyncTriggered", i.progressTracker.Triggered(),
-		)
-
 		// If this is the first block in the proposal, we check if the whole proposal has been inserted by
 		// trying to fetch the last block header from L2 EE. If it is known in canonical,
 		// we can skip the rest of the blocks, and only update the L1Origin in L2 EE for each block.
@@ -172,7 +146,6 @@ func (i *Shasta) InsertBlocksWithManifest(
 			log.Debug(
 				"Checking if proposal is in canonical chain",
 				"proposalID", meta.GetEventData().Id,
-				"assignedProver", meta.GetEventData().Proposer,
 				"timestamp", meta.GetTimestamp(),
 				"derivationSources", len(meta.GetEventData().Sources),
 				"parentNumber", parent.Number,
@@ -183,7 +156,7 @@ func (i *Shasta) InsertBlocksWithManifest(
 				ctx,
 				i.rpc,
 				i.anchorConstructor,
-				metadata,
+				meta,
 				sourcePayload,
 				parent,
 			)
@@ -197,7 +170,6 @@ func (i *Shasta) InsertBlocksWithManifest(
 						rpc.ForkLabel(i.rpc.L2.ChainID, meta.GetTimestamp()),
 					),
 					"proposalID", meta.GetEventData().Id,
-					"assignedProver", meta.GetEventData().Proposer,
 					"timestamp", meta.GetTimestamp(),
 					"derivationSources", len(meta.GetEventData().Sources),
 					"parentNumber", parent.Number,
@@ -205,13 +177,12 @@ func (i *Shasta) InsertBlocksWithManifest(
 				)
 
 				go i.sendLatestSeenProposal(&encoding.LastSeenProposal{
-					TaikoProposalMetaData: metadata,
-					PreconfChainReorged:   false,
-					LastBlockID:           lastBlockHeader.Number.Uint64(),
+					TaikoProposalMetadataShasta: meta,
+					PreconfChainReorged:         false,
+					LastBlockID:                 lastBlockHeader.Number.Uint64(),
 				})
 
-				// Update the L1 origin for each block in the proposal.
-				if err := updateL1OriginForProposal(ctx, i.rpc, parent, metadata, sourcePayload); err != nil {
+				if err := updateL1OriginForProposal(ctx, i.rpc, parent, meta, sourcePayload); err != nil {
 					return nil, fmt.Errorf(
 						"failed to update L1 origin for Shasta / Unzen proposal (%d): %w",
 						meta.GetEventData().Id,
@@ -223,12 +194,11 @@ func (i *Shasta) InsertBlocksWithManifest(
 			}
 		}
 
-		// inserting the blocks, and only update the L1 origin for each block in the batch.
 		createExecutionPayloadsMetaData, anchorTx, err := assembleCreateExecutionPayloadMeta(
 			ctx,
 			i.rpc,
 			i.anchorConstructor,
-			metadata,
+			meta,
 			sourcePayload,
 			parent,
 			j,
@@ -237,23 +207,16 @@ func (i *Shasta) InsertBlocksWithManifest(
 			return nil, fmt.Errorf("failed to assemble execution payload creation metadata: %w", err)
 		}
 
-		// Decompress the transactions list and try to insert a new head block to L2 EE.
 		if lastPayloadData, err = createPayloadAndSetHead(
 			ctx,
 			i.rpc,
-			&createPayloadAndSetHeadMetaData{
-				createExecutionPayloadsMetaData: createExecutionPayloadsMetaData,
-				Parent:                          parent,
-				VerifiedCheckpoint:              batchSafeCheckpoint,
-			},
+			createExecutionPayloadsMetaData,
+			batchSafeCheckpoint,
 			anchorTx,
 		); err != nil {
 			return nil, fmt.Errorf("failed to insert new head to L2 execution engine: %w", err)
 		}
 
-		log.Debug("Payload data", "hash", lastPayloadData.BlockHash, "txs", len(lastPayloadData.Transactions))
-
-		// Wait till the corresponding L2 header to be existed in the L2 EE.
 		if parent, err = i.rpc.WaitL2Header(ctx, new(big.Int).SetUint64(lastPayloadData.Number)); err != nil {
 			return nil, fmt.Errorf("failed to wait for L2 header (%d): %w", lastPayloadData.Number, err)
 		}
@@ -309,7 +272,7 @@ func (i *Shasta) InsertPreconfBlocksFromEnvelopes(
 
 	headers := make([]*types.Header, len(envelopes))
 	for j, envelope := range envelopes {
-		header, err := i.insertPreconfBlockFromEnvelope(ctx, envelope)
+		header, err := InsertPreconfBlockFromEnvelope(ctx, i.rpc, envelope)
 		if err != nil {
 			return headers[:j], fmt.Errorf(
 				"failed to insert preconfirmation block %d: %w", envelope.Payload.BlockNumber, err,
@@ -344,24 +307,14 @@ func (i *Shasta) WithoutInsertions(f func() error) error {
 	return f()
 }
 
-// sendLatestSeenProposal sends the latest seen proposal to the channel, if it is not nil.
 func (i *Shasta) sendLatestSeenProposal(proposal *encoding.LastSeenProposal) {
 	if i.latestSeenProposalCh != nil {
 		log.Debug(
 			"Sending latest seen proposal from blocksInserter",
-			"proposalID", proposal.TaikoProposalMetaData.Shasta().GetEventData().Id,
+			"proposalID", proposal.GetEventData().Id,
 			"preconfChainReorged", proposal.PreconfChainReorged,
 		)
 
 		i.latestSeenProposalCh <- proposal
 	}
-}
-
-// insertPreconfBlockFromEnvelope the inner method to insert a preconfirmation block from
-// the given envelope.
-func (i *Shasta) insertPreconfBlockFromEnvelope(
-	ctx context.Context,
-	envelope *preconf.Envelope,
-) (*types.Header, error) {
-	return InsertPreconfBlockFromEnvelope(ctx, i.rpc, envelope)
 }

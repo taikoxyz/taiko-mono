@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,23 +24,6 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
-var (
-	errEndpointMissing = errors.New("must provide one of the WS / HTTP endpoint flags")
-)
-
-// resolveEndpoints picks the endpoint URL for one network: prefer the WS flag,
-// fall back to HTTP.
-func resolveEndpoints(ws, http string) (string, error) {
-	if ws == "" && http == "" {
-		return "", errEndpointMissing
-	}
-	if ws != "" {
-		return ws, nil
-	}
-	return http, nil
-}
-
-// Config contains the configurations to initialize a Taiko driver.
 type Config struct {
 	*rpc.ClientConfig
 	P2PSync                       bool
@@ -54,8 +38,6 @@ type Config struct {
 	PreconfOperatorAddress        common.Address
 }
 
-// NewConfigFromCliContext creates a new config instance from
-// the command line inputs.
 func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	jwtSecret, err := jwt.ParseSecretFromFile(c.String(flags.JWTSecret.Name))
 	if err != nil {
@@ -71,10 +53,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, errors.New("empty L2 check point URL")
 	}
 
-	var beaconEndpoint string
-	if c.IsSet(flags.L1BeaconEndpoint.Name) {
-		beaconEndpoint = c.String(flags.L1BeaconEndpoint.Name)
-	}
+	beaconEndpoint := c.String(flags.L1BeaconEndpoint.Name)
 
 	var blobServerEndpoint *url.URL
 	if c.IsSet(flags.BlobServerEndpoint.Name) {
@@ -89,13 +68,9 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, errors.New("empty L1 beacon endpoint, blob server and Social Scan endpoint")
 	}
 
-	var preconfBlockServerJWTSecret []byte
-	if c.String(flags.PreconfBlockServerJWTSecret.Name) != "" {
-		if preconfBlockServerJWTSecret, err = jwt.ParseSecretFromFile(
-			c.String(flags.PreconfBlockServerJWTSecret.Name),
-		); err != nil {
-			return nil, fmt.Errorf("invalid JWT secret file: %w", err)
-		}
+	preconfBlockServerJWTSecret, err := jwt.ParseSecretFromFile(c.String(flags.PreconfBlockServerJWTSecret.Name))
+	if err != nil {
+		return nil, fmt.Errorf("invalid JWT secret file: %w", err)
 	}
 	if c.Uint64(flags.PreconfBlockServerPort.Name) > 0 && len(preconfBlockServerJWTSecret) == 0 {
 		return nil, errors.New("preconfirmation.jwtSecret is required when preconfirmation.serverPort is enabled")
@@ -107,22 +82,15 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	}
 
 	// Resolve L1 / L2 endpoints (WS preferred, HTTP fallback).
-	l1Endpoint, err := resolveEndpoints(
-		c.String(flags.L1WSEndpoint.Name),
-		c.String(flags.L1HTTPEndpoint.Name),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("L1 endpoint: %w", err)
+	l1Endpoint := cmp.Or(c.String(flags.L1WSEndpoint.Name), c.String(flags.L1HTTPEndpoint.Name))
+	if l1Endpoint == "" {
+		return nil, errors.New("L1 endpoint: must provide one of the WS / HTTP endpoint flags")
 	}
-	l2Endpoint, err := resolveEndpoints(
-		c.String(flags.L2WSEndpoint.Name),
-		c.String(flags.L2HTTPEndpoint.Name),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("L2 endpoint: %w", err)
+	l2Endpoint := cmp.Or(c.String(flags.L2WSEndpoint.Name), c.String(flags.L2HTTPEndpoint.Name))
+	if l2Endpoint == "" {
+		return nil, errors.New("L2 endpoint: must provide one of the WS / HTTP endpoint flags")
 	}
 
-	// Check P2P network flags and create the P2P configurations.
 	var (
 		clientConfig = &rpc.ClientConfig{
 			L1Endpoint:         l1Endpoint,
@@ -143,7 +111,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create RPC client: %w", err)
 	}
-	// Create a new P2P config.
 	if p2pConfigs, err = p2pCli.NewConfig(c, &rollup.Config{
 		L1ChainID: rpc.L1.ChainID,
 		L2ChainID: rpc.L2.ChainID,

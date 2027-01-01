@@ -25,7 +25,6 @@ func main() {
 	app.Authors = []*cli.Author{{Name: "Taiko Labs", Email: "info@taiko.xyz"}}
 	app.EnableBashCompletion = true
 
-	// All supported sub commands.
 	app.Commands = []*cli.Command{
 		{
 			Name:        "driver",

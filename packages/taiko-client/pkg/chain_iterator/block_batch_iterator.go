@@ -19,11 +19,9 @@ import (
 const (
 	DefaultBlocksReadPerEpoch = 1000
 	DefaultRetryInterval      = 12 * time.Second
-	DefaultBlockConfirmations = 0
 	BackOffMaxRetries         = 5
-	// State sync aware retry settings
-	StateSyncRetryInterval = 30 * time.Second
-	StateSyncMaxRetries    = 12 // 6 minutes total for state sync issues
+	StateSyncRetryInterval    = 30 * time.Second
+	StateSyncMaxRetries       = 12 // 6 minutes total for state sync issues
 )
 
 var (
@@ -31,8 +29,7 @@ var (
 	errContinue = errors.New("continue")
 )
 
-// OnBlocksFunc represents the callback function which will be called when a batch of blocks in chain are
-// iterated. It returns true if it reorged, and false if not.
+// OnBlocksFunc is called for each batch of blocks.
 type OnBlocksFunc func(
 	ctx context.Context,
 	start, end *types.Header,
@@ -40,10 +37,8 @@ type OnBlocksFunc func(
 	endIterFunc EndIterFunc,
 ) error
 
-// UpdateCurrentFunc updates the iterator.current cursor in the iterator.
 type UpdateCurrentFunc func(*types.Header)
 
-// EndIterFunc ends the current iteration.
 type EndIterFunc func()
 
 // BlockBatchIterator iterates the blocks in batches between the given start and end heights,
@@ -51,31 +46,24 @@ type EndIterFunc func()
 type BlockBatchIterator struct {
 	ctx                context.Context
 	client             *rpc.EthClient
-	chainID            *big.Int
 	blocksReadPerEpoch uint64
 	startHeight        uint64
 	endHeight          *uint64
 	current            *types.Header
 	onBlocks           OnBlocksFunc
 	isEnd              bool
-	reorgRewindDepth   uint64
-	retryInterval      time.Duration
-	blockConfirmations *uint64
+	blockConfirmations uint64
 }
 
-// BlockBatchIteratorConfig represents the configs of a block batch iterator.
 type BlockBatchIteratorConfig struct {
 	Client                *rpc.EthClient
 	MaxBlocksReadPerEpoch *uint64
 	StartHeight           *big.Int
 	EndHeight             *big.Int
 	OnBlocks              OnBlocksFunc
-	ReorgRewindDepth      *uint64
-	RetryInterval         time.Duration
-	BlockConfirmations    *uint64
+	BlockConfirmations    uint64
 }
 
-// NewBlockBatchIterator creates a new block batch iterator instance.
 func NewBlockBatchIterator(ctx context.Context, cfg *BlockBatchIteratorConfig) (*BlockBatchIterator, error) {
 	if cfg.Client == nil {
 		return nil, errors.New("invalid RPC client")
@@ -105,7 +93,6 @@ func NewBlockBatchIterator(ctx context.Context, cfg *BlockBatchIteratorConfig) (
 	iterator := &BlockBatchIterator{
 		ctx:                ctx,
 		client:             cfg.Client,
-		chainID:            cfg.Client.ChainID,
 		startHeight:        cfg.StartHeight.Uint64(),
 		onBlocks:           cfg.OnBlocks,
 		current:            startHeader,
@@ -116,17 +103,6 @@ func NewBlockBatchIterator(ctx context.Context, cfg *BlockBatchIteratorConfig) (
 		iterator.blocksReadPerEpoch = *cfg.MaxBlocksReadPerEpoch
 	} else {
 		iterator.blocksReadPerEpoch = DefaultBlocksReadPerEpoch
-	}
-
-	if cfg.RetryInterval == 0 {
-		iterator.retryInterval = DefaultRetryInterval
-	} else {
-		iterator.retryInterval = cfg.RetryInterval
-	}
-
-	// Initialize reorg rewind depth if provided
-	if cfg.ReorgRewindDepth != nil {
-		iterator.reorgRewindDepth = *cfg.ReorgRewindDepth
 	}
 
 	if cfg.EndHeight != nil {
@@ -150,26 +126,23 @@ func isMissingTrieNodeError(err error) bool {
 		strings.Contains(errStr, "not available")
 }
 
-// smartRetry performs intelligent retry based on error type
 func (i *BlockBatchIterator) smartRetry(operation func() error) error {
 	// First, try once to detect error type
 	err := operation()
 	if err == nil {
-		return nil // Success on first try
+		return nil
 	}
 
-	// Check if this is a state sync issue
 	if isMissingTrieNodeError(err) {
 		log.Warn(
 			"Detected missing trie node error - using extended retry for state sync",
 			"error", err.Error(),
 		)
 
-		// Use state-sync friendly settings
 		stateSyncBackoff := backoff.NewExponentialBackOff()
-		stateSyncBackoff.InitialInterval = StateSyncRetryInterval // 30s
-		stateSyncBackoff.MaxInterval = 2 * time.Minute            // 2min max
-		stateSyncBackoff.MaxElapsedTime = 10 * time.Minute        // 10min total
+		stateSyncBackoff.InitialInterval = StateSyncRetryInterval
+		stateSyncBackoff.MaxInterval = 2 * time.Minute
+		stateSyncBackoff.MaxElapsedTime = 10 * time.Minute
 		stateSyncBackoff.Multiplier = 1.5
 
 		log.Info(
@@ -181,12 +154,11 @@ func (i *BlockBatchIterator) smartRetry(operation func() error) error {
 		return backoff.Retry(operation, backoff.WithContext(stateSyncBackoff, i.ctx))
 	}
 
-	// For other errors, use standard retry
 	log.Debug("Using standard retry for non-state-sync error", "error", err.Error())
 	return backoff.Retry(
 		operation,
 		backoff.WithMaxRetries(
-			backoff.WithContext(backoff.NewConstantBackOff(i.retryInterval), i.ctx),
+			backoff.WithContext(backoff.NewConstantBackOff(DefaultRetryInterval), i.ctx),
 			BackOffMaxRetries,
 		),
 	)
@@ -228,7 +200,6 @@ func (i *BlockBatchIterator) Iter() error {
 		return nil
 	}
 
-	// Smart retry: detect missing trie node errors and use appropriate backoff
 	if err := i.smartRetry(iterOp); err != nil {
 		return err
 	}
@@ -236,25 +207,17 @@ func (i *BlockBatchIterator) Iter() error {
 	return i.ctx.Err()
 }
 
-// iter is the internal implementation of Iter, which performs the iteration.
 func (i *BlockBatchIterator) iter() (err error) {
 	if err := i.ensureCurrentNotReorged(); err != nil {
 		return fmt.Errorf("failed to check whether iterator.current cursor has been reorged: %w", err)
 	}
 
 	var (
-		endHeight          uint64
-		endHeader          *types.Header
-		destHeight         uint64
-		isLastEpoch        bool
-		blockConfirmations uint64
+		endHeight   uint64
+		endHeader   *types.Header
+		destHeight  uint64
+		isLastEpoch bool
 	)
-
-	if i.blockConfirmations == nil {
-		blockConfirmations = DefaultBlockConfirmations
-	} else {
-		blockConfirmations = *i.blockConfirmations
-	}
 
 	if i.endHeight != nil {
 		destHeight = *i.endHeight
@@ -263,8 +226,8 @@ func (i *BlockBatchIterator) iter() (err error) {
 		if err != nil {
 			return err
 		}
-		if destHeight > blockConfirmations {
-			destHeight -= blockConfirmations
+		if destHeight > i.blockConfirmations {
+			destHeight -= i.blockConfirmations
 		} else {
 			destHeight = 0
 		}
@@ -304,7 +267,6 @@ func (i *BlockBatchIterator) iter() (err error) {
 	return ErrEOF
 }
 
-// updateCurrent updates the iterator's current cursor.
 func (i *BlockBatchIterator) updateCurrent(current *types.Header) {
 	if current == nil {
 		log.Warn("Receive a nil header as iterator.current cursor")
@@ -314,48 +276,34 @@ func (i *BlockBatchIterator) updateCurrent(current *types.Header) {
 	i.current = current
 }
 
-// end ends the current iteration.
 func (i *BlockBatchIterator) end() {
 	i.isEnd = true
 }
 
-// ensureCurrentNotReorged checks if the iterator.current cursor was reorged, if was, will
-// rewind back `ReorgRewindDepth` blocks.
-// reorg is also detected on the iteration of the event later, by checking
-// event.Raw.Removed, which will also call `i.rewindOnReorgDetected` to rewind back
+// ensureCurrentNotReorged checks whether the L1 node still knows the block of the iterator.current cursor.
+// If it does not, the iteration restarts from the canonical chain.
 func (i *BlockBatchIterator) ensureCurrentNotReorged() error {
 	current, err := i.client.HeaderByHash(i.ctx, i.current.Hash())
 	if err != nil && err.Error() != ethereum.NotFound.Error() {
 		return err
 	}
 
-	// Not reorged
 	if current != nil {
 		return nil
 	}
 
-	// reorged
 	return i.rewindOnReorgDetected()
 }
 
-// rewindOnReorgDetected rewinds back `ReorgRewindDepth` blocks and sets i.current
-// to a stable block, or 0 if it's less than `ReorgRewindDepth`.
+// rewindOnReorgDetected moves i.current to the canonical block at the same height, or to the L1 head
+// if the chain is shorter now.
 func (i *BlockBatchIterator) rewindOnReorgDetected() error {
-	var newCurrentHeight uint64
-	if i.current.Number.Uint64() <= i.reorgRewindDepth {
-		newCurrentHeight = 0
-	} else {
-		newCurrentHeight = i.current.Number.Uint64() - i.reorgRewindDepth
-	}
-
 	head, err := i.client.BlockNumber(i.ctx)
 	if err != nil {
 		return err
 	}
 
-	if newCurrentHeight > head {
-		newCurrentHeight = head
-	}
+	newCurrentHeight := min(i.current.Number.Uint64(), head)
 
 	current, err := i.client.HeaderByNumber(i.ctx, new(big.Int).SetUint64(newCurrentHeight))
 	if err != nil {

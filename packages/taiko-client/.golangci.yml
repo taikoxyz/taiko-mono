@@ -1,6 +1,4 @@
 version: "2"
-run:
-  tests: true
 linters:
   default: none
   enable:
@@ -15,18 +13,15 @@ linters:
     - exhaustive
     - goconst
     - govet
-    - importas
     - ineffassign
     - lll
     - makezero
     - misspell
-    - sqlclosecheck
     - unconvert
     - unused
     - whitespace
   settings:
     goconst:
-      min-len: 3
       min-occurrences: 6
   exclusions:
     generated: lax
@@ -37,16 +32,11 @@ linters:
       - std-error-handling
     paths:
       - bindings
-      - third_party$
-      - builtin$
-      - examples$
 formatters:
   enable:
     - gofmt
     - goimports
   settings:
-    gofmt:
-      simplify: true
     goimports:
       local-prefixes:
         - github.com/taikoxyz/taiko-mono/packages/taiko-client
@@ -54,6 +44,3 @@ formatters:
     generated: lax
     paths:
       - bindings
-      - third_party$
-      - builtin$
-      - examples$

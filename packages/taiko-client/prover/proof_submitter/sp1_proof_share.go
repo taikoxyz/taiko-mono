@@ -15,9 +15,6 @@ const SP1ProofShareCycle uint64 = 100
 // It depends only on the proposal ID, so the choice is stable across RequestProof
 // re-polls and prover restarts.
 func (s *ProofSubmitter) inSP1ProofShare(proposalID *big.Int) bool {
-	if s.sp1ProofPercentage == 0 || proposalID == nil {
-		return false
-	}
 	return proposalID.Uint64()%SP1ProofShareCycle < s.sp1ProofPercentage
 }
 
@@ -34,8 +31,5 @@ func (s *ProofSubmitter) endsProofShareRun(proposalID uint64, proofType proofPro
 	if proofType == proofProducer.ProofTypeZKSP1 {
 		return offset == s.sp1ProofPercentage-1
 	}
-	if proofType == proofProducer.ProofTypeZKR0 {
-		return offset == SP1ProofShareCycle-1
-	}
-	return false
+	return offset == SP1ProofShareCycle-1
 }

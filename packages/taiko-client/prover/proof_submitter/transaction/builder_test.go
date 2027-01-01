@@ -2,15 +2,13 @@ package transaction
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
 	producer "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_producer"
 )
 
@@ -23,21 +21,27 @@ func (s *TransactionTestSuite) TestBuildTxs() {
 		ProofResponses: []*producer.ProofResponse{{
 			BatchID: common.Big1,
 			Meta:    metadata.NewTaikoProposalMetadataShasta(&shastaBindings.ShastaInboxClientProposed{Id: common.Big1}, 0),
-			Proof:   testutils.RandomBytes(100),
 			Opts: &producer.ProposalProofRequestOptions{
-				Headers: []*types.Header{header},
-				L2BlockNums: []*big.Int{
-					header.Number,
-				},
-				Checkpoint: &producer.Checkpoint{
-					BlockNumber: header.Number,
-					BlockHash:   header.Hash(),
-					StateRoot:   header.Root,
-				},
+				LastHeader:       header,
+				FirstBlockNumber: header.Number,
 			},
-			ProofType: producer.ProofTypeOp,
+			ProofType: producer.ProofTypeZKSP1,
 		}},
+		CompanionBatchProof: []byte{0x01},
+		CompanionVerifierID: 1,
+		BatchProof:          []byte{0x06},
+		VerifierID:          6,
 	})
-	_, err = builder(&bind.TransactOpts{})
+	candidate, err := builder(&bind.TransactOpts{})
 	s.Nil(err)
+
+	// ComposeVerifier rejects sub-proofs that are not in ascending verifier ID order.
+	subProofs, err := encoding.EncodeBatchesSubProofs([]encoding.SubProofShasta{
+		{VerifierId: 1, Proof: []byte{0x01}},
+		{VerifierId: 6, Proof: []byte{0x06}},
+	})
+	s.Nil(err)
+	args, err := encoding.ShastaInboxABI.Methods["prove"].Inputs.Unpack(candidate.TxData[4:])
+	s.Nil(err)
+	s.Equal(subProofs, args[1])
 }

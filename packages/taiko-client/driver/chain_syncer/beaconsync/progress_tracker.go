@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
@@ -21,26 +20,19 @@ var (
 // SyncProgressTracker is responsible for tracking the L2 execution engine's sync progress
 // after a beacon sync is triggered.
 type SyncProgressTracker struct {
-	// RPC client
 	client *rpc.EthClient
 
-	// Meta data
-	triggered           bool
-	lastSyncedBlockID   *big.Int
-	lastSyncedBlockHash common.Hash
+	triggered         bool
+	lastSyncedBlockID *big.Int
 
-	// Sync progress tracking
 	lastSyncProgress *ethereum.SyncProgress
 	ticker           *time.Ticker
 
-	// A marker to indicate whether the beacon sync has been finished.
 	finished bool
 
-	// Read-write mutex
 	mutex sync.RWMutex
 }
 
-// NewSyncProgressTracker creates a new SyncProgressTracker instance.
 func NewSyncProgressTracker(c *rpc.EthClient) *SyncProgressTracker {
 	return &SyncProgressTracker{client: c, ticker: time.NewTicker(syncProgressCheckInterval)}
 }
@@ -58,8 +50,7 @@ func (t *SyncProgressTracker) Track(ctx context.Context) {
 	}
 }
 
-// track is the internal implementation of MonitorSyncProgress, tries to
-// track the L2 execution engine's beacon sync progress.
+// track checks the progress of the triggered beacon sync.
 func (t *SyncProgressTracker) track(ctx context.Context) {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
@@ -95,7 +86,6 @@ func (t *SyncProgressTracker) track(ctx context.Context) {
 				"L2 execution engine has finished the P2P sync work, all verified blocks synced, "+
 					"will switch to insert pending blocks one by one",
 				"lastSyncedBlockID", t.lastSyncedBlockID,
-				"lastSyncedBlockHash", t.lastSyncedBlockHash,
 			)
 			return
 		}
@@ -106,19 +96,16 @@ func (t *SyncProgressTracker) track(ctx context.Context) {
 	t.lastSyncProgress = progress
 }
 
-// UpdateMeta updates the inner beacon sync metadata.
-func (t *SyncProgressTracker) UpdateMeta(id *big.Int, blockHash common.Hash) {
+func (t *SyncProgressTracker) UpdateMeta(id *big.Int) {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
 
-	log.Debug("Update sync progress tracker meta", "id", id, "hash", blockHash)
+	log.Debug("Update sync progress tracker meta", "id", id)
 
 	t.triggered = true
 	t.lastSyncedBlockID = id
-	t.lastSyncedBlockHash = blockHash
 }
 
-// ClearMeta cleans the inner beacon sync metadata.
 func (t *SyncProgressTracker) ClearMeta() {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
@@ -127,7 +114,6 @@ func (t *SyncProgressTracker) ClearMeta() {
 
 	t.triggered = false
 	t.lastSyncedBlockID = nil
-	t.lastSyncedBlockHash = common.Hash{}
 }
 
 // NeedReSync checks if a new beacon sync request will be needed:
@@ -138,7 +124,6 @@ func (t *SyncProgressTracker) NeedReSync(newID *big.Int) (bool, error) {
 	t.mutex.RLock()
 	defer t.mutex.RUnlock()
 
-	// If the beacon sync has not been triggered yet, we will simply trigger it.
 	if !t.triggered {
 		return true, nil
 	}
@@ -147,7 +132,6 @@ func (t *SyncProgressTracker) NeedReSync(newID *big.Int) (bool, error) {
 		return true, nil
 	}
 
-	// If the new block is 64 blocks ahead of the last synced block, we will trigger a new beacon sync.
 	if new(big.Int).Sub(newID, t.lastSyncedBlockID).Cmp(gapToResync) >= 0 {
 		return true, nil
 	}
@@ -167,7 +151,6 @@ func (t *SyncProgressTracker) NeedReSync(newID *big.Int) (bool, error) {
 	return false, nil
 }
 
-// Triggered returns tracker.triggered.
 func (t *SyncProgressTracker) Triggered() bool {
 	t.mutex.RLock()
 	defer t.mutex.RUnlock()
@@ -175,7 +158,6 @@ func (t *SyncProgressTracker) Triggered() bool {
 	return t.triggered
 }
 
-// LastSyncedBlockID returns tracker.lastSyncedBlockID.
 func (t *SyncProgressTracker) LastSyncedBlockID() *big.Int {
 	t.mutex.RLock()
 	defer t.mutex.RUnlock()
@@ -187,15 +169,6 @@ func (t *SyncProgressTracker) LastSyncedBlockID() *big.Int {
 	return new(big.Int).Set(t.lastSyncedBlockID)
 }
 
-// LastSyncedBlockHash returns tracker.lastSyncedBlockHash.
-func (t *SyncProgressTracker) LastSyncedBlockHash() common.Hash {
-	t.mutex.RLock()
-	defer t.mutex.RUnlock()
-
-	return t.lastSyncedBlockHash
-}
-
-// LastSyncProgress returns tracker.lastSyncProgress.
 func (t *SyncProgressTracker) LastSyncProgress() *ethereum.SyncProgress {
 	t.mutex.RLock()
 	defer t.mutex.RUnlock()
@@ -203,7 +176,6 @@ func (t *SyncProgressTracker) LastSyncProgress() *ethereum.SyncProgress {
 	return t.lastSyncProgress
 }
 
-// MarkFinished marks the current beacon sync as finished.
 func (t *SyncProgressTracker) MarkFinished() {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
@@ -211,7 +183,6 @@ func (t *SyncProgressTracker) MarkFinished() {
 	t.finished = true
 }
 
-// Finished returns whether the current beacon sync has been finished.
 func (t *SyncProgressTracker) Finished() bool {
 	t.mutex.RLock()
 	defer t.mutex.RUnlock()

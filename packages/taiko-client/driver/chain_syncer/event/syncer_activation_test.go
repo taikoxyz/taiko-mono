@@ -23,7 +23,6 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/beaconsync"
 	derivation "github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/event/derivation"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/state"
-	eventIterator "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/chain_iterator/event_iterator"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
@@ -67,9 +66,9 @@ func TestProcessL1BlocksReplacesOrphanedFinalizedProposal(t *testing.T) {
 	client, err := rpc.NewEthClient(ctx, endpoint.URL, 0)
 	require.NoError(t, err)
 	t.Cleanup(client.Client.Close)
-	inbox, err := shastaBindings.NewShastaInboxClient(common.Address{}, client.EthClient())
+	inbox, err := shastaBindings.NewShastaInboxClient(common.Address{}, client)
 	require.NoError(t, err)
-	anchor, err := shastaBindings.NewShastaAnchor(common.Address{}, client.EthClient())
+	anchor, err := shastaBindings.NewShastaAnchor(common.Address{}, client)
 	require.NoError(t, err)
 	cli := &rpc.Client{
 		L1:            client,
@@ -160,10 +159,7 @@ func (c *reorgedChain) GetBlockByNumber(number gethrpc.BlockNumber, full bool) (
 	return c.l1[number], nil
 }
 
-func (c *reorgedChain) GetBlockByHash(hash common.Hash, full bool) (any, error) {
-	if full {
-		return l2Block(0)
-	}
+func (c *reorgedChain) GetBlockByHash(hash common.Hash, _ bool) (any, error) {
 	for _, header := range c.l1 {
 		if header.Hash() == hash {
 			return header, nil
@@ -180,9 +176,8 @@ func (c *reorgedChain) LastBlockIDByBatchID(id string) string { return id }
 
 func (c *reorgedChain) InsertBlocksWithManifest(
 	_ context.Context,
-	meta metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	_ *derivation.DerivationSourcePayload,
-	_ eventIterator.EndProposalEventIterFunc,
 ) (*big.Int, error) {
 	id := hexutil.EncodeBig(meta.GetProposalID())
 	c.inserted = append(c.inserted, id)

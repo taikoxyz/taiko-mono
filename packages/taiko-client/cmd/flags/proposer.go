@@ -1,11 +1,12 @@
 package flags
 
 import (
+	"slices"
+
 	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 	"github.com/urfave/cli/v2"
 )
 
-// Required flags used by proposer.
 var (
 	L2SuggestedFeeRecipient = &cli.StringFlag{
 		Name:     "l2.suggestedFeeRecipient",
@@ -16,7 +17,6 @@ var (
 	}
 )
 
-// Optional flags used by proposer.
 var (
 	L1ProposerPrivKey = &cli.StringFlag{
 		Name: "l1.proposerPrivKey",
@@ -25,7 +25,6 @@ var (
 		Category: proposerCategory,
 		EnvVars:  []string{"L1_PROPOSER_PRIV_KEY"},
 	}
-	// Proposing epoch related.
 	ProposeInterval = &cli.DurationFlag{
 		Name:     "epoch.interval",
 		Usage:    "Time interval to propose L2 pending transactions",
@@ -63,8 +62,7 @@ var (
 	}
 )
 
-// ProposerFlags All proposer flags.
-var ProposerFlags = MergeFlags(CommonFlags, []cli.Flag{
+var ProposerFlags = slices.Concat(CommonFlags, []cli.Flag{
 	L2AuthEndpoint,
 	L2WSEndpoint,
 	JWTSecret,

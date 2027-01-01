@@ -11,28 +11,23 @@ import (
 	"github.com/urfave/cli/v2"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/logger"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/metrics"
 )
 
 // SubcommandApplication defines the lifecycle hooks shared by Taiko client
 // subcommands such as the driver, proposer, and prover.
 type SubcommandApplication interface {
-	// InitFromCli initializes the application from CLI flags before startup.
 	InitFromCli(context.Context, *cli.Context) error
-	// Name returns the application name used in logs and lifecycle messages.
-	Name() string
-	// Start starts the application services and returns once startup succeeds or fails.
-	Start() error
-	// Close releases application resources during shutdown.
-	Close(context.Context)
+	// Start starts the application services.
+	Start()
+	Close()
 }
 
 // SubcommandAction wraps a SubcommandApplication as a urfave/cli action with
 // logger setup, devnet overrides, metrics serving, and signal-based shutdown.
 func SubcommandAction(app SubcommandApplication) cli.ActionFunc {
 	return func(c *cli.Context) error {
-		logger.InitLogger(c)
+		initLogger(c)
 
 		applyDevnetUnzenTimeOverride(c)
 
@@ -43,17 +38,14 @@ func SubcommandAction(app SubcommandApplication) cli.ActionFunc {
 			return err
 		}
 
-		log.Info("Starting Taiko client application", "name", app.Name())
+		log.Info("Starting Taiko client application", "name", c.Command.Name)
 
-		if err := app.Start(); err != nil {
-			log.Error("Starting application error", "name", app.Name(), "error", err)
-			return err
-		}
+		app.Start()
 
 		defer func() {
 			ctxClose()
-			app.Close(ctx)
-			log.Info("Application stopped", "name", app.Name())
+			app.Close()
+			log.Info("Application stopped", "name", c.Command.Name)
 		}()
 
 		if err := metrics.Serve(
@@ -67,23 +59,25 @@ func SubcommandAction(app SubcommandApplication) cli.ActionFunc {
 		}
 
 		quitCh := make(chan os.Signal, 1)
-		signal.Notify(quitCh, []os.Signal{
-			os.Interrupt,
-			os.Kill,
-			syscall.SIGTERM,
-			syscall.SIGQUIT,
-		}...)
+		signal.Notify(quitCh, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
 		<-quitCh
 
 		return nil
 	}
 }
 
-// applyDevnetUnzenTimeOverride mutates the embedded taiko-geth's core.DevnetUnzenTime
-// package variable from the CLI flag, if and only if the flag was explicitly set.
-// It must run before any chain-config or genesis lookup so downstream consumers
-// observe the overridden Unzen activation timestamp. When the flag is absent this
-// is a no-op (the package var is left untouched, never overwritten with 0).
+// initLogger sets the root logger from the --verbosity and --log.json flags.
+func initLogger(c *cli.Context) {
+	handler := log.NewGlogHandler(log.NewTerminalHandler(os.Stdout, false))
+	if c.Bool(flags.LogJSON.Name) {
+		handler = log.NewGlogHandler(log.JSONHandler(os.Stdout))
+	}
+	handler.Verbosity(log.FromLegacyLevel(c.Int(flags.Verbosity.Name)))
+	log.SetDefault(log.NewLogger(handler))
+}
+
+// applyDevnetUnzenTimeOverride sets taiko-geth's core.DevnetUnzenTime, only if the flag is set. It must run before
+// any chain-config or genesis lookup.
 func applyDevnetUnzenTimeOverride(c *cli.Context) {
 	if !c.IsSet(flags.TaikoDevnetUnzenTime.Name) {
 		return

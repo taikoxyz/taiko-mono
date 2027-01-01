@@ -56,37 +56,26 @@ func TestBlockBatchIterator_Iter(t *testing.T) {
 }
 
 func TestBlockBatchIterator_IterWithLessThanConfirmations(t *testing.T) {
-	var maxBlocksReadPerEpoch uint64 = 2
 	client := getTestClient(t)
 
 	headHeight, err := client.BlockNumber(context.Background())
 	require.NoError(t, err)
 	require.Greater(t, headHeight, uint64(0))
 
-	lastEnd := headHeight
-
 	var blockConfirmations = headHeight + 3
 
 	iter, err := NewBlockBatchIterator(context.Background(), &BlockBatchIteratorConfig{
-		Client:                client,
-		MaxBlocksReadPerEpoch: &maxBlocksReadPerEpoch,
-		StartHeight:           new(big.Int).SetUint64(headHeight),
-		BlockConfirmations:    &blockConfirmations,
-		OnBlocks: func(
-			_ context.Context,
-			start, end *types.Header,
-			_ UpdateCurrentFunc,
-			_ EndIterFunc,
-		) error {
-			require.Equal(t, lastEnd, start.Number.Uint64())
-			lastEnd = end.Number.Uint64()
+		Client:             client,
+		StartHeight:        common.Big0,
+		BlockConfirmations: blockConfirmations,
+		OnBlocks: func(context.Context, *types.Header, *types.Header, UpdateCurrentFunc, EndIterFunc) error {
+			t.Fatal("no block has enough confirmations")
 			return nil
 		},
 	})
 
 	require.NoError(t, err)
 	require.Equal(t, ErrEOF, iter.iter())
-	require.Equal(t, headHeight, lastEnd)
 }
 
 func TestBlockBatchIterator_IterEndFunc(t *testing.T) {
@@ -123,27 +112,13 @@ func TestBlockBatchIterator_IterEndFunc(t *testing.T) {
 }
 
 func TestBlockBatchIterator_IterCtxCancel(t *testing.T) {
-	lastEnd := common.Big0
 	client := getTestClient(t)
-	headHeight, err := client.BlockNumber(context.Background())
-	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 
 	itr, err := NewBlockBatchIterator(ctx, &BlockBatchIteratorConfig{
-		Client:                client,
-		MaxBlocksReadPerEpoch: nil,
-		RetryInterval:         5 * time.Second,
-		StartHeight:           common.Big0,
-		EndHeight:             new(big.Int).SetUint64(headHeight),
-		OnBlocks: func(
-			_ context.Context,
-			start, end *types.Header,
-			_ UpdateCurrentFunc,
-			endIterFunc EndIterFunc,
-		) error {
-			require.Equal(t, lastEnd.Uint64(), start.Number.Uint64())
-			lastEnd = end.Number
-			endIterFunc()
+		Client:      client,
+		StartHeight: common.Big0,
+		OnBlocks: func(context.Context, *types.Header, *types.Header, UpdateCurrentFunc, EndIterFunc) error {
 			return nil
 		},
 	})

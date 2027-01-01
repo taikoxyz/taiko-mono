@@ -143,10 +143,12 @@ they project parent headers instead of executing the production engine-applicati
 Runtime insertion scheduling, L1 origin writes and authenticated parent fetching require
 separate integration evidence.
 
-Each adapter has negative controls that deliberately corrupt expected metadata, candidate
-order, header gas/extraData/anchor and next-parent outputs. A comparison that stops observing
-those fields fails its own controls. This is executable conformance evidence, not a proof of
-whole-client equivalence or exhaustive coverage of every possible byte string.
+The Lean and Rust adapters have negative controls that deliberately corrupt expected metadata,
+candidate order, header gas/extraData/anchor and next-parent outputs. A comparison that stops
+observing those fields fails its own controls. The Go adapter compares the whole output with
+`require.Equal`, so it has no field list that needs a control. This is executable conformance
+evidence, not a proof of whole-client equivalence or exhaustive coverage of every possible byte
+string.
 
 Regenerate deterministically, then verify (Python 3.11+, no third-party packages):
 

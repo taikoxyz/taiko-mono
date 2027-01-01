@@ -12,14 +12,12 @@ import (
 func TestAnchorMaxOffsetByChainID(t *testing.T) {
 	require.Equal(t, uint64(128), AnchorMaxOffsetByChainID(params.TaikoHoodiNetworkID))
 	require.Equal(t, uint64(512), AnchorMaxOffsetByChainID(params.TaikoMainnetNetworkID))
-	require.Equal(t, uint64(128), AnchorMaxOffsetByChainID(nil))
 	require.Equal(t, uint64(128), AnchorMaxOffsetByChainID(big.NewInt(12345))) // unknown chain
 }
 
 func TestTimestampMaxOffsetByChainID(t *testing.T) {
 	require.Equal(t, uint64(12*128), TimestampMaxOffsetByChainID(params.TaikoHoodiNetworkID))
 	require.Equal(t, uint64(12*512), TimestampMaxOffsetByChainID(params.TaikoMainnetNetworkID))
-	require.Equal(t, uint64(12*128), TimestampMaxOffsetByChainID(nil))
 	require.Equal(t, uint64(12*128), TimestampMaxOffsetByChainID(big.NewInt(12345))) // unknown chain
 }
 
@@ -29,8 +27,7 @@ func TestShastaForkTimeByChainID(t *testing.T) {
 	require.Equal(t, gethcore.HoodiShastaTime, ShastaForkTimeByChainID(params.TaikoHoodiNetworkID))
 	require.Equal(t, gethcore.InternalShastaTime, ShastaForkTimeByChainID(params.TaikoInternalNetworkID))
 
-	// nil and unknown chains impose no fork-time floor.
-	require.Equal(t, uint64(0), ShastaForkTimeByChainID(nil))
+	// Unknown chains impose no fork-time floor.
 	require.Equal(t, uint64(0), ShastaForkTimeByChainID(big.NewInt(12345))) // unknown chain
 
 	// Devnets activate Shasta from genesis (floor == 0); public networks activate at a

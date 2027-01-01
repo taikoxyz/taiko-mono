@@ -1,75 +1,63 @@
 package anchortxvalidator
 
 import (
-	"os"
+	"crypto/ecdsa"
+	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/consensus/taiko"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/stretchr/testify/suite"
+	"github.com/stretchr/testify/require"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/encoding"
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
 )
 
-type AnchorTxValidatorTestSuite struct {
-	testutils.ClientTestSuite
-	v *AnchorTxValidator
-}
+func TestValidateAnchorTx(t *testing.T) {
+	goldenTouch, err := crypto.HexToECDSA(encoding.GoldenTouchPrivKey)
+	require.NoError(t, err)
+	other, err := crypto.GenerateKey()
+	require.NoError(t, err)
 
-func (s *AnchorTxValidatorTestSuite) SetupTest() {
-	s.ClientTestSuite.SetupTest()
-
-	validator, err := New(
-		common.HexToAddress(os.Getenv("TAIKO_ANCHOR")),
-		s.RPCClient.L2.ChainID,
-		s.RPCClient,
-	)
-	s.Nil(err)
-	s.v = validator
-}
-
-func (s *AnchorTxValidatorTestSuite) TestValidateAnchorTx() {
-	wrongPrivKey, err := crypto.HexToECDSA("2bdd21761a483f71054e14f5b827213567971c676928d9a1808cbfa4b7501200")
-	s.Nil(err)
-
-	// 0x92954368afd3caa1f3ce3ead0069c1af414054aefe1ef9aeacc1bf426222ce38
-	goldenTouchPriKey, err := crypto.HexToECDSA(encoding.GoldenTouchPrivKey)
-	s.Nil(err)
-
-	// invalid To
-	tx := types.NewTransaction(
-		0,
-		common.BytesToAddress(testutils.RandomBytes(1024)), common.Big0, 0, common.Big0, []byte{},
-	)
-	s.ErrorContains(s.v.ValidateAnchorTx(tx), "invalid anchor transaction recipient")
-
-	// invalid sender
-	dynamicFeeTxTx := &types.DynamicFeeTx{
-		ChainID:    s.v.rpc.L2.ChainID,
-		Nonce:      0,
-		GasTipCap:  common.Big1,
-		GasFeeCap:  common.Big1,
-		Gas:        1,
-		To:         &s.v.taikoAnchorAddress,
-		Value:      common.Big0,
-		Data:       []byte{},
-		AccessList: types.AccessList{},
+	anchor := common.Address{1}
+	v := &AnchorTxValidator{
+		taikoAnchorAddress: anchor,
+		goldenTouchAddress: crypto.PubkeyToAddress(goldenTouch.PublicKey),
+		chainID:            common.Big1,
 	}
+	methods := encoding.ShastaAnchorABI.Methods
 
-	signer := types.LatestSignerForChainID(s.v.rpc.L2.ChainID)
-	tx = types.MustSignNewTx(wrongPrivKey, signer, dynamicFeeTxTx)
-
-	s.ErrorContains(
-		s.v.ValidateAnchorTx(tx), "invalid anchor transaction sender",
-	)
-
-	// invalid method selector
-	tx = types.MustSignNewTx(goldenTouchPriKey, signer, dynamicFeeTxTx)
-	s.ErrorContains(s.v.ValidateAnchorTx(tx), "failed to get anchor transaction method")
-}
-
-func TestAnchorTxValidatorTestSuite(t *testing.T) {
-	suite.Run(t, new(AnchorTxValidatorTestSuite))
+	for _, tc := range []struct {
+		name    string
+		to      common.Address
+		key     *ecdsa.PrivateKey
+		chainID int64
+		data    []byte
+		want    string
+	}{
+		{"recipient", common.Address{2}, goldenTouch, 1, methods["anchorV4"].ID, "invalid anchor transaction recipient"},
+		{"sender", anchor, other, 1, methods["anchorV4"].ID, "invalid anchor transaction sender"},
+		{"chain ID", anchor, goldenTouch, 2, methods["anchorV4"].ID, "failed to get anchor transaction sender"},
+		{"no selector", anchor, goldenTouch, 1, nil, "failed to get anchor transaction method"},
+		{"other method", anchor, goldenTouch, 1, methods["getBlockState"].ID, "invalid anchor transaction method"},
+		{"anchor", anchor, goldenTouch, 1, taiko.AnchorSelector, ""},
+		{"anchorV2", anchor, goldenTouch, 1, taiko.AnchorV2Selector, ""},
+		{"anchorV3", anchor, goldenTouch, 1, taiko.AnchorV3Selector, ""},
+		{"anchorV4", anchor, goldenTouch, 1, methods["anchorV4"].ID, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chainID := big.NewInt(tc.chainID)
+			tx := types.MustSignNewTx(tc.key, types.LatestSignerForChainID(chainID), &types.DynamicFeeTx{
+				ChainID: chainID,
+				To:      &tc.to,
+				Data:    tc.data,
+			})
+			if err := v.ValidateAnchorTx(tx); tc.want == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.want)
+			}
+		})
+	}
 }

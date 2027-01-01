@@ -32,7 +32,6 @@ type raikoProverProofTypeRequest struct {
 	ProofType ProofType `json:"proof_type"`
 }
 
-// ClearBacklog implements the Risc0BacklogController interface.
 func (s *ComposeProofProducer) ClearBacklog(ctx context.Context) error {
 	if s.Dummy {
 		return nil
@@ -53,7 +52,6 @@ func (s *ComposeProofProducer) ClearBacklog(ctx context.Context) error {
 	return nil
 }
 
-// StatusClean implements the Risc0BacklogController interface.
 func (s *ComposeProofProducer) StatusClean(ctx context.Context) (bool, error) {
 	if s.Dummy {
 		return true, nil

@@ -10,7 +10,6 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/manifest"
 )
 
-// IsUnzen returns whether the given chain and timestamp are inside the Unzen fork.
 func IsUnzen(chainID *big.Int, timestamp uint64) bool {
 	if chainID == nil {
 		return false
@@ -21,7 +20,6 @@ func IsUnzen(chainID *big.Int, timestamp uint64) bool {
 		genesis.Config.ChainID.Cmp(chainID) == 0 && genesis.Config.IsUnzen(timestamp)
 }
 
-// DerivationSourceMaxBlocks returns the per-source derivation block limit for a proposal.
 func DerivationSourceMaxBlocks(chainID *big.Int, proposalTimestamp uint64) int {
 	if IsUnzen(chainID, proposalTimestamp) {
 		return manifest.UnzenProposalMaxBlocks
@@ -30,7 +28,6 @@ func DerivationSourceMaxBlocks(chainID *big.Int, proposalTimestamp uint64) int {
 	return manifest.ProposalMaxBlocks
 }
 
-// ForkLabel returns the active fork label for display purposes.
 func ForkLabel(chainID *big.Int, timestamp uint64) string {
 	if IsUnzen(chainID, timestamp) {
 		return "Unzen"

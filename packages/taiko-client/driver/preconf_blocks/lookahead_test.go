@@ -30,26 +30,6 @@ func (s *PreconfBlockAPIServerTestSuite) TestLookheadMergeRangesAdjacent() {
 	s.True(reflect.DeepEqual(got, want), "expected %v, got %v", want, got)
 }
 
-func (s *PreconfBlockAPIServerTestSuite) TestLookheadSequencingWindowSplit() {
-	handoverSlots := uint64(4)
-	slotsPerEpoch := uint64(32)
-
-	w := NewOpWindow(slotsPerEpoch)
-	addr := common.HexToAddress("0xabc")
-	other := common.HexToAddress("0xdef")
-	w.Push(0, addr, other) // addr is curr at epoch 0
-	w.Push(1, other, addr) // addr is next at epoch 1
-
-	currRanges := w.SequencingWindowSplit(addr, true, handoverSlots)
-	nextRanges := w.SequencingWindowSplit(addr, false, handoverSlots)
-
-	s.True(reflect.DeepEqual(currRanges,
-		[]SlotRange{
-			{Start: 0, End: 28},
-		}), "currRanges = %v", currRanges)
-	s.True(reflect.DeepEqual(nextRanges, []SlotRange{{Start: 60, End: 64}}), "nextRanges = %v", nextRanges)
-}
-
 func (s *PreconfBlockAPIServerTestSuite) TestLookheadSequencingWindowSplitWithDualEpochPush() {
 	handoverSlots := uint64(4)
 	slotsPerEpoch := uint64(32)

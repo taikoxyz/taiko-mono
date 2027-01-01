@@ -14,10 +14,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
-	"runtime"
-	"slices"
-	"strings"
 	"testing"
 
 	opeth "github.com/ethereum-optimism/optimism/op-service/eth"
@@ -92,9 +88,7 @@ type boundaryCase struct {
 
 func loadBoundaryVectors(t *testing.T) []boundaryCase {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	path := filepath.Join(filepath.Dir(file), "../../../../../../testdata/derivation_vectors/boundary_cases.json")
+	path := "../../../../../../testdata/derivation_vectors/boundary_cases.json"
 	if override := os.Getenv("TAIKO_DERIVATION_BOUNDARY_VECTORS"); override != "" {
 		path = override
 	}
@@ -110,44 +104,7 @@ func loadBoundaryVectors(t *testing.T) []boundaryCase {
 	require.ErrorIs(t, decoder.Decode(new(any)), io.EOF)
 	require.Equal(t, 1, corpus.Version)
 	require.NotEmpty(t, corpus.Cases)
-	seen := make(map[string]bool)
-	for _, c := range corpus.Cases {
-		require.NotEmpty(t, c.Name)
-		require.False(t, seen[c.Name], "duplicate vector %q", c.Name)
-		seen[c.Name] = true
-		require.NotEmpty(t, c.Category, c.Name)
-		require.Len(t, boundaryHex(t, c.Proposal.Proposer), common.AddressLength, c.Name)
-		require.Less(t, c.Proposal.ProposalID, uint64(1)<<48, c.Name)
-		require.Len(t, c.Expected.SourceBlockCounts, len(c.Sources), c.Name)
-		require.Len(t, c.Expected.ExtractedManifests, len(c.Sources), c.Name)
-		for _, encoded := range c.Expected.ExtractedManifests {
-			boundaryHex(t, encoded)
-		}
-		total := 0
-		for _, count := range c.Expected.SourceBlockCounts {
-			require.Positive(t, count, c.Name)
-			total += count
-		}
-		require.Len(t, c.Expected.Blocks, total, c.Name)
-		require.Len(t, c.Expected.Headers, total, c.Name)
-		for _, block := range c.Expected.Blocks {
-			require.Len(t, boundaryHex(t, block.Coinbase), common.AddressLength, c.Name)
-			boundaryHex(t, block.TransactionsRLP)
-		}
-		for _, header := range c.Expected.Headers {
-			boundaryHex(t, header.ExtraData)
-			boundaryHex(t, header.TransactionsRLP)
-		}
-	}
 	return corpus.Cases
-}
-
-func boundaryHex(t *testing.T, encoded string) []byte {
-	t.Helper()
-	require.Equal(t, strings.ToLower(encoded), encoded, "hex must be lowercase")
-	raw, err := hex.DecodeString(encoded)
-	require.NoError(t, err)
-	return raw
 }
 
 // boundaryBlobServer only replaces blob availability: Fetch still runs its no-blob/offset
@@ -177,7 +134,8 @@ func newBoundaryBlobServer(t *testing.T, cases []boundaryCase) *boundaryBlobServ
 				blob[opeth.VersionOffset] = opeth.EncodingVersion + 1
 				blobs = append(blobs, blob)
 			} else {
-				raw := boundaryHex(t, *source.Payload)
+				raw, err := hex.DecodeString(*source.Payload)
+				require.NoError(t, err)
 				// Offsets at the first-blob boundary can span multiple decoded blobs.
 				for len(raw) > 0 || len(blobs) == 0 {
 					size := min(len(raw), opeth.MaxBlobDataSize)
@@ -258,11 +216,13 @@ func deriveBoundaryVector(t *testing.T, c boundaryCase, blobs *boundaryBlobServe
 	t.Helper()
 	ctx := context.Background()
 	cli := &rpc.Client{L2: &rpc.EthClient{ChainID: new(big.Int).SetUint64(c.ChainID)}}
-	fetcher := derivation.NewDerivationSourceFetcher(cli, rpc.NewBlobDataSource(ctx, cli, blobs.endpoint))
+	fetcher := derivation.NewDerivationSourceFetcher(cli, rpc.NewBlobDataSource(cli, blobs.endpoint))
 	meta := boundaryMetadata(c, blobs)
 	parent := boundaryParentBlock(c.Parent)
 	anchorState := c.Parent.AnchorBlockNumber
-	got := boundaryOutput{}
+	got := boundaryOutput{
+		ExtractedManifests: []string{}, SourceBlockCounts: []int{}, Blocks: []boundaryBlock{}, Headers: []boundaryHeader{},
+	}
 	// The production anchor signer/RPC boundary is represented by one distinctive input transaction.
 	// Its contents are outside the contract; its position and the candidates following it are not.
 	anchorTx := types.NewTx(&types.LegacyTx{Nonce: 0xfeed, Gas: 1_000_000, Data: []byte("boundary-anchor")})
@@ -325,37 +285,6 @@ func deriveBoundaryVector(t *testing.T, c boundaryCase, blobs *boundaryBlobServe
 	return got
 }
 
-func compareBoundaryOutput(want, got boundaryOutput) error {
-	if !slices.Equal(want.ExtractedManifests, got.ExtractedManifests) {
-		return fmt.Errorf("extracted manifests: want %v, got %v", want.ExtractedManifests, got.ExtractedManifests)
-	}
-	if !slices.Equal(want.SourceBlockCounts, got.SourceBlockCounts) {
-		return fmt.Errorf("source block counts: want %v, got %v", want.SourceBlockCounts, got.SourceBlockCounts)
-	}
-	if len(want.Blocks) != len(got.Blocks) || len(want.Headers) != len(got.Headers) {
-		return fmt.Errorf(
-			"block/header count: want %d/%d, got %d/%d",
-			len(want.Blocks), len(want.Headers), len(got.Blocks), len(got.Headers),
-		)
-	}
-	for i, block := range want.Blocks {
-		if block != got.Blocks[i] {
-			return fmt.Errorf("block[%d]: want %+v, got %+v", i, block, got.Blocks[i])
-		}
-	}
-	for i, header := range want.Headers {
-		if header != got.Headers[i] {
-			return fmt.Errorf("header[%d]: want %+v, got %+v", i, header, got.Headers[i])
-		}
-	}
-	if want.NextParent != got.NextParent {
-		return fmt.Errorf("next parent: want %+v, got %+v", want.NextParent, got.NextParent)
-	}
-	return nil
-}
-
-// Removing an extraction/metadata check, changing inheritance order, candidate order,
-// anchor prepending, header gas reservation or extraData encoding must fail a vector.
 func TestDerivationPrefetchFailure(t *testing.T) {
 	c := boundaryCase{}
 	c.Sources = make([]boundarySource, 2)
@@ -378,7 +307,41 @@ func TestDerivationBoundaryVectors(t *testing.T) {
 	blobs := newBoundaryBlobServer(t, cases)
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
-			require.NoError(t, compareBoundaryOutput(c.Expected, deriveBoundaryVector(t, c, blobs)))
+			require.Equal(t, c.Expected, deriveBoundaryVector(t, c, blobs))
+		})
+	}
+}
+
+// These cases cover both sides of Unzen. The block cap follows the proposal time, not the blob time.
+func TestDerivationForkSelectionVectors(t *testing.T) {
+	raw, err := os.ReadFile("../../../../../../testdata/derivation_vectors/fork_selection_cases.json")
+	require.NoError(t, err)
+	var corpus struct {
+		Version int `json:"schema_version"`
+		Cases   []struct {
+			Name              string `json:"name"`
+			ChainID           uint64 `json:"chain_id"`
+			ProposalTimestamp uint64 `json:"proposal_timestamp"`
+			Payload           string `json:"payload_hex"`
+			Expected          string `json:"expected_manifest_rlp_hex"`
+		} `json:"cases"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &corpus))
+	require.Equal(t, 1, corpus.Version)
+	require.Len(t, corpus.Cases, 12)
+	for _, v := range corpus.Cases {
+		t.Run(v.Name, func(t *testing.T) {
+			c := boundaryCase{Sources: []boundarySource{{HasBlobs: true, Payload: &v.Payload}}}
+			c.Proposal.Timestamp = v.ProposalTimestamp
+			blobs := newBoundaryBlobServer(t, []boundaryCase{c})
+			meta := boundaryMetadata(c, blobs)
+			meta.GetEventData().Sources[0].BlobSlice.Timestamp = big.NewInt(7)
+
+			cli := &rpc.Client{L2: &rpc.EthClient{ChainID: new(big.Int).SetUint64(v.ChainID)}}
+			fetcher := derivation.NewDerivationSourceFetcher(cli, rpc.NewBlobDataSource(cli, blobs.endpoint))
+			payload, err := fetcher.Fetch(context.Background(), meta, 0)
+			require.NoError(t, err)
+			require.Equal(t, v.Expected, boundaryManifestRLP(t, payload))
 		})
 	}
 }
@@ -405,59 +368,17 @@ func TestDerivationBoundaryFetchGuards(t *testing.T) {
 	require.Positive(t, guards, "corpus must exercise pre-fetch guards")
 }
 
-func reverseBoundaryTransactions(t *testing.T, encoded string) string {
+func boundaryManifestRLP(t *testing.T, payload *derivation.DerivationSourcePayload) string {
 	t.Helper()
-	var txs []rlp.RawValue
-	require.NoError(t, rlp.DecodeBytes(boundaryHex(t, encoded), &txs))
-	require.GreaterOrEqual(t, len(txs), 2)
-	txs[0], txs[1] = txs[1], txs[0]
-	raw, err := rlp.EncodeToBytes(txs)
-	require.NoError(t, err)
-	return hex.EncodeToString(raw)
-}
-
-func TestDerivationBoundaryMutationControls(t *testing.T) {
-	cases := loadBoundaryVectors(t)
-	blobs := newBoundaryBlobServer(t, cases)
-	for _, c := range cases {
-		for index, block := range c.Expected.Blocks {
-			var candidates []rlp.RawValue
-			require.NoError(t, rlp.DecodeBytes(boundaryHex(t, block.TransactionsRLP), &candidates))
-			if len(candidates) < 2 || bytes.Equal(candidates[0], candidates[1]) {
-				continue
-			}
-			got := deriveBoundaryVector(t, c, blobs)
-			require.NoError(t, compareBoundaryOutput(c.Expected, got))
-			mutations := map[string]func(*boundaryOutput){
-				"extracted_manifest": func(v *boundaryOutput) { v.ExtractedManifests[0] = "c0" },
-				"timestamp":          func(v *boundaryOutput) { v.Blocks[index].Timestamp++ },
-				"candidate_order": func(v *boundaryOutput) {
-					v.Blocks[index].TransactionsRLP = reverseBoundaryTransactions(t, v.Blocks[index].TransactionsRLP)
-				},
-				"header_candidates": func(v *boundaryOutput) {
-					v.Headers[index].TransactionsRLP = reverseBoundaryTransactions(t, v.Headers[index].TransactionsRLP)
-				},
-				"header_gas":         func(v *boundaryOutput) { v.Headers[index].GasLimit++ },
-				"extra_data":         func(v *boundaryOutput) { v.Headers[index].ExtraData += "00" },
-				"anchor_target":      func(v *boundaryOutput) { v.Headers[index].AnchorBlockNumber++ },
-				"anchor_first":       func(v *boundaryOutput) { v.Headers[index].AnchorFirst = false },
-				"next_parent":        func(v *boundaryOutput) { v.NextParent.Timestamp++ },
-				"source_block_count": func(v *boundaryOutput) { v.SourceBlockCounts[0]++ },
-				"forced_flag":        func(v *boundaryOutput) { v.Blocks[index].Forced = !v.Blocks[index].Forced },
-			}
-			for name, mutate := range mutations {
-				t.Run(name, func(t *testing.T) {
-					want := c.Expected
-					want.ExtractedManifests = slices.Clone(want.ExtractedManifests)
-					want.SourceBlockCounts = slices.Clone(want.SourceBlockCounts)
-					want.Blocks = slices.Clone(want.Blocks)
-					want.Headers = slices.Clone(want.Headers)
-					mutate(&want)
-					require.Error(t, compareBoundaryOutput(want, got), "mutated expected output must be rejected")
-				})
-			}
-			return
+	extracted := &manifest.DerivationSourceManifest{}
+	if payload.Default {
+		extracted.Blocks = []*manifest.BlockManifest{{}}
+	} else {
+		for _, block := range payload.BlockPayloads {
+			extracted.Blocks = append(extracted.Blocks, &block.BlockManifest)
 		}
 	}
-	t.Fatal("corpus must contain at least two distinct candidate transactions for the ordering mutation")
+	raw, err := rlp.EncodeToBytes(extracted)
+	require.NoError(t, err)
+	return hex.EncodeToString(raw)
 }

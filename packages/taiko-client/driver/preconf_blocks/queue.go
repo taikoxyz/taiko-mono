@@ -11,42 +11,29 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/preconf"
 )
 
-// maxTrackedPayloads is the maximum number of prepared envelopes the execution
-// engine tracks before evicting old ones.
-const maxTrackedPayloads = 768 // equal to `maxBlocksPerBatch`
-
-// envelopeQueueItem represents an id->envelope tuple to store until it's retrieved
-// or evicted.
-type envelopeQueueItem struct {
-	id       uint64
-	envelope *preconf.Envelope
-}
+// maxTrackedPayloads is the size of the envelope queue and of each of the server's LRU caches. It equals
+// manifest.UnzenProposalMaxBlocks.
+const maxTrackedPayloads = 768
 
 // envelopeQueue tracks the latest envelopes from the P2P gossip messages.
 type envelopeQueue struct {
-	envelopes   []*envelopeQueueItem
+	envelopes   []*preconf.Envelope
 	totalCached uint64
 	lock        sync.RWMutex
 }
 
-// newEnvelopeQueue creates a pre-initialized queue with a fixed number of slots
-// all containing empty items.
 func newEnvelopeQueue() *envelopeQueue {
 	return &envelopeQueue{
-		envelopes: make([]*envelopeQueueItem, maxTrackedPayloads),
+		envelopes: make([]*preconf.Envelope, maxTrackedPayloads),
 	}
 }
 
-// put inserts a new envelope item into the queue at the given id.
-func (q *envelopeQueue) put(id uint64, envelope *preconf.Envelope) {
+func (q *envelopeQueue) put(envelope *preconf.Envelope) {
 	q.lock.Lock()
 	defer q.lock.Unlock()
 
 	copy(q.envelopes[1:], q.envelopes)
-	q.envelopes[0] = &envelopeQueueItem{
-		id:       id,
-		envelope: envelope,
-	}
+	q.envelopes[0] = envelope
 	q.totalCached++
 	metrics.DriverPreconfEnvelopeCachedCounter.Inc()
 }
@@ -60,7 +47,7 @@ func (q *envelopeQueue) remove(id uint64, hash common.Hash) {
 		if item == nil {
 			return // no more items
 		}
-		if item.id == id && item.envelope.Payload.BlockHash == hash {
+		if uint64(item.Payload.BlockNumber) == id && item.Payload.BlockHash == hash {
 			copy(q.envelopes[i:], q.envelopes[i+1:])
 			q.envelopes[len(q.envelopes)-1] = nil
 			return
@@ -68,7 +55,6 @@ func (q *envelopeQueue) remove(id uint64, hash common.Hash) {
 	}
 }
 
-// get retrieves a previously stored envelope item or nil if it does not exist.
 func (q *envelopeQueue) get(id uint64, hash common.Hash) *preconf.Envelope {
 	q.lock.RLock()
 	defer q.lock.RUnlock()
@@ -77,8 +63,8 @@ func (q *envelopeQueue) get(id uint64, hash common.Hash) *preconf.Envelope {
 		if item == nil {
 			return nil // no more items
 		}
-		if item.id == id && item.envelope.Payload.BlockHash == hash {
-			return item.envelope
+		if uint64(item.Payload.BlockNumber) == id && item.Payload.BlockHash == hash {
+			return item
 		}
 	}
 	return nil
@@ -99,9 +85,9 @@ func (q *envelopeQueue) getChildren(parentID uint64, parentHash common.Hash) []*
 			if item == nil {
 				break // no more items
 			}
-			if item.id == uint64(currentpayload.Payload.BlockNumber)+1 &&
-				item.envelope.Payload.ParentHash == currentpayload.Payload.BlockHash {
-				children = append(children, item.envelope)
+			if item.Payload.BlockNumber == currentpayload.Payload.BlockNumber+1 &&
+				item.Payload.ParentHash == currentpayload.Payload.BlockHash {
+				children = append(children, item)
 			}
 		}
 		if len(children) == 0 {
@@ -126,32 +112,15 @@ func (q *envelopeQueue) getChildren(parentID uint64, parentHash common.Hash) []*
 	return longestChildren
 }
 
-// hasExact checks if a particular envelope (by id and hash) is already tracked.
 func (q *envelopeQueue) hasExact(id uint64, hash common.Hash) bool {
-	q.lock.RLock()
-	defer q.lock.RUnlock()
-
-	for _, item := range q.envelopes {
-		if item == nil {
-			return false
-		}
-		if item.id == id && item.envelope.Payload.BlockHash == hash {
-			return true
-		}
-	}
-	return false
+	return q.get(id, hash) != nil
 }
 
-// getLatestEnvelope retrieves the latest envelope stored in the queue.
 func (q *envelopeQueue) getLatestEnvelope() *preconf.Envelope {
 	q.lock.RLock()
 	defer q.lock.RUnlock()
 
-	if q.envelopes[0] == nil {
-		return nil
-	}
-
-	return q.envelopes[0].envelope
+	return q.envelopes[0]
 }
 
 // getTotalCached retrieves the total number of cached envelopes after the initialization of the queue.

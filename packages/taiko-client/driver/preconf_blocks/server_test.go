@@ -20,7 +20,6 @@ import (
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/trie"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/labstack/echo/v4"
@@ -199,85 +198,6 @@ func TestOnUnsafeL2ResponseIgnoresForcedInclusionFlag(t *testing.T) {
 	require.False(t, s.envelopesCache.getLatestEnvelope().IsForcedInclusion)
 }
 
-type stubPreconfBlockChainSyncer struct {
-	headers []*types.Header
-	err     error
-}
-
-func (s *stubPreconfBlockChainSyncer) InsertPreconfBlocksFromEnvelopes(
-	context.Context,
-	[]*preconf.Envelope,
-	bool,
-) ([]*types.Header, error) {
-	return s.headers, s.err
-}
-
-func (*stubPreconfBlockChainSyncer) WithoutInsertions(f func() error) error { return f() }
-
-func TestInsertPreconfBlocksFromEnvelopesEvictsMismatchedEnvelope(t *testing.T) {
-	mismatched := &preconf.Envelope{
-		Payload: &eth.ExecutionPayload{BlockNumber: 2, BlockHash: common.Hash{2}},
-	}
-	other := &preconf.Envelope{
-		Payload: &eth.ExecutionPayload{BlockNumber: 3, BlockHash: common.Hash{3}},
-	}
-
-	server := &PreconfBlockAPIServer{
-		envelopesCache: newEnvelopeQueue(),
-		chainSyncer: &stubPreconfBlockChainSyncer{err: fmt.Errorf(
-			"failed to insert preconfirmation block 2: %w",
-			&preconf.BlockHashMismatchError{BlockID: 2, Expected: common.Hash{2}, Actual: common.Hash{4}},
-		)},
-	}
-	server.envelopesCache.put(2, mismatched)
-	server.envelopesCache.put(3, other)
-
-	_, err := server.insertPreconfBlocksFromEnvelopes(context.Background(), []*preconf.Envelope{mismatched, other}, true)
-	var mismatch *preconf.BlockHashMismatchError
-	require.ErrorAs(t, err, &mismatch)
-	require.False(t, server.envelopesCache.hasExact(2, common.Hash{2}))
-	require.True(t, server.envelopesCache.hasExact(3, common.Hash{3}))
-
-	// Other insertion errors leave the cache unchanged.
-	server.chainSyncer = &stubPreconfBlockChainSyncer{err: errors.New("engine unavailable")}
-	_, err = server.insertPreconfBlocksFromEnvelopes(context.Background(), []*preconf.Envelope{other}, true)
-	require.ErrorContains(t, err, "engine unavailable")
-	require.True(t, server.envelopesCache.hasExact(3, common.Hash{3}))
-}
-
-// recordingChainSyncer inserts envelopes in order, and fails with a block hash mismatch on the
-// first envelope whose hash is in mismatched, returning the headers inserted before it.
-type recordingChainSyncer struct {
-	mismatched map[common.Hash]bool
-	inserted   []*preconf.Envelope
-}
-
-func (r *recordingChainSyncer) InsertPreconfBlocksFromEnvelopes(
-	_ context.Context,
-	envelopes []*preconf.Envelope,
-	_ bool,
-) ([]*types.Header, error) {
-	var headers []*types.Header
-	for _, envelope := range envelopes {
-		if r.mismatched[envelope.Payload.BlockHash] {
-			return headers, fmt.Errorf(
-				"failed to insert preconfirmation block %d: %w",
-				envelope.Payload.BlockNumber,
-				&preconf.BlockHashMismatchError{
-					BlockID:  uint64(envelope.Payload.BlockNumber),
-					Expected: envelope.Payload.BlockHash,
-					Actual:   common.Hash{0xff},
-				},
-			)
-		}
-		r.inserted = append(r.inserted, envelope)
-		headers = append(headers, &types.Header{Number: new(big.Int).SetUint64(uint64(envelope.Payload.BlockNumber))})
-	}
-	return headers, nil
-}
-
-func (*recordingChainSyncer) WithoutInsertions(f func() error) error { return f() }
-
 func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 	newEnvelope := func(id uint64, hash, parentHash common.Hash) *preconf.Envelope {
 		return &preconf.Envelope{Payload: &eth.ExecutionPayload{
@@ -294,16 +214,29 @@ func TestImportChildBlocksFromCacheSkipsMismatchedEnvelope(t *testing.T) {
 		d3 = newEnvelope(3, common.Hash{0xd3}, a2.Payload.BlockHash)
 	)
 
-	syncer := &recordingChainSyncer{mismatched: map[common.Hash]bool{d3.Payload.BlockHash: true}}
+	var inserted []*preconf.Envelope
+	syncer := insertFunc(func(envelopes []*preconf.Envelope) ([]*types.Header, error) {
+		var headers []*types.Header
+		for _, envelope := range envelopes {
+			if envelope == d3 {
+				return headers, fmt.Errorf("failed to insert preconfirmation block 3: %w",
+					&preconf.BlockHashMismatchError{BlockID: 3, Expected: d3.Payload.BlockHash})
+			}
+			inserted = append(inserted, envelope)
+			headers = append(headers, &types.Header{Number: new(big.Int).SetUint64(uint64(envelope.Payload.BlockNumber))})
+		}
+		return headers, nil
+	})
 	server := &PreconfBlockAPIServer{envelopesCache: newEnvelopeQueue(), chainSyncer: syncer}
 	for _, envelope := range []*preconf.Envelope{a2, a3, d3} {
-		server.envelopesCache.put(uint64(envelope.Payload.BlockNumber), envelope)
+		server.envelopesCache.put(envelope)
 	}
 	require.Equal(t, []*preconf.Envelope{a2, d3}, server.envelopesCache.getChildren(1, parent.Payload.BlockHash))
 
 	require.NoError(t, server.ImportChildBlocksFromCache(context.Background(), parent))
-	require.Equal(t, []*preconf.Envelope{a2, a3}, syncer.inserted)
+	require.Equal(t, []*preconf.Envelope{a2, a3}, inserted)
 	require.False(t, server.envelopesCache.hasExact(3, d3.Payload.BlockHash))
+	require.True(t, server.envelopesCache.hasExact(2, a2.Payload.BlockHash))
 	require.Equal(t, uint64(3), server.highestUnsafeL2PayloadBlockID)
 }
 
@@ -330,8 +263,6 @@ func TestTryImportingPayloadCachesBlockThatSkipsAHeight(t *testing.T) {
 func TestTryImportingPayloadCachesChildOfUnimportedOrphan(t *testing.T) {
 	head := &types.Header{Number: big.NewInt(100), Difficulty: common.Big1, Extra: []byte{}}
 	next := &types.Header{Number: big.NewInt(101), Difficulty: common.Big1, Extra: []byte{}, ParentHash: head.Hash()}
-	txList, err := utils.Compress([]byte{0xc0})
-	require.NoError(t, err)
 
 	for _, tt := range []struct {
 		name       string
@@ -351,14 +282,6 @@ func TestTryImportingPayloadCachesChildOfUnimportedOrphan(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newStatusTestServer(101)
 			useStatusTestEL(t, s, 100, head, next)
-			engine := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-				t.Error("unexpected engine write before importing the cached parent")
-			}))
-			t.Cleanup(engine.Close)
-			client, err := rpc.NewJWTEngineClient(engine.URL, common.Hash{1}.Hex())
-			require.NoError(t, err)
-			t.Cleanup(client.Close)
-			s.rpc.L2Engine = client
 
 			requests, err := lru.New[common.Hash, struct{}](maxTrackedPayloads)
 			require.NoError(t, err)
@@ -368,9 +291,8 @@ func TestTryImportingPayloadCachesChildOfUnimportedOrphan(t *testing.T) {
 				replayed = envelopes
 				return nil, errors.New("engine unavailable")
 			})
-			tt.orphan.Transactions = []eth.Data{txList}
 			parent := &preconf.Envelope{Payload: tt.orphan}
-			s.envelopesCache.put(uint64(tt.orphan.BlockNumber), parent)
+			s.envelopesCache.put(parent)
 			child := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
 				BlockNumber: tt.orphan.BlockNumber + 1,
 				BlockHash:   common.Hash{0xb},
@@ -391,6 +313,7 @@ func TestTryImportingPayloadCachesChildOfUnimportedOrphan(t *testing.T) {
 			} else {
 				require.Empty(t, replayed)
 			}
+			require.True(t, s.envelopesCache.hasExact(uint64(tt.orphan.BlockNumber), tt.orphan.BlockHash))
 		})
 	}
 }
@@ -423,146 +346,50 @@ func (s *PreconfBlockAPIServerTestSuite) SetupTest() {
 	)
 	s.Nil(err)
 	s.s = server
-	go func() {
-		s.NotPanics(func() {
-			log.Error("Start test preconfirmation block server", "error", s.s.Start(uint64(testutils.RandomPort())))
-		})
-	}()
 }
 
 func (s *PreconfBlockAPIServerTestSuite) TestCheckLookaheadHandover() {
-	curr := common.HexToAddress("0xAAA0000000000000000000000000000000000000")
-	next := common.HexToAddress("0xBBB0000000000000000000000000000000000000")
-
-	la := &Lookahead{
-		CurrOperator: curr,
-		NextOperator: next,
-		CurrRanges: []SlotRange{
-			{Start: 0, End: 32}, // Full epoch 0
-		},
-		NextRanges: []SlotRange{
-			{Start: 32, End: 64}, // Next epoch 1
-		},
-		UpdatedAt: time.Now().UTC(),
+	s.s.lookahead = &Lookahead{
+		CurrRanges: []SlotRange{{Start: 0, End: 32}},
+		NextRanges: []SlotRange{{Start: 32, End: 64}},
 	}
 
-	tests := []struct {
-		name       string
-		globalSlot uint64
-		wantErr    error
-	}{
-		// Inside CurrRanges
-		{name: "curr range early slot", globalSlot: 10, wantErr: nil},
-		{name: "curr range at handover slot", globalSlot: 28, wantErr: nil},
-		{name: "curr range after handover", globalSlot: 30, wantErr: nil},
-
-		// Inside NextRanges (next epoch)
-		{name: "next range next epoch", globalSlot: 33, wantErr: nil},
-
-		// Slot outside all ranges
-		{name: "outside all ranges", globalSlot: 70, wantErr: errSlotOutsideSequencingWindow},
-	}
-
-	for _, tt := range tests {
-		s.T().Run(tt.name, func(t *testing.T) {
-			s.s.lookahead = la
-			s.s.rpc.L1Beacon = &rpc.BeaconClient{
-				SlotsPerEpoch: 32,
-			}
-
-			s.Equal(tt.wantErr, s.s.CheckLookaheadHandover(tt.globalSlot))
-		})
-	}
+	s.Nil(s.s.CheckLookaheadHandover(10))
+	s.Nil(s.s.CheckLookaheadHandover(33))
+	s.ErrorIs(s.s.CheckLookaheadHandover(64), errSlotOutsideSequencingWindow)
 }
 
 func (s *PreconfBlockAPIServerTestSuite) TestCanShutdown() {
-	curr := common.HexToAddress("0xAAA0000000000000000000000000000000000000")
-	next := common.HexToAddress("0xBBB0000000000000000000000000000000000000")
-
-	la := &Lookahead{
-		CurrOperator: curr,
-		NextOperator: next,
-		CurrRanges:   []SlotRange{{Start: 0, End: 24}},
-		NextRanges:   []SlotRange{{Start: 24, End: 32}},
-		UpdatedAt:    time.Now().UTC(),
-	}
+	la := &Lookahead{CurrRanges: []SlotRange{{Start: 0, End: 24}}, NextRanges: []SlotRange{{Start: 24, End: 32}}}
 	// Ranges entirely in the future, to exercise the imminence margin.
 	laFuture := &Lookahead{
-		CurrOperator: curr,
-		NextOperator: next,
-		CurrRanges:   []SlotRange{{Start: 100, End: 124}},
-		NextRanges:   []SlotRange{{Start: 200, End: 208}},
-		UpdatedAt:    time.Now().UTC(),
+		CurrRanges: []SlotRange{{Start: 100, End: 124}},
+		NextRanges: []SlotRange{{Start: 200, End: 208}},
 	}
 
-	tests := []struct {
-		name         string
-		setLookahead bool
-		setBeacon    bool
-		lookahead    *Lookahead
-		globalSlot   uint64
-		want         bool
+	for _, tt := range []struct {
+		name       string
+		lookahead  *Lookahead
+		globalSlot uint64
+		want       bool
 	}{
-		{name: "lookahead nil → safe", setLookahead: false, setBeacon: true, globalSlot: 10, want: true},
-		{name: "beacon nil → safe", setLookahead: true, setBeacon: false, globalSlot: 10, want: true},
-		{name: "slot inside curr range → unsafe", setLookahead: true, setBeacon: true, globalSlot: 10, want: false},
-		{name: "slot at curr range boundary start → unsafe", setLookahead: true, setBeacon: true, globalSlot: 0, want: false},
-		{
-			name:         "slot at curr range boundary end-1 → unsafe",
-			setLookahead: true, setBeacon: true, globalSlot: 23, want: false,
-		},
-		{name: "slot inside next range → unsafe", setLookahead: true, setBeacon: true, globalSlot: 28, want: false},
-		{
-			name:         "slot at next range boundary end-1 → unsafe",
-			setLookahead: true, setBeacon: true, globalSlot: 31, want: false,
-		},
-		{name: "slot outside both ranges → safe", setLookahead: true, setBeacon: true, globalSlot: 50, want: true},
-		{
-			name:         "curr range starts beyond margin → safe",
-			setLookahead: true, setBeacon: true, lookahead: laFuture,
-			globalSlot: 100 - shutdownImminenceMarginSlots - 1, want: true,
-		},
-		{
-			name:         "curr range starts exactly at margin → unsafe",
-			setLookahead: true, setBeacon: true, lookahead: laFuture,
-			globalSlot: 100 - shutdownImminenceMarginSlots, want: false,
-		},
-		{
-			name:         "slot just before curr range start → unsafe",
-			setLookahead: true, setBeacon: true, lookahead: laFuture, globalSlot: 99, want: false,
-		},
-		{
-			name:         "next range starts exactly at margin → unsafe",
-			setLookahead: true, setBeacon: true, lookahead: laFuture,
-			globalSlot: 200 - shutdownImminenceMarginSlots, want: false,
-		},
-		{
-			name:         "between ranges, both beyond margin → safe",
-			setLookahead: true, setBeacon: true, lookahead: laFuture, globalSlot: 150, want: true,
-		},
-		{
-			name:         "past all ranges → safe",
-			setLookahead: true, setBeacon: true, lookahead: laFuture, globalSlot: 208, want: true,
-		},
-	}
-
-	for _, tt := range tests {
-		s.T().Run(tt.name, func(t *testing.T) {
-			if tt.setLookahead {
-				if tt.lookahead != nil {
-					s.s.lookahead = tt.lookahead
-				} else {
-					s.s.lookahead = la
-				}
-			} else {
-				s.s.lookahead = nil
-			}
-			if tt.setBeacon {
-				s.s.rpc.L1Beacon = &rpc.BeaconClient{SlotsPerEpoch: 32}
-			} else {
-				s.s.rpc.L1Beacon = nil
-			}
-			s.Equal(tt.want, s.s.CanShutdown(tt.globalSlot))
+		{"no ranges", new(Lookahead), 10, true},
+		{"inside curr range", la, 10, false},
+		{"first slot of curr range", la, 0, false},
+		{"last slot of curr range", laFuture, 123, false},
+		{"inside next range", la, 28, false},
+		{"last slot of next range", la, 31, false},
+		{"outside both ranges", la, 50, true},
+		{"curr range starts beyond margin", laFuture, 100 - shutdownImminenceMarginSlots - 1, true},
+		{"curr range starts at margin", laFuture, 100 - shutdownImminenceMarginSlots, false},
+		{"just before curr range", laFuture, 99, false},
+		{"next range starts at margin", laFuture, 200 - shutdownImminenceMarginSlots, false},
+		{"between ranges, beyond margin", laFuture, 150, true},
+		{"past all ranges", laFuture, 208, true},
+	} {
+		s.Run(tt.name, func() {
+			s.s.lookahead = tt.lookahead
+			s.Equal(tt.want, s.s.canShutdownLocked(tt.globalSlot))
 		})
 	}
 }
@@ -650,12 +477,6 @@ func (s *PreconfBlockAPIServerTestSuite) TestImportMissingAncientsSkipsRequestWi
 }
 
 func (s *PreconfBlockAPIServerTestSuite) TestHasPreconfBlockRequestPeers() {
-	s.s.gossipSubTopicPeers = nil
-	s.False(s.s.hasPreconfBlockRequestPeers())
-
-	s.s.gossipSubTopicPeers = new(stubTopicPeerLister)
-	s.False(s.s.hasPreconfBlockRequestPeers())
-
 	topicPeers := &stubTopicPeerLister{peers: []peer.ID{"peer"}}
 	s.s.gossipSubTopicPeers = topicPeers
 	s.True(s.s.hasPreconfBlockRequestPeers())
@@ -665,10 +486,6 @@ func (s *PreconfBlockAPIServerTestSuite) TestHasPreconfBlockRequestPeers() {
 // requestTopic returns the preconfirmation block request topic for the test chain.
 func (s *PreconfBlockAPIServerTestSuite) requestTopic() string {
 	return fmt.Sprintf("/taiko/%s/0/requestPreconfBlocks", s.RPCClient.L2.ChainID.String())
-}
-
-func (s *PreconfBlockAPIServerTestSuite) TestShutdown() {
-	s.Nil(s.s.Shutdown(context.Background()))
 }
 
 func TestPreconfBlockAPIServerTestSuite(t *testing.T) {

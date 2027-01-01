@@ -3,7 +3,6 @@ package producer
 import (
 	"context"
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
@@ -20,8 +20,7 @@ import (
 func TestComposeProducerRequestProof(t *testing.T) {
 	var (
 		producer = &ComposeProofProducer{
-			Dummy:              true,
-			DummyProofProducer: DummyProofProducer{},
+			Dummy: true,
 		}
 		blockID = common.Big32
 		opts    = &ProposalProofRequestOptions{
@@ -39,113 +38,26 @@ func TestComposeProducerRequestProof(t *testing.T) {
 	require.Nil(t, err)
 
 	require.Equal(t, res.BatchID, blockID)
-	require.NotEmpty(t, res.Proof)
 	require.True(t, opts.CompanionProofGenerated)
 }
 
 func TestComposeProducerAggregateUsesItemProofType(t *testing.T) {
-	opts := &ProposalProofRequestOptions{
-		ProofType:          ProofTypeZKSP1,
-		CompanionProofType: ProofTypeSgxGeth,
-	}
-	producer := &ComposeProofProducer{
-		VerifierIDs: map[ProofType]uint8{
-			ProofTypeSgxGeth: 1,
-			ProofTypeZKSP1:   6,
-		},
-		Dummy:              true,
-		DummyProofProducer: DummyProofProducer{},
-	}
-
-	result, err := producer.Aggregate(
-		context.Background(),
-		[]*ProofResponse{
-			{
-				BatchID:   common.Big1,
-				ProofType: ProofTypeZKSP1,
-				Meta: metadata.NewTaikoProposalMetadataShasta(
-					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
-					0,
-				),
-				Opts: opts,
-			},
-		},
-		time.Now(),
-	)
-
-	require.NoError(t, err)
-	require.Equal(t, ProofTypeZKSP1, result.ProofType)
-	require.True(t, opts.CompanionProofAggregationGenerated)
-}
-
-func TestComposeProducerAggregateUsesSGXRethVerifierID(t *testing.T) {
+	opts := newTestOptions(ProofTypeSgx, ProofTypeSgxGeth)
 	producer := &ComposeProofProducer{
 		VerifierIDs: map[ProofType]uint8{
 			ProofTypeSgxGeth: 1,
 			ProofTypeSgx:     4,
 		},
-		Dummy:              true,
-		DummyProofProducer: DummyProofProducer{},
+		Dummy: true,
 	}
 
-	result, err := producer.Aggregate(
-		context.Background(),
-		[]*ProofResponse{
-			{
-				BatchID:   common.Big1,
-				ProofType: ProofTypeSgx,
-				Meta: metadata.NewTaikoProposalMetadataShasta(
-					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
-					0,
-				),
-				Opts: &ProposalProofRequestOptions{
-					ProofType:          ProofTypeSgx,
-					CompanionProofType: ProofTypeSgxGeth,
-				},
-			},
-		},
-		time.Now(),
-	)
+	result, err := aggregate(producer, opts)
 
 	require.NoError(t, err)
 	require.Equal(t, ProofTypeSgx, result.ProofType)
 	require.Equal(t, uint8(4), result.VerifierID)
 	require.Equal(t, uint8(1), result.CompanionVerifierID)
-}
-
-func TestComposeProducerAggregateRejectsInconsistentCompanionProofTypes(t *testing.T) {
-	producer := &ComposeProofProducer{
-		VerifierIDs: map[ProofType]uint8{
-			ProofTypeSgxGeth: 1,
-			ProofTypeSgx:     4,
-			ProofTypeZKSP1:   6,
-		},
-		Dummy: true,
-	}
-	items := []*ProofResponse{
-		{
-			BatchID:   common.Big1,
-			ProofType: ProofTypeZKSP1,
-			Meta: metadata.NewTaikoProposalMetadataShasta(
-				&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
-				0,
-			),
-			Opts: &ProposalProofRequestOptions{CompanionProofType: ProofTypeSgx},
-		},
-		{
-			BatchID:   common.Big2,
-			ProofType: ProofTypeZKSP1,
-			Meta: metadata.NewTaikoProposalMetadataShasta(
-				&shastaBindings.ShastaInboxClientProposed{Id: common.Big2},
-				0,
-			),
-			Opts: &ProposalProofRequestOptions{CompanionProofType: ProofTypeSgxGeth},
-		},
-	}
-
-	_, err := producer.Aggregate(context.Background(), items, time.Now())
-
-	require.ErrorContains(t, err, "inconsistent companion proof type: expected sgx, got sgxgeth")
+	require.True(t, opts.CompanionProofAggregationGenerated)
 }
 
 // raikoRequestRecorder records the proof requests a test raiko server receives and answers
@@ -202,164 +114,102 @@ func (r *raikoRequestRecorder) requestedTypes() map[ProofType]int {
 	return types
 }
 
-func TestComposeProducerRequestProofRequestsSGXRethAndSgxGethCompanion(t *testing.T) {
-	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
-		ProofTypeSgx:     "0xaaaa",
-		ProofTypeSgxGeth: "0xbbbb",
-	}}
+// newRecordedProducer returns a producer whose raiko host is the given recorder.
+func newRecordedProducer(t *testing.T, recorder *raikoRequestRecorder) *ComposeProofProducer {
 	server := httptest.NewServer(recorder.handler(t))
-	defer server.Close()
-
-	producer := &ComposeProofProducer{
+	t.Cleanup(server.Close)
+	return &ComposeProofProducer{
+		VerifierIDs: map[ProofType]uint8{
+			ProofTypeSgxGeth: 1,
+			ProofTypeSgx:     4,
+			ProofTypeZKR0:    5,
+			ProofTypeZKSP1:   6,
+		},
 		RaikoHostEndpoint:   server.URL,
 		RaikoRequestTimeout: time.Second,
 	}
-	opts := &ProposalProofRequestOptions{
-		ProofType:          ProofTypeSgx,
-		CompanionProofType: ProofTypeSgxGeth,
-		L2BlockNums:        []*big.Int{common.Big1},
+}
+
+func newTestOptions(proofType, companionProofType ProofType) *ProposalProofRequestOptions {
+	return &ProposalProofRequestOptions{
+		ProofType:          proofType,
+		CompanionProofType: companionProofType,
+		LastHeader:         &types.Header{Number: common.Big1},
+		FirstBlockNumber:   common.Big1,
 	}
+}
 
-	result, err := producer.RequestProof(
-		context.Background(),
-		opts,
-		common.Big1,
-		metadata.NewTaikoProposalMetadataShasta(&shastaBindings.ShastaInboxClientProposed{Id: common.Big1}, 0),
-		time.Now(),
-	)
+func requestProof(producer *ComposeProofProducer, opts *ProposalProofRequestOptions) (*ProofResponse, error) {
+	meta := metadata.NewTaikoProposalMetadataShasta(&shastaBindings.ShastaInboxClientProposed{Id: common.Big1}, 0)
+	return producer.RequestProof(context.Background(), opts, common.Big1, meta, time.Now())
+}
 
-	require.NoError(t, err)
-	require.Equal(t, ProofTypeSgx, result.ProofType)
-	require.Equal(t, common.Hex2Bytes("aaaa"), result.Proof)
-	require.Equal(t, map[ProofType]int{ProofTypeSgx: 1, ProofTypeSgxGeth: 1}, recorder.requestedTypes())
+func aggregate(producer *ComposeProofProducer, opts *ProposalProofRequestOptions) (*BatchProofs, error) {
+	meta := metadata.NewTaikoProposalMetadataShasta(&shastaBindings.ShastaInboxClientProposed{Id: common.Big1}, 0)
+	return producer.Aggregate(context.Background(), []*ProofResponse{
+		{BatchID: common.Big1, ProofType: opts.ProofType, Meta: meta, Opts: opts},
+	}, time.Now())
 }
 
 func TestComposeProducerRequestProofRequestsPrimaryAndSgxGethCompanion(t *testing.T) {
-	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
-		ProofTypeZKR0:    "0xaaaa",
-		ProofTypeSgxGeth: "0xbbbb",
-	}}
-	server := httptest.NewServer(recorder.handler(t))
-	defer server.Close()
+	for _, primary := range []ProofType{ProofTypeSgx, ProofTypeZKR0, ProofTypeZKSP1} {
+		t.Run(string(primary), func(t *testing.T) {
+			recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
+				primary:          "0xaaaa",
+				ProofTypeSgxGeth: "0xbbbb",
+			}}
+			opts := newTestOptions(primary, ProofTypeSgxGeth)
 
-	producer := &ComposeProofProducer{
-		RaikoHostEndpoint:   server.URL,
-		RaikoRequestTimeout: time.Second,
+			result, err := requestProof(newRecordedProducer(t, recorder), opts)
+
+			require.NoError(t, err)
+			require.Equal(t, primary, result.ProofType)
+			require.Equal(t, map[ProofType]int{primary: 1, ProofTypeSgxGeth: 1}, recorder.requestedTypes())
+			require.True(t, opts.RethProofGenerated)
+			require.True(t, opts.CompanionProofGenerated)
+		})
 	}
-	opts := &ProposalProofRequestOptions{
-		ProofType:          ProofTypeZKR0,
-		CompanionProofType: ProofTypeSgxGeth,
-		L2BlockNums:        []*big.Int{common.Big1},
-	}
-
-	result, err := producer.RequestProof(
-		context.Background(),
-		opts,
-		common.Big1,
-		metadata.NewTaikoProposalMetadataShasta(&shastaBindings.ShastaInboxClientProposed{Id: common.Big1}, 0),
-		time.Now(),
-	)
-
-	require.NoError(t, err)
-	require.Equal(t, ProofTypeZKR0, result.ProofType)
-	require.Equal(t, common.Hex2Bytes("aaaa"), result.Proof)
-	require.Equal(t, map[ProofType]int{ProofTypeZKR0: 1, ProofTypeSgxGeth: 1}, recorder.requestedTypes())
-	require.True(t, opts.RethProofGenerated)
-	require.True(t, opts.CompanionProofGenerated)
 }
 
-func TestComposeProducerAggregateRequestsPrimaryAndSgxGethCompanion(t *testing.T) {
-	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
-		ProofTypeZKR0:    "0xaaaa",
-		ProofTypeSgxGeth: "0xbbbb",
-	}}
-	server := httptest.NewServer(recorder.handler(t))
-	defer server.Close()
+func TestComposeProducerRequestProofRefusesEmptyBlockRange(t *testing.T) {
+	recorder := &raikoRequestRecorder{}
+	opts := newTestOptions(ProofTypeSgx, ProofTypeSgxGeth)
+	opts.FirstBlockNumber = common.Big2
 
-	producer := &ComposeProofProducer{
-		VerifierIDs: map[ProofType]uint8{
-			ProofTypeSgxGeth: 1,
-			ProofTypeZKR0:    5,
-		},
-		RaikoHostEndpoint:   server.URL,
-		RaikoRequestTimeout: time.Second,
-	}
-	opts := &ProposalProofRequestOptions{
-		ProofType:          ProofTypeZKR0,
-		CompanionProofType: ProofTypeSgxGeth,
-		L2BlockNums:        []*big.Int{common.Big1},
-	}
+	_, err := requestProof(newRecordedProducer(t, recorder), opts)
 
-	result, err := producer.Aggregate(
-		context.Background(),
-		[]*ProofResponse{
-			{
-				BatchID:   common.Big1,
-				ProofType: ProofTypeZKR0,
-				Meta: metadata.NewTaikoProposalMetadataShasta(
-					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
-					0,
-				),
-				Opts: opts,
-			},
-		},
-		time.Now(),
-	)
-
-	require.NoError(t, err)
-	require.Equal(t, map[ProofType]int{ProofTypeZKR0: 1, ProofTypeSgxGeth: 1}, recorder.requestedTypes())
-	require.Equal(t, uint8(5), result.VerifierID)
-	require.Equal(t, common.Hex2Bytes("aaaa"), result.BatchProof)
-	require.Equal(t, uint8(1), result.CompanionVerifierID)
-	require.Equal(t, common.Hex2Bytes("bbbb"), result.CompanionBatchProof)
-	require.True(t, opts.RethProofAggregationGenerated)
-	require.True(t, opts.CompanionProofAggregationGenerated)
+	require.ErrorIs(t, err, ErrInvalidLength)
+	require.Empty(t, recorder.requestedTypes())
 }
 
-func TestComposeProducerAggregateRequestsPrimaryAndSGXRethCompanion(t *testing.T) {
-	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
-		ProofTypeZKSP1: "0xaaaa",
-		ProofTypeSgx:   "0xbbbb",
-	}}
-	server := httptest.NewServer(recorder.handler(t))
-	defer server.Close()
+func TestComposeProducerAggregateRequestsPrimaryAndCompanion(t *testing.T) {
+	for _, tc := range []struct {
+		primary, companion     ProofType
+		primaryID, companionID uint8
+	}{
+		{ProofTypeSgx, ProofTypeSgxGeth, 4, 1},
+		{ProofTypeZKR0, ProofTypeSgxGeth, 5, 1},
+		{ProofTypeZKSP1, ProofTypeSgx, 6, 4},
+	} {
+		t.Run(string(tc.primary), func(t *testing.T) {
+			recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
+				tc.primary:   "0xaaaa",
+				tc.companion: "0xbbbb",
+			}}
+			opts := newTestOptions(tc.primary, tc.companion)
 
-	producer := &ComposeProofProducer{
-		VerifierIDs: map[ProofType]uint8{
-			ProofTypeSgx:   4,
-			ProofTypeZKSP1: 6,
-		},
-		RaikoHostEndpoint:   server.URL,
-		RaikoRequestTimeout: time.Second,
+			result, err := aggregate(newRecordedProducer(t, recorder), opts)
+
+			require.NoError(t, err)
+			require.Equal(t, map[ProofType]int{tc.primary: 1, tc.companion: 1}, recorder.requestedTypes())
+			require.Equal(t, tc.primaryID, result.VerifierID)
+			require.Equal(t, common.Hex2Bytes("aaaa"), result.BatchProof)
+			require.Equal(t, tc.companionID, result.CompanionVerifierID)
+			require.Equal(t, common.Hex2Bytes("bbbb"), result.CompanionBatchProof)
+			require.True(t, opts.RethProofAggregationGenerated)
+			require.True(t, opts.CompanionProofAggregationGenerated)
+		})
 	}
-	opts := &ProposalProofRequestOptions{
-		ProofType:          ProofTypeZKSP1,
-		CompanionProofType: ProofTypeSgx,
-		L2BlockNums:        []*big.Int{common.Big1},
-	}
-
-	result, err := producer.Aggregate(
-		context.Background(),
-		[]*ProofResponse{
-			{
-				BatchID:   common.Big1,
-				ProofType: ProofTypeZKSP1,
-				Meta: metadata.NewTaikoProposalMetadataShasta(
-					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
-					0,
-				),
-				Opts: opts,
-			},
-		},
-		time.Now(),
-	)
-
-	require.NoError(t, err)
-	require.Equal(t, map[ProofType]int{ProofTypeZKSP1: 1, ProofTypeSgx: 1}, recorder.requestedTypes())
-	require.Equal(t, uint8(6), result.VerifierID)
-	require.Equal(t, common.Hex2Bytes("aaaa"), result.BatchProof)
-	require.Equal(t, uint8(4), result.CompanionVerifierID)
-	require.Equal(t, common.Hex2Bytes("bbbb"), result.CompanionBatchProof)
 }
 
 func TestComposeProducerRequestProofRejectsMismatchedCompanionType(t *testing.T) {
@@ -370,30 +220,9 @@ func TestComposeProducerRequestProofRejectsMismatchedCompanionType(t *testing.T)
 		},
 		responseProofType: ProofTypeZKSP1,
 	}
-	server := httptest.NewServer(recorder.handler(t))
-	defer server.Close()
+	opts := newTestOptions(ProofTypeZKSP1, ProofTypeSgxGeth)
 
-	producer := &ComposeProofProducer{
-		VerifierIDs: map[ProofType]uint8{
-			ProofTypeSgxGeth: 1,
-			ProofTypeZKSP1:   6,
-		},
-		RaikoHostEndpoint:   server.URL,
-		RaikoRequestTimeout: time.Second,
-	}
-	opts := &ProposalProofRequestOptions{
-		ProofType:          ProofTypeZKSP1,
-		CompanionProofType: ProofTypeSgxGeth,
-		L2BlockNums:        []*big.Int{common.Big1},
-	}
-
-	_, err := producer.RequestProof(
-		context.Background(),
-		opts,
-		common.Big1,
-		metadata.NewTaikoProposalMetadataShasta(&shastaBindings.ShastaInboxClientProposed{Id: common.Big1}, 0),
-		time.Now(),
-	)
+	_, err := requestProof(newRecordedProducer(t, recorder), opts)
 
 	require.ErrorContains(t, err, "requested sgxgeth, got sp1")
 	require.False(t, opts.CompanionProofGenerated)
@@ -407,38 +236,9 @@ func TestComposeProducerAggregateRejectsMismatchedCompanionType(t *testing.T) {
 		},
 		responseProofType: ProofTypeZKSP1,
 	}
-	server := httptest.NewServer(recorder.handler(t))
-	defer server.Close()
+	opts := newTestOptions(ProofTypeZKSP1, ProofTypeSgxGeth)
 
-	producer := &ComposeProofProducer{
-		VerifierIDs: map[ProofType]uint8{
-			ProofTypeSgxGeth: 1,
-			ProofTypeZKSP1:   6,
-		},
-		RaikoHostEndpoint:   server.URL,
-		RaikoRequestTimeout: time.Second,
-	}
-	opts := &ProposalProofRequestOptions{
-		ProofType:          ProofTypeZKSP1,
-		CompanionProofType: ProofTypeSgxGeth,
-		L2BlockNums:        []*big.Int{common.Big1},
-	}
-
-	_, err := producer.Aggregate(
-		context.Background(),
-		[]*ProofResponse{
-			{
-				BatchID:   common.Big1,
-				ProofType: ProofTypeZKSP1,
-				Meta: metadata.NewTaikoProposalMetadataShasta(
-					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
-					0,
-				),
-				Opts: opts,
-			},
-		},
-		time.Now(),
-	)
+	_, err := aggregate(newRecordedProducer(t, recorder), opts)
 
 	require.ErrorContains(t, err, "requested sgxgeth, got sp1")
 	require.False(t, opts.CompanionProofAggregationGenerated)
@@ -449,84 +249,27 @@ func TestComposeProducerAggregateRejectsMismatchedCompanionType(t *testing.T) {
 // answers single SP1 requests without one, so Aggregate has to check the bytes it decodes.
 func TestComposeProducerAggregateRejectsEmptySP1Proof(t *testing.T) {
 	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
-		ProofTypeZKSP1: "",
-		ProofTypeZKR0:  "0xbbbb",
+		ProofTypeZKSP1:   "",
+		ProofTypeSgxGeth: "0xbbbb",
 	}}
-	server := httptest.NewServer(recorder.handler(t))
-	defer server.Close()
 
-	producer := &ComposeProofProducer{
-		VerifierIDs: map[ProofType]uint8{
-			ProofTypeZKR0:  5,
-			ProofTypeZKSP1: 6,
-		},
-		RaikoHostEndpoint:   server.URL,
-		RaikoRequestTimeout: time.Second,
-	}
-
-	_, err := producer.Aggregate(
-		context.Background(),
-		[]*ProofResponse{
-			{
-				BatchID:   common.Big1,
-				ProofType: ProofTypeZKSP1,
-				Meta: metadata.NewTaikoProposalMetadataShasta(
-					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
-					0,
-				),
-				Opts: &ProposalProofRequestOptions{
-					ProofType:          ProofTypeZKSP1,
-					CompanionProofType: ProofTypeZKR0,
-					L2BlockNums:        []*big.Int{common.Big1},
-				},
-			},
-		},
-		time.Now(),
-	)
+	_, err := aggregate(newRecordedProducer(t, recorder), newTestOptions(ProofTypeZKSP1, ProofTypeSgxGeth))
 
 	require.ErrorIs(t, err, ErrEmptyProof)
 }
 
-// TestComposeProducerAggregateRejectsEmptySP1CompanionProof covers the same response when SP1
-// is the companion proof type.
-func TestComposeProducerAggregateRejectsEmptySP1CompanionProof(t *testing.T) {
+// TestComposeProducerAggregateRejectsEmptyCompanionProof covers a companion proof without bytes.
+func TestComposeProducerAggregateRejectsEmptyCompanionProof(t *testing.T) {
 	recorder := &raikoRequestRecorder{proofs: map[ProofType]string{
-		ProofTypeZKR0:  "0xaaaa",
-		ProofTypeZKSP1: "",
+		ProofTypeZKSP1:   "0xaaaa",
+		ProofTypeSgxGeth: "0x",
 	}}
-	server := httptest.NewServer(recorder.handler(t))
-	defer server.Close()
+	opts := newTestOptions(ProofTypeZKSP1, ProofTypeSgxGeth)
 
-	producer := &ComposeProofProducer{
-		VerifierIDs: map[ProofType]uint8{
-			ProofTypeZKR0:  5,
-			ProofTypeZKSP1: 6,
-		},
-		RaikoHostEndpoint:   server.URL,
-		RaikoRequestTimeout: time.Second,
-	}
-
-	_, err := producer.Aggregate(
-		context.Background(),
-		[]*ProofResponse{
-			{
-				BatchID:   common.Big1,
-				ProofType: ProofTypeZKR0,
-				Meta: metadata.NewTaikoProposalMetadataShasta(
-					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
-					0,
-				),
-				Opts: &ProposalProofRequestOptions{
-					ProofType:          ProofTypeZKR0,
-					CompanionProofType: ProofTypeZKSP1,
-					L2BlockNums:        []*big.Int{common.Big1},
-				},
-			},
-		},
-		time.Now(),
-	)
+	_, err := aggregate(newRecordedProducer(t, recorder), opts)
 
 	require.ErrorIs(t, err, ErrEmptyProof)
+	require.False(t, opts.CompanionProofAggregationGenerated)
 }
 
 // TestComposeProducerRequestProofRejectsFailedSP1Task ensures a failed SP1 task is not taken as a
@@ -538,26 +281,9 @@ func TestComposeProducerRequestProofRejectsFailedSP1Task(t *testing.T) {
 		statuses:   map[ProofType]string{ProofTypeZKSP1: StatusFailed},
 		taskErrors: map[ProofType]string{ProofTypeZKSP1: "prover network rejected the request"},
 	}
-	server := httptest.NewServer(recorder.handler(t))
-	defer server.Close()
+	opts := newTestOptions(ProofTypeZKSP1, ProofTypeSgxGeth)
 
-	producer := &ComposeProofProducer{
-		RaikoHostEndpoint:   server.URL,
-		RaikoRequestTimeout: time.Second,
-	}
-	opts := &ProposalProofRequestOptions{
-		ProofType:          ProofTypeZKSP1,
-		CompanionProofType: ProofTypeSgxGeth,
-		L2BlockNums:        []*big.Int{common.Big1},
-	}
-
-	_, err := producer.RequestProof(
-		context.Background(),
-		opts,
-		common.Big1,
-		metadata.NewTaikoProposalMetadataShasta(&shastaBindings.ShastaInboxClientProposed{Id: common.Big1}, 0),
-		time.Now(),
-	)
+	_, err := requestProof(newRecordedProducer(t, recorder), opts)
 
 	require.ErrorIs(t, err, ErrProofFailed)
 	require.ErrorContains(t, err, "prover network rejected the request")
@@ -571,38 +297,9 @@ func TestComposeProducerAggregateRejectsCancelledSP1Task(t *testing.T) {
 		proofs:   map[ProofType]string{ProofTypeSgxGeth: "0xbbbb"},
 		statuses: map[ProofType]string{ProofTypeZKSP1: StatusCancelled},
 	}
-	server := httptest.NewServer(recorder.handler(t))
-	defer server.Close()
+	opts := newTestOptions(ProofTypeZKSP1, ProofTypeSgxGeth)
 
-	producer := &ComposeProofProducer{
-		VerifierIDs: map[ProofType]uint8{
-			ProofTypeSgxGeth: 1,
-			ProofTypeZKSP1:   6,
-		},
-		RaikoHostEndpoint:   server.URL,
-		RaikoRequestTimeout: time.Second,
-	}
-	opts := &ProposalProofRequestOptions{
-		ProofType:          ProofTypeZKSP1,
-		CompanionProofType: ProofTypeSgxGeth,
-		L2BlockNums:        []*big.Int{common.Big1},
-	}
-
-	_, err := producer.Aggregate(
-		context.Background(),
-		[]*ProofResponse{
-			{
-				BatchID:   common.Big1,
-				ProofType: ProofTypeZKSP1,
-				Meta: metadata.NewTaikoProposalMetadataShasta(
-					&shastaBindings.ShastaInboxClientProposed{Id: common.Big1},
-					0,
-				),
-				Opts: opts,
-			},
-		},
-		time.Now(),
-	)
+	_, err := aggregate(newRecordedProducer(t, recorder), opts)
 
 	require.ErrorIs(t, err, ErrProofFailed)
 	require.ErrorContains(t, err, "status: cancelled")

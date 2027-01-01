@@ -28,55 +28,42 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
-// Syncer responsible for letting the L2 execution engine catching up with protocol's latest
-// pending block through deriving L1 calldata.
+// Syncer derives L2 blocks from the proposals on L1 and inserts them into the L2 execution engine.
 type Syncer struct {
-	ctx             context.Context
 	rpc             *rpc.Client
 	state           *state.State
-	progressTracker *beaconsync.SyncProgressTracker // Sync progress tracker
-	blocksInserter  blocksInserter.Inserter         // Blocks inserter
+	progressTracker *beaconsync.SyncProgressTracker
+	blocksInserter  blocksInserter.Inserter
 
 	lastInsertedProposalID *big.Int
 	reorgDetectedFlag      bool
 
-	// Derivation source fetcher
 	derivationSourceFetcher *derivation.DerivationSourceFetcher
 }
 
-// NewSyncer creates a new syncer instance.
 func NewSyncer(
-	ctx context.Context,
 	client *rpc.Client,
 	state *state.State,
 	progressTracker *beaconsync.SyncProgressTracker,
 	blobServerEndpoint *url.URL,
 	latestSeenProposalCh chan *encoding.LastSeenProposal,
-) (*Syncer, error) {
-	constructor, err := anchorTxConstructor.New(client)
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize anchor constructor: %w", err)
-	}
-
-	blobDataSource := rpc.NewBlobDataSource(ctx, client, blobServerEndpoint)
+) *Syncer {
+	blobDataSource := rpc.NewBlobDataSource(client, blobServerEndpoint)
 
 	return &Syncer{
-		ctx:             ctx,
 		rpc:             client,
 		state:           state,
 		progressTracker: progressTracker,
 		blocksInserter: blocksInserter.NewBlocksInserter(
 			client,
-			progressTracker,
-			constructor,
+			anchorTxConstructor.New(client),
 			latestSeenProposalCh,
 		),
 		derivationSourceFetcher: derivation.NewDerivationSourceFetcher(client, blobDataSource),
-	}, nil
+	}
 }
 
-// ProcessL1Blocks fetches all `Inbox.Proposed` events between given L1 block heights,
-// and then tries inserting them into L2 execution engine's blockchain.
+// ProcessL1Blocks handles the proposals from the L1Current cursor to the L1 head, and starts again after an L1 reorg.
 func (s *Syncer) ProcessL1Blocks(ctx context.Context) error {
 	for {
 		if err := s.processL1Blocks(ctx); err != nil {
@@ -94,8 +81,6 @@ func (s *Syncer) ProcessL1Blocks(ctx context.Context) error {
 	}
 }
 
-// processL1Blocks is the inner method which responsible for processing
-// all new L1 blocks.
 func (s *Syncer) processL1Blocks(ctx context.Context) error {
 	var (
 		l1End          = s.state.GetL1Head()
@@ -125,7 +110,7 @@ func (s *Syncer) processL1Blocks(ctx context.Context) error {
 		RpcClient:       s.rpc,
 		StartHeight:     s.state.GetL1Current().Number,
 		EndHeight:       l1End.Number,
-		OnProposalEvent: s.onProposal,
+		OnProposalEvent: s.processProposal,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create event iterator: %w", err)
@@ -144,39 +129,23 @@ func (s *Syncer) processL1Blocks(ctx context.Context) error {
 	return nil
 }
 
-// onProposal is the proposal-event callback which is responsible for
-// inserting proposal blocks one by one into the L2 execution engine.
-func (s *Syncer) onProposal(
-	ctx context.Context,
-	meta metadata.TaikoProposalMetaData,
-	endIter eventIterator.EndProposalEventIterFunc,
-) error {
-	return s.processProposal(ctx, meta, endIter)
-}
-
-// processProposal processes a proposal event, and tries inserting
-// the proposal's blocks into the L2 execution engine.
 func (s *Syncer) processProposal(
 	ctx context.Context,
-	metadata metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	endIter eventIterator.EndProposalEventIterFunc,
 ) error {
-	meta := metadata.Shasta()
-
-	// We simply ignore the genesis L2 block's `Proposed` event.
 	if meta.GetEventData().Id.Cmp(common.Big0) == 0 {
-		// Reset the lastInsertedProposalID when processing the genesis proposal.
 		s.lastInsertedProposalID = common.Big0
 		log.Debug("Ignore genesis proposal event", "proposalID", meta.GetEventData().Id)
 		return nil
 	}
 
-	// If we are not inserting a block whose parent block is the latest verified block in protocol,
-	// and the node hasn't just finished the P2P sync, we check if the L1 chain has been reorged.
-	if !s.progressTracker.Triggered() {
-		reorgCheckResult, err := s.checkReorg(ctx, meta.GetEventData().Id)
+	// Skip the check right after a P2P sync, which leaves no L1Origin to check, and for proposal 1: it has no
+	// previous proposal, and checking proposal 0 would look like a reorg back to genesis.
+	if id := meta.GetEventData().Id; !s.progressTracker.Triggered() && id.Cmp(common.Big1) > 0 {
+		reorgCheckResult, err := s.rpc.CheckL1Reorg(ctx, new(big.Int).Sub(id, common.Big1))
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to check whether L1 chain has been reorged: %w", err)
 		}
 
 		if reorgCheckResult.IsReorged {
@@ -198,7 +167,6 @@ func (s *Syncer) processProposal(
 		}
 	}
 
-	// Ignore those already inserted proposals.
 	if s.lastInsertedProposalID != nil && meta.GetEventData().Id.Cmp(s.lastInsertedProposalID) <= 0 {
 		log.Debug(
 			"Skip already inserted proposal",
@@ -242,7 +210,7 @@ func (s *Syncer) processProposal(
 				s.rpc.GetAnchorState, s.rpc.GetSyncedL1SnippetFromAnchor)
 		},
 		func(_ int, payload *derivation.DerivationSourcePayload) (*types.Block, error) {
-			lastID, err := s.blocksInserter.InsertBlocksWithManifest(ctx, metadata, payload, endIter)
+			lastID, err := s.blocksInserter.InsertBlocksWithManifest(ctx, meta, payload)
 			if err != nil {
 				return nil, fmt.Errorf("failed to insert proposal blocks: %w", err)
 			}
@@ -284,11 +252,11 @@ func proposalParent(ctx context.Context, id *big.Int,
 
 func parentAnchorNumber(ctx context.Context, chainID, proposalID *big.Int, parent *types.Block,
 	getState func(*bind.CallOpts) (*shastaBindings.AnchorBlockState, error),
-	readTx func(*types.Transaction) (common.Hash, uint64, uint32, error),
+	readTx func(*types.Transaction) (common.Hash, uint64, error),
 ) (uint64, error) {
 	if chainID.Cmp(params.TaikoMainnetNetworkID) == 0 &&
 		proposalID.Uint64() <= manifest.MainnetAnchorCheckSkipProposalOffset {
-		_, n, _, err := readTx(parent.Transactions()[0])
+		_, n, err := readTx(parent.Transactions()[0])
 		return n, err
 	}
 	state, err := getState(&bind.CallOpts{BlockHash: parent.Hash(), Context: ctx})
@@ -296,34 +264,12 @@ func parentAnchorNumber(ctx context.Context, chainID, proposalID *big.Int, paren
 		return 0, err
 	}
 	if proposalID.Cmp(common.Big1) == 0 && parent.Number().Sign() != 0 {
-		_, n, _, err := readTx(parent.Transactions()[0])
+		_, n, err := readTx(parent.Transactions()[0])
 		return n, err
 	}
 	return state.AnchorBlockNumber.Uint64(), nil
 }
 
-// checkReorg checks whether the L1 chain has been reorged, and resets the L1Current cursor if necessary.
-func (s *Syncer) checkReorg(
-	ctx context.Context,
-	proposalID *big.Int,
-) (*rpc.ReorgCheckResult, error) {
-	// 1. Proposal 1 has no prior proposal to validate against L1 origin data.
-	// Skipping the proposalID-1 reorg check here avoids treating normal genesis state
-	// as a synthetic reorg back to genesis.
-	if proposalID.Cmp(common.Big1) <= 0 {
-		return new(rpc.ReorgCheckResult), nil
-	}
-
-	// 2. Check if the L1 block of the previous proposal has been reorged.
-	reorgCheckResult, err := s.rpc.CheckL1Reorg(ctx, new(big.Int).Sub(proposalID, common.Big1))
-	if err != nil {
-		return nil, fmt.Errorf("failed to check whether L1 chain has been reorged: %w", err)
-	}
-
-	return reorgCheckResult, nil
-}
-
-// BlocksInserter returns the blocks inserter.
 func (s *Syncer) BlocksInserter() *blocksInserter.Shasta {
 	return s.blocksInserter.(*blocksInserter.Shasta)
 }

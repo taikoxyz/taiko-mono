@@ -33,9 +33,7 @@ func TestBlobServerResponseUnmarshalRejectsMalformedFields(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var response BlobServerResponse
-			require.NotPanics(t, func() {
-				require.Error(t, json.Unmarshal([]byte(tt.body), &response))
-			})
+			require.Error(t, json.Unmarshal([]byte(tt.body), &response))
 		})
 	}
 }
@@ -44,22 +42,10 @@ func TestBlobServerFallbackRejectsBlobDataNotMatchingRequestedHash(t *testing.T)
 	_, goodCommitment, goodHash := testBlobWithCommitment(t, []byte("expected derivation data"))
 	badBlob, _, _ := testBlobWithCommitment(t, []byte("different derivation data"))
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/blobs/"+goodHash.String(), r.URL.Path)
-		w.Header().Set("Content-Type", "application/json")
-		require.NoError(t, json.NewEncoder(w).Encode(BlobServerResponse{
-			VersionedHash: goodHash.String(),
-			Commitment:    common.Bytes2Hex(goodCommitment[:]),
-			Data:          badBlob.String(),
-		}))
-	}))
-	defer server.Close()
+	endpoint := serveBlob(t, goodHash, goodCommitment, badBlob)
 
-	endpoint, err := url.Parse(server.URL)
-	require.NoError(t, err)
-
-	ds := NewBlobDataSource(context.Background(), &Client{}, endpoint)
-	_, err = ds.GetBlobs(context.Background(), 0, []common.Hash{goodHash})
+	ds := NewBlobDataSource(&Client{}, endpoint)
+	_, err := ds.GetBlobs(context.Background(), 0, []common.Hash{goodHash})
 	require.ErrorContains(t, err, "blob server returned blob with versioned hash")
 }
 
@@ -68,25 +54,12 @@ func TestGetBlobsFallsBackToBlobServerWhenBeaconMissesBlobs(t *testing.T) {
 
 	// The beacon node answers, but without the requested blob (e.g. pruned or not custodied).
 	beacon := newBeaconStub()
-	beacon.blobsBody = `{"execution_optimistic":false,"finalized":true,"data":[]}`
 	beaconClient, err := NewBeaconClient(beacon.serve(t).URL, DefaultRpcTimeout)
 	require.NoError(t, err)
 
-	blobServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/blobs/"+blobHash.String(), r.URL.Path)
-		w.Header().Set("Content-Type", "application/json")
-		require.NoError(t, json.NewEncoder(w).Encode(BlobServerResponse{
-			VersionedHash: blobHash.String(),
-			Commitment:    common.Bytes2Hex(commitment[:]),
-			Data:          blob.String(),
-		}))
-	}))
-	defer blobServer.Close()
+	endpoint := serveBlob(t, blobHash, commitment, blob)
 
-	endpoint, err := url.Parse(blobServer.URL)
-	require.NoError(t, err)
-
-	ds := NewBlobDataSource(context.Background(), &Client{L1Beacon: beaconClient}, endpoint)
+	ds := NewBlobDataSource(&Client{L1Beacon: beaconClient}, endpoint)
 	blobs, err := ds.GetBlobs(context.Background(), 100, []common.Hash{blobHash})
 	require.NoError(t, err)
 	require.Equal(t, []*opeth.Blob{blob}, blobs)
@@ -105,7 +78,7 @@ func TestGetBlobBytesReportsInvalidBlobBytesOnlyForUndecodableBlobs(t *testing.T
 	beacon.blobsBody = blobsBody(t, &undecodable)
 	beaconClient, err := NewBeaconClient(beacon.serve(t).URL, DefaultRpcTimeout)
 	require.NoError(t, err)
-	ds := NewBlobDataSource(context.Background(), &Client{L1Beacon: beaconClient}, nil)
+	ds := NewBlobDataSource(&Client{L1Beacon: beaconClient}, nil)
 
 	_, err = ds.GetBlobBytes(context.Background(), 100, []common.Hash{undecodableHash})
 	require.ErrorIs(t, err, ErrInvalidBlobBytes)
@@ -127,4 +100,23 @@ func testBlobWithCommitment(t *testing.T, data []byte) (*opeth.Blob, kzg4844.Com
 	require.NoError(t, err)
 
 	return &blob, commitment, kzg4844.CalcBlobHashV1(sha256.New(), &commitment)
+}
+
+// serveBlob starts a blob server that answers the request for blobHash with the given commitment and blob.
+func serveBlob(t *testing.T, blobHash common.Hash, commitment kzg4844.Commitment, blob *opeth.Blob) *url.URL {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/blobs/"+blobHash.String(), r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		require.NoError(t, json.NewEncoder(w).Encode(BlobServerResponse{
+			VersionedHash: blobHash.String(),
+			Commitment:    common.Bytes2Hex(commitment[:]),
+			Data:          blob.String(),
+		}))
+	}))
+	t.Cleanup(server.Close)
+
+	endpoint, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	return endpoint
 }

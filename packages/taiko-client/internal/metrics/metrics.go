@@ -14,7 +14,6 @@ import (
 // 2.5] range.
 var HistogramBuckets = []float64{.005, .01, .025, .05, .1, .25, .5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 5, 10}
 
-// Metrics
 var (
 	registry = opMetrics.NewRegistry()
 	factory  = opMetrics.With(registry)
@@ -98,78 +97,6 @@ var (
 	ProverAggregationSubmissionErrorCounter = factory.NewCounter(prometheus.CounterOpts{
 		Name: "prover_proof_aggregation_submission_error",
 	})
-	ProverSGXAggregationGenerationTime = factory.NewGauge(prometheus.GaugeOpts{
-		Name: "prover_proof_sgx_aggregation_generation_time",
-	})
-	ProverSGXAggregationGenerationTimeSum = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sgx_aggregation_generation_time_sum",
-	})
-	ProverSgxProofGeneratedCounter = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sgx_generated",
-	})
-	ProverSgxProofGenerationTime = factory.NewGauge(prometheus.GaugeOpts{
-		Name: "prover_proof_sgx_generation_time",
-	})
-	ProverSgxProofGenerationTimeSum = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sgx_generation_time_sum",
-	})
-	ProverSgxProofAggregationGeneratedCounter = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sgx_aggregation_generated",
-	})
-	ProverSgxGethAggregationGenerationTime = factory.NewGauge(prometheus.GaugeOpts{
-		Name: "prover_proof_sgx_geth_aggregation_generation_time",
-	})
-	ProverSgxGethAggregationGenerationTimeSum = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sgx_geth_aggregation_generation_time_sum",
-	})
-	ProverSgxGethProofGeneratedCounter = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sgx_geth_generated",
-	})
-	ProverSgxGethProofGenerationTime = factory.NewGauge(prometheus.GaugeOpts{
-		Name: "prover_proof_sgx_geth_generation_time",
-	})
-	ProverSgxGethProofGenerationTimeSum = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sgx_geth_generation_time_sum",
-	})
-	ProverSgxGethProofAggregationGeneratedCounter = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sgx_geth_aggregation_generated",
-	})
-	ProverR0AggregationGenerationTime = factory.NewGauge(prometheus.GaugeOpts{
-		Name: "prover_proof_r0_aggregation_generation_time",
-	})
-	ProverR0AggregationGenerationTimeSum = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_r0_aggregation_generation_time_sum",
-	})
-	ProverR0ProofGeneratedCounter = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_r0_generated",
-	})
-	ProverR0ProofGenerationTime = factory.NewGauge(prometheus.GaugeOpts{
-		Name: "prover_proof_r0_generation_time",
-	})
-	ProverR0ProofGenerationTimeSum = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_r0_generation_time_sum",
-	})
-	ProverR0ProofAggregationGeneratedCounter = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_r0_aggregation_generated",
-	})
-	ProverSP1AggregationGenerationTime = factory.NewGauge(prometheus.GaugeOpts{
-		Name: "prover_proof_sp1_aggregation_generation_time",
-	})
-	ProverSP1AggregationGenerationTimeSum = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sp1_aggregation_generation_time_sum",
-	})
-	ProverSp1ProofGeneratedCounter = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sp1_generated",
-	})
-	ProverSP1ProofGenerationTime = factory.NewGauge(prometheus.GaugeOpts{
-		Name: "prover_proof_sp1_generation_time",
-	})
-	ProverSP1ProofGenerationTimeSum = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sp1_generation_time_sum",
-	})
-	ProverSp1ProofAggregationGeneratedCounter = factory.NewCounter(prometheus.CounterOpts{
-		Name: "prover_proof_sp1_aggregation_generated",
-	})
 	ProverSubmissionRevertedCounter = factory.NewCounter(prometheus.CounterOpts{
 		Name: "prover_proof_submission_reverted",
 	})
@@ -193,6 +120,22 @@ var (
 		Help: "Total number of RPC call errors",
 	}, []string{"method", "endpoint", "error"})
 )
+
+// ProofMetrics are the metrics of one kind of proof.
+type ProofMetrics struct {
+	GenerationTime    prometheus.Gauge
+	GenerationTimeSum prometheus.Counter
+	Generated         prometheus.Counter
+}
+
+// NewProofMetrics registers <name>_generation_time, <name>_generation_time_sum and <name>_generated.
+func NewProofMetrics(name string) ProofMetrics {
+	return ProofMetrics{
+		GenerationTime:    factory.NewGauge(prometheus.GaugeOpts{Name: name + "_generation_time"}),
+		GenerationTimeSum: factory.NewCounter(prometheus.CounterOpts{Name: name + "_generation_time_sum"}),
+		Generated:         factory.NewCounter(prometheus.CounterOpts{Name: name + "_generated"}),
+	}
+}
 
 // Serve starts the metrics server on the given address and returns once it is
 // listening. The server is closed when the given context is cancelled.

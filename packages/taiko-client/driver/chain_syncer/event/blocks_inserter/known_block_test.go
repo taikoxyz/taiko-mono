@@ -24,14 +24,12 @@ func TestIsKnownCanonicalBlockRequiresOriginOfSameBlock(t *testing.T) {
 	var (
 		parent   = &types.Header{Number: common.Big1, Difficulty: common.Big0}
 		anchorTx = types.NewTx(&types.LegacyTx{Data: []byte{1}})
-		meta     = &createPayloadAndSetHeadMetaData{
-			createExecutionPayloadsMetaData: &createExecutionPayloadsMetaData{
-				BlockID:   common.Big2,
-				GasLimit:  30_000_000,
-				Timestamp: 12,
-				BaseFee:   common.Big1,
-			},
-			Parent: parent,
+		meta     = &createExecutionPayloadsMetaData{
+			BlockID:    common.Big2,
+			GasLimit:   30_000_000,
+			Timestamp:  12,
+			ParentHash: parent.Hash(),
+			BaseFee:    common.Big1,
 		}
 		block = types.NewBlock(&types.Header{
 			ParentHash: parent.Hash(),

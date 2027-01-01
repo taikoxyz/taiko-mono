@@ -15,26 +15,13 @@ import (
 	"github.com/ethereum/go-ethereum/crypto/kzg4844"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/go-resty/resty/v2"
-
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg"
 )
 
 var ErrInvalidBlobBytes = errors.New("invalid blob bytes")
 
 type BlobDataSource struct {
-	ctx                context.Context
 	client             *Client
 	blobServerEndpoint *url.URL
-}
-
-type BlobData struct {
-	BlobHash      string `json:"blob_hash"`
-	KzgCommitment string `json:"kzg_commitment"`
-	Blob          string `json:"blob"`
-}
-
-type BlobDataSeq struct {
-	Data []*BlobData `json:"data"`
 }
 
 type BlobServerResponse struct {
@@ -44,12 +31,10 @@ type BlobServerResponse struct {
 }
 
 func NewBlobDataSource(
-	ctx context.Context,
 	client *Client,
 	blobServerEndpoint *url.URL,
 ) *BlobDataSource {
 	return &BlobDataSource{
-		ctx:                ctx,
 		client:             client,
 		blobServerEndpoint: blobServerEndpoint,
 	}
@@ -87,7 +72,6 @@ func (p *BlobServerResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// GetBlobBytes get the bytes of required blobs
 func (ds *BlobDataSource) GetBlobBytes(
 	ctx context.Context,
 	timestamp uint64,
@@ -125,7 +109,7 @@ func (ds *BlobDataSource) GetBlobs(
 ) ([]*eth.Blob, error) {
 	var err error
 	if ds.client.L1Beacon == nil {
-		err = pkg.ErrBeaconNotFound
+		err = errors.New("beacon client not found")
 	} else {
 		var blobs []*eth.Blob
 		if blobs, err = ds.client.L1Beacon.GetBlobs(ctx, timestamp, blobHashes); err == nil {
@@ -143,18 +127,20 @@ func (ds *BlobDataSource) GetBlobs(
 	// Falling back to the blob server. Name the source and the reason so a
 	// beacon outage (recurring "beacon unavailable") is distinguishable from a
 	// deployment with no beacon configured (steady "no beacon configured").
-	if errors.Is(err, pkg.ErrBeaconNotFound) {
+	if ds.client.L1Beacon == nil {
 		log.Info("Serving blobs from blob server: no beacon configured", "timestamp", timestamp)
 	} else {
 		log.Info("Serving blobs from blob server: beacon unavailable", "timestamp", timestamp, "error", err.Error())
 	}
-	blobDataSeq, err := ds.getBlobFromServer(ctx, blobHashes)
-	if err != nil {
-		return nil, err
+	blobHexes := make([]string, len(blobHashes))
+	for i, blobHash := range blobHashes {
+		if blobHexes[i], err = ds.getBlobByHash(ctx, blobHash); err != nil {
+			return nil, err
+		}
 	}
-	blobs := make([]*eth.Blob, len(blobDataSeq.Data))
-	for index, value := range blobDataSeq.Data {
-		if blobs[index], err = blobFromBlobServer(value, blobHashes[index]); err != nil {
+	blobs := make([]*eth.Blob, len(blobHashes))
+	for i, blobHash := range blobHashes {
+		if blobs[i], err = blobFromBlobServer(blobHexes[i], blobHash); err != nil {
 			return nil, err
 		}
 	}
@@ -163,12 +149,7 @@ func (ds *BlobDataSource) GetBlobs(
 
 // blobFromBlobServer decodes the blob bytes and verifies them against the
 // requested versioned hash instead of trusting blob-server metadata.
-func blobFromBlobServer(blobData *BlobData, expectedHash common.Hash) (*eth.Blob, error) {
-	if blobData == nil {
-		return nil, errors.New("nil blob data from blob server")
-	}
-
-	blobHex := blobData.Blob
+func blobFromBlobServer(blobHex string, expectedHash common.Hash) (*eth.Blob, error) {
 	if !strings.HasPrefix(blobHex, "0x") {
 		blobHex = "0x" + blobHex
 	}
@@ -197,26 +178,11 @@ func blobFromBlobServer(blobData *BlobData, expectedHash common.Hash) (*eth.Blob
 	return &blob, nil
 }
 
-// getBlobFromServer get blob data from server path `/blob` or `/blobs`.
-func (ds *BlobDataSource) getBlobFromServer(ctx context.Context, blobHashes []common.Hash) (*BlobDataSeq, error) {
-	blobDataSeq := make([]*BlobData, 0, len(blobHashes))
-	for _, blobHash := range blobHashes {
-		blobData, err := ds.getBlobByHash(ctx, blobHash)
-		if err != nil {
-			return nil, err
-		}
-		blobDataSeq = append(blobDataSeq, blobData)
-	}
-	return &BlobDataSeq{
-		Data: blobDataSeq,
-	}, nil
-}
-
-// GetBlobDataByHash gets the blob data by the given blob hash.
-func (ds *BlobDataSource) getBlobByHash(ctx context.Context, blobHash common.Hash) (*BlobData, error) {
+// getBlobByHash fetches the hex string of the blob with the given versioned hash, without checking it.
+func (ds *BlobDataSource) getBlobByHash(ctx context.Context, blobHash common.Hash) (string, error) {
 	requestURL, err := url.JoinPath(ds.blobServerEndpoint.String(), "/blobs/"+blobHash.String())
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 
 	// The resty client has no timeout of its own, and a stalled blob server would stall derivation.
@@ -230,12 +196,7 @@ func (ds *BlobDataSource) getBlobByHash(ctx context.Context, blobHash common.Has
 		SetHeader("Accept", "application/json").
 		Get(requestURL)
 	if restErr == nil && resp.IsSuccess() {
-		response := resp.Result().(*BlobServerResponse)
-		return &BlobData{
-			BlobHash:      response.VersionedHash,
-			KzgCommitment: response.Commitment,
-			Blob:          response.Data,
-		}, nil
+		return resp.Result().(*BlobServerResponse).Data, nil
 	}
 
 	if restErr == nil {
@@ -246,19 +207,10 @@ func (ds *BlobDataSource) getBlobByHash(ctx context.Context, blobHash common.Has
 
 	blob, anvilErr := ds.client.L1.AnvilGetBlobByHash(ctx, blobHash)
 	if anvilErr != nil {
-		return nil, fmt.Errorf(
+		return "", fmt.Errorf(
 			"failed to fetch blob %s from blob server and anvil RPC: %w", blobHash, errors.Join(restErr, anvilErr),
 		)
 	}
 
-	commitment, err := blob.ComputeKZGCommitment()
-	if err != nil {
-		return nil, fmt.Errorf("failed to compute KZG commitment for blob %s: %w", blobHash, err)
-	}
-
-	return &BlobData{
-		BlobHash:      blobHash.String(),
-		KzgCommitment: common.Bytes2Hex(commitment[:]),
-		Blob:          blob.String(),
-	}, nil
+	return blob.String(), nil
 }

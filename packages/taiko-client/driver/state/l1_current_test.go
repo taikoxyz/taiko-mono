@@ -9,10 +9,6 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
 )
 
-func (s *DriverStateTestSuite) TestGetL1Current() {
-	s.NotNil(s.s.GetL1Current())
-}
-
 func (s *DriverStateTestSuite) TestSetL1Current() {
 	h := &types.Header{ParentHash: testutils.RandomHash()}
 	s.s.SetL1Current(h)
@@ -23,7 +19,12 @@ func (s *DriverStateTestSuite) TestSetL1Current() {
 }
 
 func (s *DriverStateTestSuite) TestResetL1CurrentEmptyHeight() {
+	s.s.SetL1Current(s.s.GetL1Head())
 	s.Nil(s.s.ResetL1Current(context.Background(), common.Big0))
+
+	genesisHeight, err := s.RPCClient.GetActivationBlockNumber(context.Background())
+	s.Nil(err)
+	s.Equal(genesisHeight.Uint64(), s.s.GetL1Current().Number.Uint64())
 }
 
 func (s *DriverStateTestSuite) TestResetL1CurrentEmptyID() {

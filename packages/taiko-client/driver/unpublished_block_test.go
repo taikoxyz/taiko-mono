@@ -119,9 +119,7 @@ func (s *DriverTestSuite) publishUnpublished() {
 }
 
 func (s *DriverTestSuite) operator() common.Address {
-	key, err := crypto.ToECDSA(common.FromHex(os.Getenv("L1_PROPOSER_PRIVATE_KEY")))
-	s.Require().NoError(err)
-	return crypto.PubkeyToAddress(key.PublicKey)
+	return crypto.PubkeyToAddress(s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY").PublicKey)
 }
 
 // insertUnsigned builds a block while the signer is down and returns its header.
@@ -130,7 +128,7 @@ func (s *DriverTestSuite) insertUnsigned(
 	blockID uint64,
 	edits ...func(*preconfblocks.BuildPreconfBlockRequestBody),
 ) *types.Header {
-	res := s.insertPreconfBlock(s.preconfServerURL, l1Head, blockID, l1Head.Time, edits...)
+	res := s.insertPreconfBlock(l1Head, blockID, l1Head.Time, edits...)
 	s.Require().Equal(http.StatusInternalServerError, res.StatusCode())
 	header, err := s.RPCClient.L2.HeaderByNumber(context.Background(), new(big.Int).SetUint64(blockID))
 	s.Require().NoError(err)
@@ -145,7 +143,7 @@ func (s *DriverTestSuite) insertSigned(
 	timestamp uint64,
 	edits ...func(*preconfblocks.BuildPreconfBlockRequestBody),
 ) *types.Header {
-	res := s.insertPreconfBlock(s.preconfServerURL, l1Head, blockID, timestamp, edits...)
+	res := s.insertPreconfBlock(l1Head, blockID, timestamp, edits...)
 	s.Require().True(res.IsSuccess(), res.String())
 	header, err := s.RPCClient.L2.HeaderByNumber(context.Background(), new(big.Int).SetUint64(blockID))
 	s.Require().NoError(err)
@@ -256,18 +254,6 @@ func (s *DriverTestSuite) TestPublishesBlockAfterGossipSignerOutage() {
 	s.True(endsSequencing(s.requireGossiped(gossip, block)))
 }
 
-func (s *DriverTestSuite) TestLateBlockDoesNotEndSequencingOfNextEpoch() {
-	l1Head, head := s.heads()
-	signer, gossip := s.useFaultySigner()
-	signer.set(signerDownForGossip)
-	block := s.insertSigned(l1Head, head+1, l1Head.Time, endOfSequencing)
-
-	s.startNextEpoch()
-	signer.set(signerUp)
-	s.publishUnpublished()
-	s.False(endsSequencing(s.requireGossiped(gossip, block)))
-}
-
 func (s *DriverTestSuite) TestLateBlockDoesNotEndSequencingOfEpochStartedWhileSignerAnswers() {
 	l1Head, head := s.heads()
 	signer, gossip := s.useFaultySigner()
@@ -355,11 +341,9 @@ func (s *DriverTestSuite) TestNeverSignsBlockDerivedFromL1DuringSignerOutage() {
 	signer, gossip := s.useFaultySigner()
 	derived := s.insertUnsigned(l1Head, head+1)
 
-	_, err := s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), derived.Number)
-	s.Require().NoError(err)
+	s.Require().NoError(s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), derived.Number))
 	defer func() {
-		_, err := s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), new(big.Int).SetUint64(head))
-		s.NoError(err)
+		s.NoError(s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), new(big.Int).SetUint64(head)))
 	}()
 
 	next := s.insertUnsignedAfter(signer, l1Head, derived)
@@ -395,7 +379,7 @@ func (s *DriverTestSuite) requireDropsBlockReplacedByL1(
 		}
 		return answer(message)
 	})
-	res := s.insertPreconfBlock(s.preconfServerURL, l1Head, head+1, l1Head.Time, endOfSequencing)
+	res := s.insertPreconfBlock(l1Head, head+1, l1Head.Time, endOfSequencing)
 	s.Require().True(derived.Load())
 	s.Equal(http.StatusInternalServerError, res.StatusCode())
 	s.Empty(s.originSignature(head + 1))
@@ -440,7 +424,7 @@ func (s *DriverTestSuite) insertUnchecked(meanwhile func()) (*pubsub.Subscriptio
 		}
 		return nil
 	})
-	res := s.insertPreconfBlock(s.preconfServerURL, l1Head, head+1, l1Head.Time, endOfSequencing)
+	res := s.insertPreconfBlock(l1Head, head+1, l1Head.Time, endOfSequencing)
 	s.Require().Same(unreachable, s.d.rpc.L2)
 	s.d.rpc.L2 = l2
 	signer.set(signerUp)

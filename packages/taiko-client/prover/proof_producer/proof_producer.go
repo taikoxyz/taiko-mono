@@ -6,8 +6,6 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
-
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 )
 
@@ -22,27 +20,18 @@ var (
 	StatusCancelled    = "cancelled"
 )
 
-// ProofRequestBody represents a request body to generate a proof.
-type ProofRequestBody struct {
-	Meta metadata.TaikoProposalMetaData
-}
-
-// ProofResponse represents a response of a proof request.
 type ProofResponse struct {
 	BatchID   *big.Int
-	Meta      metadata.TaikoProposalMetaData
-	Proof     []byte
-	Opts      ProofRequestOptions
+	Meta      *metadata.TaikoProposalMetadataShasta
+	Opts      *ProposalProofRequestOptions
 	ProofType ProofType
 }
 
-// BatchProofs represents a response of a batch proof request.
 type BatchProofs struct {
 	ProofResponses []*ProofResponse
 	BatchProof     []byte
 	BatchIDs       []*big.Int
 	ProofType      ProofType
-	Verifier       common.Address
 	VerifierID     uint8
 	// The companion sub-proof submitted alongside BatchProof: the SGX_GETH proof by
 	// default, or the SGX_RETH proof with --prover.sgxRethCompanionProof.
@@ -50,13 +39,12 @@ type BatchProofs struct {
 	CompanionVerifierID uint8
 }
 
-// ProofProducer is an interface that contains all methods to generate a proof.
 type ProofProducer interface {
 	RequestProof(
 		ctx context.Context,
-		opts ProofRequestOptions,
+		opts *ProposalProofRequestOptions,
 		batchID *big.Int,
-		meta metadata.TaikoProposalMetaData,
+		meta *metadata.TaikoProposalMetadataShasta,
 		requestAt time.Time,
 	) (*ProofResponse, error)
 	Aggregate(ctx context.Context, items []*ProofResponse, requestAt time.Time) (*BatchProofs, error)

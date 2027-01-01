@@ -69,11 +69,11 @@ func TestSourceParentAnchor(t *testing.T) {
 					require.Equal(t, ctx, opts.Context)
 					return &shastaBindings.AnchorBlockState{AnchorBlockNumber: big.NewInt(11)}, nil
 				},
-				func(actual *types.Transaction) (common.Hash, uint64, uint32, error) {
+				func(actual *types.Transaction) (common.Hash, uint64, error) {
 					readTx = true
 					require.Equal(t, c.state, readState)
 					require.Same(t, tx, actual)
-					return common.Hash{}, 12, 0, nil
+					return common.Hash{}, 12, nil
 				})
 			require.NoError(t, err)
 			require.Equal(t, c.state, readState)

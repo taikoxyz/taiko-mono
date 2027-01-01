@@ -47,7 +47,7 @@ bin/taiko-client <sub-command> --help
 
 ### RISC0 proofs and SP1 fallback
 
-After the Shasta fork, the prover proves every proposal with SP1 by default:
+The prover proves every proposal with SP1 by default:
 `--prover.maxRisc0ProofProposalDistance` defaults to `0`, so it never requests
 RISC0 proofs or calls the Raiko RISC0 backlog endpoints. By default it submits
 each SP1 proof with an SGX_GETH companion, so the inbox's proof verifier must
@@ -61,36 +61,17 @@ SP1 and `GET /v4/prover/status?proof_type=risc0` reports clean (if that request
 fails, the finalization check alone decides). Set a distance only when the
 configured Raiko host serves `risc0` proofs.
 
-`--prover.sp1ProofPercentage X` proves the first `X` of every 100 proposals
-(`proposalID % 100 < X`) with SP1 and the rest through the RISC0 flow above. At
-distance `0` it does not change which proof type is used (every proposal is
-SP1), but it is still validated against `--prover.zkvm.batchSize` at startup:
-for `0 < X < 100`, both `X` and `100 - X` must be multiples of
-`--prover.zkvm.batchSize`.
-
-`--prover.forceSP1Proof` always requests SP1, ignoring the distance and the SP1
-share, unless `--prover.forceSGXProof` is set.
-
-| Flag                                     | Environment variable                       | Default |
-| ---------------------------------------- | ------------------------------------------ | ------- |
-| `--prover.maxRisc0ProofProposalDistance` | `PROVER_MAX_RISC0_PROOF_PROPOSAL_DISTANCE` | `0`     |
-| `--prover.sp1ProofPercentage`            | `PROVER_SP1_PROOF_PERCENTAGE`              | `0`     |
-| `--prover.forceSP1Proof`                 | `PROVER_FORCE_SP1_PROOF`                   | `false` |
+`--prover.sp1ProofPercentage` proves a fixed share of the proposals with SP1, and
+`--prover.forceSP1Proof` requests SP1 for all of them, unless `--prover.forceSGXProof`
+is set. `bin/taiko-client prover --help` lists their rules, environment variables and
+defaults.
 
 ### SGX_RETH companion proofs
 
-After the Shasta fork, enable `--prover.sgxRethCompanionProof` when the prover
+Enable `--prover.sgxRethCompanionProof` when the prover
 should pair each RISC0 or SP1 proof with SGX_RETH instead of SGX_GETH. The flag
 defaults to `false`, preserving the SGX_GETH companion, and keeps the existing
 RISC0/SP1 selection and fallback behavior.
-
-Add `--prover.sgxRethCompanionProof` to your existing prover command, keeping all
-required connection, contract, and signing options. Alternatively, enable it in
-the prover's environment:
-
-```sh
-export PROVER_SGX_RETH_COMPANION_PROOF=true
-```
 
 Before enabling this mode, ensure that the configured Raiko host serves `sgx`
 (SGX_RETH) proofs, including aggregation, and that its SGX signer has a valid
@@ -113,13 +94,12 @@ Beacon nodes also prune blobs after 4096 epochs (about 18 days), so syncing olde
 
 ## Testing
 
-Ensure you have Docker running, and pnpm installed.
+Install Docker, pnpm, Foundry (`cast` and `forge`) and `jq`, and make sure Docker is running.
 
 Then, run the integration tests:
 
-1. Start Docker locally
-2. Perform a `pnpm install` in `taiko-mono/packages/protocol`
-3. Execute:
+1. Perform a `pnpm install` in `taiko-mono/packages/protocol`
+2. Execute:
 
 ```sh
 make test

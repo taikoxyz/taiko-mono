@@ -1,7 +1,6 @@
 package proposer
 
 import (
-	"crypto/ecdsa"
 	"fmt"
 	"time"
 
@@ -14,13 +13,10 @@ import (
 	pkgFlags "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/flags"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/jwt"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
-// Config contains all configurations to initialize a Taiko proposer.
 type Config struct {
 	*rpc.ClientConfig
-	L1ProposerPrivKey       *ecdsa.PrivateKey
 	L2SuggestedFeeRecipient common.Address
 	ProposeInterval         time.Duration
 	MinTip                  uint64
@@ -32,8 +28,6 @@ type Config struct {
 	PrivateTxmgrConfigs     *txmgr.CLIConfig
 }
 
-// NewConfigFromCliContext initializes a Config instance from
-// command line flags.
 func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	jwtSecret, err := jwt.ParseSecretFromFile(c.String(flags.JWTSecret.Name))
 	if err != nil {
@@ -50,7 +44,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, fmt.Errorf("invalid L2 suggested fee recipient address: %s", l2SuggestedFeeRecipient)
 	}
 
-	minTip, err := utils.GWeiToWei(c.Float64(flags.MinTip.Name))
+	minTip, err := eth.GweiToWei(c.Float64(flags.MinTip.Name))
 	if err != nil {
 		return nil, err
 	}
@@ -63,8 +57,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		)
 	}
 
-	// Enforce WS endpoints after the format validations above, so existing
-	// error-precedence assertions in tests stay intact.
 	if err := flags.CheckWSEndpointsRequired(c, "proposer"); err != nil {
 		return nil, err
 	}
@@ -79,7 +71,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			JwtSecret:          string(jwtSecret),
 			Timeout:            c.Duration(flags.RPCTimeout.Name),
 		},
-		L1ProposerPrivKey:       l1ProposerPrivKey,
 		L2SuggestedFeeRecipient: common.HexToAddress(l2SuggestedFeeRecipient),
 		ProposeInterval:         c.Duration(flags.ProposeInterval.Name),
 		MinTip:                  minTip.Uint64(),

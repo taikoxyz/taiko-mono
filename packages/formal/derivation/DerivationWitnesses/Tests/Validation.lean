@@ -64,7 +64,7 @@ example : (fields (inherit { hoodi with shastaForkTime := 1500 } (ctx 2000 0)
   { number := 10, timestamp := 1000, gasLimit := 30_000_000, anchorBlockNumber := 900 } 1000
   [blk 0 0 0, blk 0 0 0]) == [(1500, 900, 29_000_000), (1501, 900, 29_000_000)]) = true := by decide
 
--- The default block on a genesis parent (Go `TestManifestVectorsInheritedMetadata`).
+-- The default block on a genesis parent (boundary vector `genesis_parent` in Go and Rust).
 example : (
   let b := defaultBlock devnet (ctx 101 0)
     { number := 0, timestamp := 100, gasLimit := 10_000_000, anchorBlockNumber := 4 }

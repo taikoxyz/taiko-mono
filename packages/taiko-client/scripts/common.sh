@@ -19,29 +19,11 @@ print_error() {
   echo -e "${RED}$msg${NC}"
 }
 
-check_env() {
-  local name="$1"
-  local value="${!name}"
-
-  if [ -z "$value" ]; then
-    print_error "$name not set in env"
-    exit 1
-  fi
-}
-
 check_command() {
   if ! command -v "$1" &> /dev/null; then
     print_error "$1 could not be found"
     exit 1
   fi
-}
-
-compose_down() {
-  local services=("$@")
-  echo
-  echo "stopping services..."
-  docker_compose down -v "${services[@]}"
-  echo "done"
 }
 
 compose_up() {

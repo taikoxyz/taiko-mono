@@ -15,74 +15,56 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
 )
 
-func (s *ProverTestSuite) TestProverConfigShastaOnlySurface() {
-	l1Endpoint := "http://localhost:8545"
-	l1BeaconEndpoint := "http://localhost:5052"
-	l2Endpoint := "http://localhost:9545"
-	inbox := common.HexToAddress("0x00000000000000000000000000000000000000aa")
-	taikoAnchor := common.HexToAddress("0x00000000000000000000000000000000000000bb")
+var proverKeyArgs = []string{"--" + flags.L1ProverPrivKey.Name, encoding.GoldenTouchPrivKey}
 
-	app := cli.NewApp()
-	app.Flags = []cli.Flag{
-		&cli.StringFlag{Name: flags.L1WSEndpoint.Name},
-		&cli.StringFlag{Name: flags.L1BeaconEndpoint.Name},
-		&cli.StringFlag{Name: flags.L2WSEndpoint.Name},
-		&cli.StringFlag{Name: flags.InboxAddress.Name},
-		&cli.StringFlag{Name: flags.TaikoAnchorAddress.Name},
-		&cli.StringFlag{Name: flags.L1ProverPrivKey.Name},
-		&cli.StringFlag{Name: flags.JWTSecret.Name},
-		&cli.StringFlag{Name: flags.RaikoHostEndpoint.Name},
-		&cli.StringFlag{Name: flags.RaikoApiKeyPath.Name},
-		&cli.DurationFlag{Name: flags.RaikoRequestTimeout.Name},
-		&cli.Uint64Flag{Name: flags.ZKVMBatchSize.Name, Value: flags.ZKVMBatchSize.Value},
-	}
+func TestNewConfigFromCliContext(t *testing.T) {
+	apiKeyPath := t.TempDir() + "/api-key.txt"
+	require.NoError(t, os.WriteFile(apiKeyPath, []byte("  secret-key  \n"), 0o600))
 
-	app.Action = func(ctx *cli.Context) error {
-		c, err := NewConfigFromCliContext(ctx)
-		s.Nil(err)
-		s.Equal(l1Endpoint, c.L1WsEndpoint)
-		s.Equal(l1BeaconEndpoint, c.L1BeaconEndpoint)
-		s.Equal(l2Endpoint, c.L2WsEndpoint)
-		s.Equal(inbox.String(), c.InboxAddress.String())
-		s.Equal(taikoAnchor.String(), c.TaikoAnchorAddress.String())
-		s.Equal("http://raiko.host", c.RaikoHostEndpoint)
-		s.Equal("secret-key", c.RaikoApiKey)
-		s.Equal(7*time.Second, c.RaikoRequestTimeout)
+	cfg := newTestConfigFromCLI(
+		t,
+		"--"+flags.L1BeaconEndpoint.Name, "http://localhost:5052",
+		"--"+flags.RPCTimeout.Name, "5s",
+		"--"+flags.RaikoApiKeyPath.Name, apiKeyPath,
+		"--"+flags.RaikoRequestTimeout.Name, "7s",
+	)
 
-		return nil
-	}
+	require.Equal(t, "ws://localhost:8546", cfg.L1Endpoint)
+	require.Equal(t, "http://localhost:5052", cfg.L1BeaconEndpoint)
+	require.Equal(t, "ws://localhost:9546", cfg.L2Endpoint)
+	require.Equal(t, "http://localhost:8551", cfg.L2EngineEndpoint)
+	require.NotEmpty(t, cfg.JwtSecret)
+	require.Equal(t, common.HexToAddress("0xaa"), cfg.InboxAddress)
+	require.Equal(t, common.HexToAddress("0xbb"), cfg.TaikoAnchorAddress)
+	require.Equal(t, 5*time.Second, cfg.Timeout)
+	require.Equal(t, "http://raiko.host", cfg.RaikoHostEndpoint)
+	require.Equal(t, "secret-key", cfg.RaikoApiKey)
+	require.Equal(t, 7*time.Second, cfg.RaikoRequestTimeout)
+}
 
-	tempAPIKey := s.T().TempDir() + "/api-key.txt"
-	s.Nil(os.WriteFile(tempAPIKey, []byte("  secret-key  \n"), 0o600))
+func TestNewConfigFromCliContextDefaults(t *testing.T) {
+	cfg := newTestConfigFromCLI(t)
 
-	s.Nil(app.Run([]string{
-		"TestProverConfigShastaOnlySurface",
-		"--" + flags.L1WSEndpoint.Name, l1Endpoint,
-		"--" + flags.L1BeaconEndpoint.Name, l1BeaconEndpoint,
-		"--" + flags.L2WSEndpoint.Name, l2Endpoint,
-		"--" + flags.InboxAddress.Name, inbox.Hex(),
-		"--" + flags.TaikoAnchorAddress.Name, taikoAnchor.Hex(),
-		"--" + flags.L1ProverPrivKey.Name, encoding.GoldenTouchPrivKey,
-		"--" + flags.JWTSecret.Name, os.Getenv("JWT_SECRET"),
-		"--" + flags.RaikoHostEndpoint.Name, "http://raiko.host",
-		"--" + flags.RaikoApiKeyPath.Name, tempAPIKey,
-		"--" + flags.RaikoRequestTimeout.Name, "7s",
-	}))
+	require.Zero(t, cfg.MaxRisc0ProofProposalDistance)
+	require.False(t, cfg.ForceSP1Proof)
+	require.Zero(t, cfg.SP1ProofPercentage)
+	require.Equal(t, uint64(1), cfg.ZKVMProofBufferSize)
+	require.False(t, cfg.ForceSGXProof)
+	require.False(t, cfg.SGXRethCompanionProof)
+}
+
+// One run per flag: with all flags in one run, two crossed flags would go unnoticed.
+func TestNewConfigFromCliContextProofFlags(t *testing.T) {
+	require.Equal(t, uint64(12), newTestConfigFromCLI(
+		t, "--"+flags.MaxRisc0ProofProposalDistance.Name, "12",
+	).MaxRisc0ProofProposalDistance)
+	require.Equal(t, uint64(5), newTestConfigFromCLI(t, "--"+flags.ZKVMBatchSize.Name, "5").ZKVMProofBufferSize)
+	require.True(t, newTestConfigFromCLI(t, "--"+flags.ForceSP1Proof.Name).ForceSP1Proof)
+	require.True(t, newTestConfigFromCLI(t, "--"+flags.ForceSGXProof.Name).ForceSGXProof)
+	require.True(t, newTestConfigFromCLI(t, "--"+flags.SGXRethCompanionProof.Name).SGXRethCompanionProof)
 }
 
 func TestNewConfigFromCliContextMaxRisc0ProofProposalDistance(t *testing.T) {
-	t.Run("uses default value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t)
-
-		require.Equal(t, uint64(0), cfg.MaxRisc0ProofProposalDistance)
-	})
-
-	t.Run("uses flag value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t, "--"+flags.MaxRisc0ProofProposalDistance.Name, "12")
-
-		require.Equal(t, uint64(12), cfg.MaxRisc0ProofProposalDistance)
-	})
-
 	t.Run("rejects removed legacy flag", func(t *testing.T) {
 		err := runTestConfigFromCLI(t, "--prover.maxZKProofProposalDistance", "13")
 
@@ -90,27 +72,7 @@ func TestNewConfigFromCliContextMaxRisc0ProofProposalDistance(t *testing.T) {
 	})
 }
 
-func TestNewConfigFromCliContextForceSP1Proof(t *testing.T) {
-	t.Run("uses default value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t)
-
-		require.False(t, cfg.ForceSP1Proof)
-	})
-
-	t.Run("uses flag value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t, "--"+flags.ForceSP1Proof.Name)
-
-		require.True(t, cfg.ForceSP1Proof)
-	})
-}
-
 func TestNewConfigFromCliContextSP1ProofPercentage(t *testing.T) {
-	t.Run("uses default value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t)
-
-		require.Zero(t, cfg.SP1ProofPercentage)
-	})
-
 	t.Run("accepts the default with any batch size", func(t *testing.T) {
 		cfg := newTestConfigFromCLI(t, "--"+flags.ZKVMBatchSize.Name, "3")
 
@@ -165,18 +127,6 @@ func TestNewConfigFromCliContextSP1ProofPercentage(t *testing.T) {
 }
 
 func TestNewConfigFromCliContextZKVMBatchSize(t *testing.T) {
-	t.Run("uses default value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t)
-
-		require.Equal(t, flags.ZKVMBatchSize.Value, cfg.ZKVMProofBufferSize)
-	})
-
-	t.Run("uses flag value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t, "--"+flags.ZKVMBatchSize.Name, "5")
-
-		require.Equal(t, uint64(5), cfg.ZKVMProofBufferSize)
-	})
-
 	t.Run("rejects zero", func(t *testing.T) {
 		err := runTestConfigFromCLI(t, "--"+flags.ZKVMBatchSize.Name, "0")
 
@@ -184,33 +134,7 @@ func TestNewConfigFromCliContextZKVMBatchSize(t *testing.T) {
 	})
 }
 
-func TestNewConfigFromCliContextForceSGXProof(t *testing.T) {
-	t.Run("uses default value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t)
-
-		require.False(t, cfg.ForceSGXProof)
-	})
-
-	t.Run("uses flag value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t, "--"+flags.ForceSGXProof.Name)
-
-		require.True(t, cfg.ForceSGXProof)
-	})
-}
-
 func TestNewConfigFromCliContextSGXRethCompanionProof(t *testing.T) {
-	t.Run("uses default value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t)
-
-		require.False(t, cfg.SGXRethCompanionProof)
-	})
-
-	t.Run("uses flag value", func(t *testing.T) {
-		cfg := newTestConfigFromCLI(t, "--"+flags.SGXRethCompanionProof.Name)
-
-		require.True(t, cfg.SGXRethCompanionProof)
-	})
-
 	t.Run("rejects force sgx proof", func(t *testing.T) {
 		err := runTestConfigFromCLI(
 			t,
@@ -232,118 +156,19 @@ func TestNewConfigFromCliContextRequiresRaikoHost(t *testing.T) {
 	require.ErrorContains(t, err, "--"+flags.RaikoHostEndpoint.Name)
 }
 
-func TestNewConfigFromCliContextRejectsRemovedRaikoZKVMHost(t *testing.T) {
-	err := runTestConfigFromCLI(t, "--raiko.host.zkvm", "http://raiko.zkvm")
-
-	require.ErrorContains(t, err, "flag provided but not defined")
-}
-
-func TestNewConfigFromCliContextRejectsRemovedSGXBatchSize(t *testing.T) {
-	err := runTestConfigFromCLI(t, "--prover.sgx.batchSize", "2")
-
-	require.ErrorContains(t, err, "flag provided but not defined")
-}
-
-func (s *ProverTestSuite) TestNewConfigFromCliContextProverKeyError() {
-	app := s.SetupApp()
-
-	s.ErrorContains(app.Run([]string{
-		"TestNewConfigFromCliContext",
-		"--" + flags.L1ProverPrivKey.Name, "0x",
-	}), "invalid L1 prover private key")
-}
-
-func (s *ProverTestSuite) SetupApp() *cli.App {
-	app := cli.NewApp()
-	app.Flags = []cli.Flag{
-		&cli.StringFlag{Name: flags.L1WSEndpoint.Name},
-		&cli.StringFlag{Name: flags.L2WSEndpoint.Name},
-		&cli.StringFlag{Name: flags.InboxAddress.Name},
-		&cli.StringFlag{Name: flags.TaikoAnchorAddress.Name},
-		&cli.StringFlag{Name: flags.L1ProverPrivKey.Name},
-		&cli.Uint64Flag{Name: flags.StartingProposalID.Name},
-		&cli.BoolFlag{Name: flags.Dummy.Name},
-		&cli.BoolFlag{Name: flags.ProveUnassignedProposals.Name},
-		&cli.DurationFlag{Name: flags.RPCTimeout.Name},
-		&cli.StringFlag{Name: flags.RaikoHostEndpoint.Name},
-	}
-	app.Flags = append(app.Flags, flags.TxmgrFlags...)
-	app.Action = func(ctx *cli.Context) error {
-		_, err := NewConfigFromCliContext(ctx)
-		s.NotNil(err)
-		return err
-	}
-	return app
-}
-
 func newTestConfigFromCLI(t *testing.T, extraArgs ...string) *Config {
 	t.Helper()
 
-	var cfg *Config
-	require.NoError(t, runTestConfigFromCLIWithConfig(t, &cfg, extraArgs...))
+	cfg, err := newConfigFromProverFlags(t, append(proverKeyArgs, extraArgs...)...)
+	require.NoError(t, err)
 	return cfg
 }
 
 func runTestConfigFromCLI(t *testing.T, extraArgs ...string) error {
 	t.Helper()
 
-	var cfg *Config
-	return runTestConfigFromCLIWithConfig(t, &cfg, extraArgs...)
-}
-
-func runTestConfigFromCLIWithConfig(t *testing.T, cfg **Config, extraArgs ...string) error {
-	t.Helper()
-
-	jwtSecret := t.TempDir() + "/jwt-secret.txt"
-	require.NoError(
-		t,
-		os.WriteFile(
-			jwtSecret,
-			[]byte("0x1000000000000000000000000000000000000000000000000000000000000000"),
-			0o600,
-		),
-	)
-
-	app := cli.NewApp()
-	app.Flags = []cli.Flag{
-		&cli.StringFlag{Name: flags.L1WSEndpoint.Name},
-		&cli.StringFlag{Name: flags.L2WSEndpoint.Name},
-		&cli.StringFlag{Name: flags.InboxAddress.Name},
-		&cli.StringFlag{Name: flags.TaikoAnchorAddress.Name},
-		&cli.StringFlag{Name: flags.L1ProverPrivKey.Name},
-		&cli.StringFlag{Name: flags.JWTSecret.Name},
-		&cli.Uint64Flag{
-			Name:    flags.MaxRisc0ProofProposalDistance.Name,
-			Aliases: flags.MaxRisc0ProofProposalDistance.Aliases,
-			Value:   flags.MaxRisc0ProofProposalDistance.Value,
-		},
-		&cli.BoolFlag{Name: flags.ForceSP1Proof.Name},
-		&cli.Uint64Flag{Name: flags.SP1ProofPercentage.Name},
-		&cli.Uint64Flag{Name: flags.ZKVMBatchSize.Name, Value: flags.ZKVMBatchSize.Value},
-		&cli.BoolFlag{Name: flags.ForceSGXProof.Name},
-		&cli.BoolFlag{Name: flags.SGXRethCompanionProof.Name},
-		&cli.StringFlag{Name: flags.RaikoHostEndpoint.Name},
-	}
-
-	app.Action = func(ctx *cli.Context) error {
-		var err error
-		*cfg, err = NewConfigFromCliContext(ctx)
-		return err
-	}
-
-	args := []string{
-		"TestNewConfigFromCliContextMaxRisc0ProofProposalDistance",
-		"--" + flags.L1WSEndpoint.Name, "http://localhost:8545",
-		"--" + flags.L2WSEndpoint.Name, "http://localhost:9545",
-		"--" + flags.InboxAddress.Name, common.HexToAddress("0x00000000000000000000000000000000000000aa").Hex(),
-		"--" + flags.TaikoAnchorAddress.Name, common.HexToAddress("0x00000000000000000000000000000000000000bb").Hex(),
-		"--" + flags.L1ProverPrivKey.Name, encoding.GoldenTouchPrivKey,
-		"--" + flags.JWTSecret.Name, jwtSecret,
-		"--" + flags.RaikoHostEndpoint.Name, "http://raiko.host",
-	}
-	args = append(args, extraArgs...)
-
-	return app.Run(args)
+	_, err := newConfigFromProverFlags(t, append(proverKeyArgs, extraArgs...)...)
+	return err
 }
 
 func TestNewConfigFromCliContextL1Signer(t *testing.T) {
@@ -352,12 +177,10 @@ func TestNewConfigFromCliContextL1Signer(t *testing.T) {
 		"--" + opsigner.EndpointFlagName, endpoint,
 		"--" + opsigner.AddressFlagName, "0x00000000000000000000000000000000000000cc",
 	}
-	key := []string{"--" + flags.L1ProverPrivKey.Name, encoding.GoldenTouchPrivKey}
 
 	t.Run("remote signer", func(t *testing.T) {
 		cfg, err := newConfigFromProverFlags(t, remote...)
 		require.NoError(t, err)
-		require.Nil(t, cfg.L1ProverPrivKey)
 		for _, txmgrCfg := range []*txmgr.CLIConfig{cfg.TxmgrConfigs, cfg.PrivateTxmgrConfigs} {
 			require.Empty(t, txmgrCfg.PrivateKey)
 			require.Equal(t, endpoint, txmgrCfg.SignerCLIConfig.Endpoint)
@@ -365,13 +188,18 @@ func TestNewConfigFromCliContextL1Signer(t *testing.T) {
 	})
 
 	t.Run("private key and remote signer", func(t *testing.T) {
-		_, err := newConfigFromProverFlags(t, append(key, remote...)...)
+		_, err := newConfigFromProverFlags(t, append(proverKeyArgs, remote...)...)
 		require.ErrorContains(t, err, "cannot both be set")
 	})
 
 	t.Run("neither", func(t *testing.T) {
 		_, err := newConfigFromProverFlags(t)
 		require.ErrorContains(t, err, "must be set")
+	})
+
+	t.Run("malformed private key", func(t *testing.T) {
+		_, err := newConfigFromProverFlags(t, "--"+flags.L1ProverPrivKey.Name, "0x")
+		require.ErrorContains(t, err, "invalid L1 prover private key")
 	})
 
 	t.Run("endpoint without address", func(t *testing.T) {

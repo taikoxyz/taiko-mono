@@ -20,36 +20,12 @@ const (
 	unixTimestampThreshold int64 = 1_000_000_000
 )
 
-// RateLimitedTransport wraps an http.RoundTripper to handle HTTP 429 responses
+// RateLimitedTransport sends requests through http.DefaultTransport and handles HTTP 429 responses
 // with exponential backoff and respect for x-ratelimit-reset headers.
 type RateLimitedTransport struct {
-	Base       http.RoundTripper
 	MaxRetries int
 }
 
-// NewRateLimitedTransport creates a new RateLimitedTransport that wraps the given base transport.
-func NewRateLimitedTransport(base http.RoundTripper, maxRetries uint64) *RateLimitedTransport {
-	return &RateLimitedTransport{
-		Base:       base,
-		MaxRetries: int(maxRetries),
-	}
-}
-
-func (t *RateLimitedTransport) base() http.RoundTripper {
-	if t.Base != nil {
-		return t.Base
-	}
-	return http.DefaultTransport
-}
-
-func (t *RateLimitedTransport) maxRetries() int {
-	if t.MaxRetries > 0 {
-		return t.MaxRetries
-	}
-	return RateLimitMaxRetries
-}
-
-// RoundTrip implements http.RoundTripper with rate limit handling.
 func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// If request has body but no way to reset it, don't retry
 	canRetry := req.Body == nil || req.GetBody != nil
@@ -59,8 +35,7 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 	bo.MaxInterval = MaxRateLimitBackoff
 	bo.Reset()
 
-	for attempt := 0; attempt < t.maxRetries(); attempt++ {
-		// Reset body for retries
+	for attempt := 0; attempt < t.MaxRetries; attempt++ {
 		if attempt > 0 && req.GetBody != nil {
 			body, err := req.GetBody()
 			if err != nil {
@@ -69,7 +44,7 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 			req.Body = body
 		}
 
-		resp, err := t.base().RoundTrip(req)
+		resp, err := http.DefaultTransport.RoundTrip(req)
 		if err != nil {
 			return nil, err
 		}
@@ -91,7 +66,7 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 		resp.Body.Close()
 
 		// No more attempts left — skip the pointless wait and return immediately.
-		if attempt+1 >= t.maxRetries() {
+		if attempt+1 >= t.MaxRetries {
 			break
 		}
 
@@ -102,8 +77,8 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 		}
 	}
 
-	log.Error("Rate limit retries exhausted", "url", req.URL, "attempts", t.maxRetries())
-	return nil, &RateLimitError{URL: req.URL.String(), Attempts: t.maxRetries()}
+	log.Error("Rate limit retries exhausted", "url", req.URL, "attempts", t.MaxRetries)
+	return nil, fmt.Errorf("rate limit retries exhausted after %d attempts: %s", t.MaxRetries, req.URL)
 }
 
 func (t *RateLimitedTransport) getWaitDuration(resp *http.Response, bo *backoff.ExponentialBackOff) time.Duration {
@@ -132,22 +107,7 @@ func parseRateLimitReset(resp *http.Response) time.Duration {
 
 	// Two possible response values: seconds-until-reset or unix timestamp (> year 2001)
 	if val > unixTimestampThreshold {
-		wait := time.Until(time.Unix(val, 0))
-		if wait > 0 {
-			return wait
-		}
-		return 0
+		return time.Until(time.Unix(val, 0))
 	}
 	return time.Duration(val) * time.Second
-}
-
-// RateLimitError indicates retry exhaustion due to rate limiting.
-type RateLimitError struct {
-	URL      string
-	Attempts int
-}
-
-// Error implements the error interface.
-func (e *RateLimitError) Error() string {
-	return fmt.Sprintf("rate limit retries exhausted after %d attempts: %s", e.Attempts, e.URL)
 }

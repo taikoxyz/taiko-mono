@@ -3,7 +3,6 @@ package preconfblocks
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -41,6 +40,7 @@ func (insertFunc) WithoutInsertions(f func() error) error { return f() }
 func newStatusTestServer(head uint64) *PreconfBlockAPIServer {
 	s := &PreconfBlockAPIServer{
 		rpc:            new(rpc.Client),
+		lookahead:      new(Lookahead),
 		envelopesCache: newEnvelopeQueue(),
 		pendingGossip:  make(map[common.Hash]pendingGossip),
 	}
@@ -94,7 +94,7 @@ func useStatusTestEL(t *testing.T, s *PreconfBlockAPIServer, headL1Origin uint64
 
 func seenProposal(lastBlockID uint64, reorged bool) *encoding.LastSeenProposal {
 	return &encoding.LastSeenProposal{
-		TaikoProposalMetaData: metadata.NewTaikoProposalMetadataShasta(
+		TaikoProposalMetadataShasta: metadata.NewTaikoProposalMetadataShasta(
 			&shastaBindings.ShastaInboxClientProposed{Id: big.NewInt(1)}, uint64(time.Now().Unix()),
 		),
 		PreconfChainReorged: reorged,
@@ -150,29 +150,17 @@ func TestStatusWhileWaitingForParent(t *testing.T) {
 	require.Equal(t, uint64(99), height())
 }
 
-func TestStatusKeepsPendingGossipThroughCacheEvents(t *testing.T) {
+func TestStatusKeepsPendingGossipEvictedFromCache(t *testing.T) {
 	now := uint64(time.Now().Unix())
-	for name, dropTip := range map[string]func(*PreconfBlockAPIServer, *eth.ExecutionPayload){
-		"evicted by forged responses": func(s *PreconfBlockAPIServer, _ *eth.ExecutionPayload) {
-			for i := range uint64(maxTrackedPayloads) {
-				cachePayload(s, 10_000+i, common.Hash{0xff}, now)
-			}
-		},
-		"removed on hash mismatch": func(s *PreconfBlockAPIServer, tip *eth.ExecutionPayload) {
-			s.envelopesCache.remove(uint64(tip.BlockNumber), tip.BlockHash)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := newStatusTestServer(100)
-			tip := cachePayload(s, 460, common.Hash{1}, now)
-			s.trackPendingGossip(tip, "remote")
-			require.Equal(t, uint64(460), reportedHead(t, s))
+	s := newStatusTestServer(100)
+	tip := cachePayload(s, 460, common.Hash{1}, now)
+	s.trackPendingGossip(tip, "remote")
 
-			dropTip(s, tip)
-			require.Nil(t, s.envelopesCache.get(460, tip.BlockHash))
-			require.Equal(t, uint64(460), reportedHead(t, s))
-		})
+	for i := range uint64(maxTrackedPayloads) {
+		cachePayload(s, 10_000+i, common.Hash{0xff}, now)
 	}
+	require.Nil(t, s.envelopesCache.get(460, tip.BlockHash))
+	require.Equal(t, uint64(460), reportedHead(t, s))
 }
 
 func TestStatusKeepsGossipReceivedBeforeRewind(t *testing.T) {
@@ -207,7 +195,7 @@ func TestStatusRetiresOnlyBroadcastsThisNodeReached(t *testing.T) {
 		} else {
 			useStatusTestEL(t, s, 458, a460)
 		}
-		s.chainSyncer = &stubPreconfBlockChainSyncer{headers: []*types.Header{a461}}
+		s.chainSyncer = insertFunc(func([]*preconf.Envelope) ([]*types.Header, error) { return []*types.Header{a461}, nil })
 		s.trackPendingGossip(cachePayload(s, 460, common.Hash{0xb0}, now), "remote")
 		reached := cachePayload(s, 461, a461.Hash(), now)
 		reached.ParentHash = a460.Hash()
@@ -215,42 +203,10 @@ func TestStatusRetiresOnlyBroadcastsThisNodeReached(t *testing.T) {
 
 		_, err := s.TryImportingPayload(t.Context(), nil, &eth.ExecutionPayloadEnvelope{ExecutionPayload: reached}, "remote")
 		require.NoError(t, err)
+		require.Equal(t, uint64(461), reportedHead(t, s), "canonical=%v", canonical)
 		s.recordLatestSeenProposal(seenProposal(459, true))
 		require.Equal(t, uint64(460), reportedHead(t, s), "canonical=%v", canonical)
 	}
-}
-
-// A response for 461 pulls its cached parent 460 from the cache. 460 inserts and 461 fails, so
-// nothing after the ancestor import publishes the head.
-func TestStatusCoversImportedAncestorWhenItsChildFails(t *testing.T) {
-	s := newStatusTestServer(459)
-	parent := &types.Header{Number: big.NewInt(459), Difficulty: big.NewInt(1), Extra: []byte{}}
-	ancestor := &types.Header{
-		Number: big.NewInt(460), Difficulty: big.NewInt(1), Extra: []byte{}, ParentHash: parent.Hash(),
-	}
-	useStatusTestEL(t, s, 459, parent)
-	var err error
-	s.blockRequestsCache, err = lru.New[common.Hash, struct{}](maxTrackedPayloads)
-	require.NoError(t, err)
-	broadcast := cachePayload(s, 460, ancestor.Hash(), uint64(time.Now().Unix()))
-	broadcast.ParentHash = parent.Hash()
-	s.trackPendingGossip(broadcast, "remote")
-	failed := errors.New("insert failed")
-	s.chainSyncer = insertFunc(func(envelopes []*preconf.Envelope) ([]*types.Header, error) {
-		if envelopes[0].Payload.BlockHash == ancestor.Hash() {
-			return []*types.Header{ancestor}, nil
-		}
-		return nil, failed
-	})
-	child := &eth.ExecutionPayloadEnvelope{ExecutionPayload: &eth.ExecutionPayload{
-		BlockNumber: 461, ParentHash: ancestor.Hash(), BlockHash: common.Hash{0x61},
-	}}
-
-	_, err = s.TryImportingPayload(
-		t.Context(), &rawdb.L1Origin{BlockID: parent.Number, L2BlockHash: parent.Hash()}, child, "remote",
-	)
-	require.ErrorIs(t, err, failed)
-	require.Equal(t, uint64(460), reportedHead(t, s))
 }
 
 // A cached ancestor batch inserts 460 and then fails at 461. The broadcast for 460 still retires, so

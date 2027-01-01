@@ -1,14 +1,15 @@
 package producer
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math/big"
+	"net/http"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/log"
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
@@ -21,7 +22,6 @@ type RaikoCheckpoint struct {
 	StateRoot string   `json:"state_root"`
 }
 
-// RaikoRequestProofBodyV4 represents the JSON body for requesting a v4 proposal-side proof task.
 type RaikoRequestProofBodyV4 struct {
 	ProofType ProofType          `json:"proof_type"`
 	Aggregate bool               `json:"aggregate"`
@@ -29,7 +29,6 @@ type RaikoRequestProofBodyV4 struct {
 	Prover    string             `json:"prover,omitempty"`
 }
 
-// RaikoProposalV4 represents one proposal carried by a v4 proof request.
 type RaikoProposalV4 struct {
 	ProposalID             *big.Int         `json:"proposal_id"`
 	Checkpoint             *RaikoCheckpoint `json:"checkpoint,omitempty"`
@@ -39,32 +38,24 @@ type RaikoProposalV4 struct {
 	LastAnchorBlockNumber  *big.Int         `json:"last_anchor_block_number"`
 }
 
-// ComposeProofProducer generates a compose proof for the given block.
+// ComposeProofProducer requests the primary and the companion proof of a proposal from Raiko.
 type ComposeProofProducer struct {
-	// VerifierIDs are used for proof requests.
+	// VerifierIDs maps a proof type to its verifier ID in the on-chain ComposeVerifier.
 	VerifierIDs         map[ProofType]uint8
 	RaikoHostEndpoint   string
 	RaikoRequestTimeout time.Duration
-	ApiKey              string // ApiKey provided by Raiko
+	ApiKey              string
 	Dummy               bool
-	DummyProofProducer
 }
 
-// RequestProof implements the ProofProducer interface.
 func (s *ComposeProofProducer) RequestProof(
 	ctx context.Context,
-	opts ProofRequestOptions,
+	opts *ProposalProofRequestOptions,
 	proposalID *big.Int,
-	meta metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	requestAt time.Time,
 ) (*ProofResponse, error) {
-	requestProofType := opts.GetProofType()
-	if requestProofType == "" {
-		return nil, fmt.Errorf("primary proof type is required")
-	}
-	if opts.GetCompanionProofType() == "" {
-		return nil, fmt.Errorf("companion proof type is required")
-	}
+	requestProofType := opts.ProofType
 
 	log.Info(
 		"Request proof from raiko-host service",
@@ -75,91 +66,58 @@ func (s *ComposeProofProducer) RequestProof(
 	)
 
 	var (
-		proof          []byte
-		proofType      ProofType
+		optsList       = []*ProposalProofRequestOptions{opts}
+		metas          = []*metadata.TaikoProposalMetadataShasta{meta}
 		g              = new(errgroup.Group)
 		rethProofError error
 	)
 
+	// The bytes submitted on-chain come from the aggregation, only the generation status matters here.
 	g.Go(func() error {
 		if s.Dummy {
-			proofType = requestProofType
-			if resp, err := s.DummyProofProducer.RequestProof(ctx, opts, proposalID, meta, requestAt); err != nil {
-				return err
-			} else {
-				proof = resp.Proof
-			}
-		} else {
-			if resp, err := s.requestBatchProof(
-				ctx,
-				[]ProofRequestOptions{opts},
-				[]metadata.TaikoProposalMetaData{meta},
-				false,
-				requestProofType,
-				requestAt,
-				opts.IsRethProofGenerated(),
-			); err != nil {
-				rethProofError = err
-				return err
-			} else {
-				proofType = resp.ProofType
-				// Note: we mark `RethProofGenerated` with true to record if it is first time generated.
-				opts.ProposalOptions().RethProofGenerated = true
-				// Note: Since the single sp1 proof from raiko is null, we need to ignore the case.
-				if ProofTypeZKSP1 != proofType {
-					if proof, err = decodeRaikoProof(resp.Data.Proof); err != nil {
-						return err
-					}
-				}
-			}
+			return nil
 		}
-		return nil
-	})
-
-	g.Go(func() error {
-		if err := s.requestCompanionProof(ctx, opts, meta, requestAt); err != nil {
+		resp, err := s.requestBatchProof(
+			ctx, optsList, metas, false, requestProofType, requestAt, opts.RethProofGenerated,
+		)
+		if err != nil {
+			rethProofError = err
 			return err
 		}
+		// Note: we mark `RethProofGenerated` with true to record if it is first time generated.
+		opts.RethProofGenerated = true
+		// Note: Since the single sp1 proof from raiko is null, we need to ignore the case.
+		if ProofTypeZKSP1 != requestProofType {
+			_, err = decodeRaikoProof(resp.Data.Proof)
+		}
+		return err
+	})
+	g.Go(func() error {
+		if !s.Dummy {
+			if _, err := s.requestBatchProof(
+				ctx, optsList, metas, false, opts.CompanionProofType, requestAt, opts.CompanionProofGenerated,
+			); err != nil {
+				return err
+			}
+		}
 		// Note: we mark `CompanionProofGenerated` with true to record if it is the first time generated.
-		opts.ProposalOptions().CompanionProofGenerated = true
+		opts.CompanionProofGenerated = true
 		return nil
 	})
-
 	if err := g.Wait(); err != nil {
 		return nil, fmt.Errorf("failed to get batches proofs: %w and %w", err, rethProofError)
 	}
 
-	return &ProofResponse{
-		BatchID:   proposalID,
-		Meta:      meta,
-		Proof:     proof,
-		Opts:      opts,
-		ProofType: proofType,
-	}, nil
+	return &ProofResponse{BatchID: proposalID, Meta: meta, Opts: opts, ProofType: requestProofType}, nil
 }
 
-// Aggregate implements the ProofProducer interface to aggregate a batch of proofs.
 func (s *ComposeProofProducer) Aggregate(
 	ctx context.Context,
 	items []*ProofResponse,
 	requestAt time.Time,
 ) (*BatchProofs, error) {
-	if len(items) == 0 {
-		return nil, ErrInvalidLength
-	}
 	proofType := items[0].ProofType
-	companionProofType := items[0].Opts.GetCompanionProofType()
-	if companionProofType == "" {
-		return nil, fmt.Errorf("companion proof type is required")
-	}
-	var (
-		verifierID uint8
-		verifier   common.Address
-		exist      bool
-	)
-	if verifierID, exist = s.VerifierIDs[proofType]; !exist {
-		return nil, fmt.Errorf("unknown proof type from raiko %s", proofType)
-	}
+	companionProofType := items[0].Opts.CompanionProofType
 
 	log.Info(
 		"Aggregate batch proofs from raiko-host service",
@@ -171,62 +129,50 @@ func (s *ComposeProofProducer) Aggregate(
 	)
 	var (
 		companionBatchProof []byte
-		companionVerifierID uint8
 		batchProofs         []byte
 		batchIDs            = make([]*big.Int, 0, len(items))
-		opts                = make([]ProofRequestOptions, 0, len(items))
-		metas               = make([]metadata.TaikoProposalMetaData, 0, len(items))
+		opts                = make([]*ProposalProofRequestOptions, 0, len(items))
+		metas               = make([]*metadata.TaikoProposalMetadataShasta, 0, len(items))
 		g                   = new(errgroup.Group)
 	)
-	if companionVerifierID, exist = s.VerifierIDs[companionProofType]; !exist {
-		return nil, fmt.Errorf("no verifier ID for the %s companion proof", companionProofType)
-	}
 	for _, item := range items {
-		if item.Opts.GetCompanionProofType() != companionProofType {
-			return nil, fmt.Errorf(
-				"inconsistent companion proof type: expected %s, got %s",
-				companionProofType,
-				item.Opts.GetCompanionProofType(),
-			)
-		}
 		opts = append(opts, item.Opts)
 		metas = append(metas, item.Meta)
 		batchIDs = append(batchIDs, item.Meta.GetProposalID())
 	}
 	g.Go(func() error {
-		proof, err := s.aggregateCompanionProofs(ctx, opts, metas, items, companionProofType, requestAt)
-		if err != nil {
-			return err
+		if s.Dummy {
+			companionBatchProof = bytes.Repeat([]byte{0xbb}, 100)
+		} else {
+			resp, err := s.requestBatchProof(
+				ctx, opts, metas, true, companionProofType, requestAt, items[0].Opts.CompanionProofAggregationGenerated,
+			)
+			if err != nil {
+				return err
+			}
+			if companionBatchProof, err = decodeRaikoProof(resp.Data.Proof); err != nil {
+				return err
+			}
 		}
 		// Note: we mark `CompanionProofAggregationGenerated` in the first item with true.
-		items[0].Opts.ProposalOptions().CompanionProofAggregationGenerated = true
-		companionBatchProof = proof
+		items[0].Opts.CompanionProofAggregationGenerated = true
 		return nil
 	})
 	g.Go(func() error {
 		if s.Dummy {
-			resp, _ := s.DummyProofProducer.RequestBatchProofs(items, proofType)
-			batchProofs = resp.BatchProof
-		} else {
-			if resp, err := s.requestBatchProof(
-				ctx,
-				opts,
-				metas,
-				true,
-				proofType,
-				requestAt,
-				items[0].Opts.IsRethProofAggregationGenerated(),
-			); err != nil {
-				return err
-			} else {
-				// Note: we mark `RethProofAggregationGenerated` in the first item with true.
-				items[0].Opts.ProposalOptions().RethProofAggregationGenerated = true
-				if batchProofs, err = decodeRaikoProof(resp.Data.Proof); err != nil {
-					return err
-				}
-			}
+			batchProofs = bytes.Repeat([]byte{0xbb}, 100)
+			return nil
 		}
-		return nil
+		resp, err := s.requestBatchProof(
+			ctx, opts, metas, true, proofType, requestAt, items[0].Opts.RethProofAggregationGenerated,
+		)
+		if err != nil {
+			return err
+		}
+		// Note: we mark `RethProofAggregationGenerated` in the first item with true.
+		items[0].Opts.RethProofAggregationGenerated = true
+		batchProofs, err = decodeRaikoProof(resp.Data.Proof)
+		return err
 	})
 	if err := g.Wait(); err != nil {
 		return nil, fmt.Errorf("failed to get batches proofs: %w", err)
@@ -237,71 +183,17 @@ func (s *ComposeProofProducer) Aggregate(
 		BatchProof:          batchProofs,
 		BatchIDs:            batchIDs,
 		ProofType:           proofType,
-		Verifier:            verifier,
-		VerifierID:          verifierID,
+		VerifierID:          s.VerifierIDs[proofType],
 		CompanionBatchProof: companionBatchProof,
-		CompanionVerifierID: companionVerifierID,
+		CompanionVerifierID: s.VerifierIDs[companionProofType],
 	}, nil
 }
 
-// requestCompanionProof requests the configured companion proof for the given proposal.
-// Only its generation status matters here: the bytes submitted on-chain come from aggregation.
-func (s *ComposeProofProducer) requestCompanionProof(
-	ctx context.Context,
-	opts ProofRequestOptions,
-	meta metadata.TaikoProposalMetaData,
-	requestAt time.Time,
-) error {
-	if s.Dummy {
-		return nil
-	}
-	if _, err := s.requestBatchProof(
-		ctx,
-		[]ProofRequestOptions{opts},
-		[]metadata.TaikoProposalMetaData{meta},
-		false,
-		opts.GetCompanionProofType(),
-		requestAt,
-		opts.ProposalOptions().CompanionProofGenerated,
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
-// aggregateCompanionProofs aggregates the configured companion proofs of the given items.
-func (s *ComposeProofProducer) aggregateCompanionProofs(
-	ctx context.Context,
-	opts []ProofRequestOptions,
-	metas []metadata.TaikoProposalMetaData,
-	items []*ProofResponse,
-	companionProofType ProofType,
-	requestAt time.Time,
-) ([]byte, error) {
-	if s.Dummy {
-		resp, _ := s.DummyProofProducer.RequestBatchProofs(items, companionProofType)
-		return resp.BatchProof, nil
-	}
-	resp, err := s.requestBatchProof(
-		ctx,
-		opts,
-		metas,
-		true,
-		companionProofType,
-		requestAt,
-		items[0].Opts.ProposalOptions().CompanionProofAggregationGenerated,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return decodeRaikoProof(resp.Data.Proof)
-}
-
-// requestBatchProof poll the proof aggregation service to get the aggregated proof.
+// requestBatchProof sends one single or aggregation proof request to Raiko and validates the response.
 func (s *ComposeProofProducer) requestBatchProof(
 	ctx context.Context,
-	opts []ProofRequestOptions,
-	metas []metadata.TaikoProposalMetaData,
+	opts []*ProposalProofRequestOptions,
+	metas []*metadata.TaikoProposalMetadataShasta,
 	isAggregation bool,
 	proofType ProofType,
 	requestAt time.Time,
@@ -309,99 +201,43 @@ func (s *ComposeProofProducer) requestBatchProof(
 ) (*RaikoRequestProofBodyResponse, error) {
 	ctx, cancel := rpc.CtxWithTimeoutOrDefault(ctx, s.RaikoRequestTimeout)
 	defer cancel()
-	output, start, end, err := requestRaikoProposalProofV4(
-		ctx,
-		s.RaikoHostEndpoint,
-		s.ApiKey,
-		opts,
-		metas,
-		isAggregation,
-		proofType,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return validateRaikoProofResponse(output, start, end, proofType, isAggregation, requestAt, alreadyGenerated)
-}
 
-func requestRaikoProposalProofV4(
-	ctx context.Context,
-	raikoHostEndpoint string,
-	apiKey string,
-	opts []ProofRequestOptions,
-	metas []metadata.TaikoProposalMetaData,
-	isAggregation bool,
-	proofType ProofType,
-) (*RaikoRequestProofBodyResponse, *big.Int, *big.Int, error) {
-	if len(opts) == 0 || len(opts) != len(metas) {
-		return nil, nil, nil, ErrInvalidLength
-	}
-	var (
-		output    *RaikoRequestProofBodyResponse
-		err       error
-		start     *big.Int
-		end       *big.Int
-		proposals = make([]*RaikoProposalV4, 0, len(opts))
-	)
-
-	if !isAggregation && len(opts) != 1 {
-		return nil, nil, nil, ErrInvalidLength
-	}
+	proposals := make([]*RaikoProposalV4, 0, len(opts))
 	for i, meta := range metas {
-		l2BlockNums := opts[i].ProposalOptions().L2BlockNums
-		if len(l2BlockNums) == 0 {
-			return nil, nil, nil, ErrInvalidLength
+		if opts[i].FirstBlockNumber.Cmp(opts[i].LastHeader.Number) > 0 {
+			return nil, ErrInvalidLength
 		}
 		proposals = append(proposals, &RaikoProposalV4{
-			ProposalID:             meta.GetProposalID(),
-			Checkpoint:             raikoCheckpointFromOptions(opts[i].ProposalOptions()),
+			ProposalID: meta.GetProposalID(),
+			Checkpoint: &RaikoCheckpoint{
+				BlockNum:  opts[i].LastHeader.Number,
+				BlockHash: opts[i].LastHeader.Hash().Hex()[2:],
+				StateRoot: opts[i].LastHeader.Root.Hex()[2:],
+			},
 			L1InclusionBlockNumber: meta.GetRawBlockHeight(),
-			L2BlockNumberStart:     l2BlockNums[0],
-			L2BlockNumberEnd:       l2BlockNums[len(l2BlockNums)-1],
-			LastAnchorBlockNumber:  opts[i].ProposalOptions().LastAnchorBlockNumber,
+			L2BlockNumberStart:     opts[i].FirstBlockNumber,
+			L2BlockNumberEnd:       opts[i].LastHeader.Number,
+			LastAnchorBlockNumber:  opts[i].LastAnchorBlockNumber,
 		})
 	}
-	start, end = metas[0].GetProposalID(), metas[len(metas)-1].GetProposalID()
-	output, err = requestHTTPProof[RaikoRequestProofBodyV4, RaikoRequestProofBodyResponse](
+	start, end := metas[0].GetProposalID(), metas[len(metas)-1].GetProposalID()
+	output, err := requestRaiko[RaikoRequestProofBodyResponse](
 		ctx,
-		raikoHostEndpoint+"/v4/proof/proposal",
-		apiKey,
+		http.MethodPost,
+		s.RaikoHostEndpoint+"/v4/proof/proposal",
+		s.ApiKey,
 		RaikoRequestProofBodyV4{
 			ProofType: proofType,
 			Aggregate: isAggregation,
 			Proposals: proposals,
-			Prover:    opts[0].GetProverAddress().Hex(),
+			Prover:    opts[0].ProverAddress.Hex(),
 		},
 	)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-
-	return output, start, end, nil
-}
-
-func validateRaikoProofResponse(
-	output *RaikoRequestProofBodyResponse,
-	start *big.Int,
-	end *big.Int,
-	proofType ProofType,
-	isAggregation bool,
-	requestAt time.Time,
-	alreadyGenerated bool,
-) (*RaikoRequestProofBodyResponse, error) {
 	if err := output.Validate(); err != nil {
-		log.Debug(
-			"Proof output validation result",
-			"start", start,
-			"end", end,
-			"proofType", output.ProofType,
-			"err", err,
-		)
-		return nil, fmt.Errorf("invalid Raiko response(start: %d, end: %d): %w",
-			start,
-			end,
-			err,
-		)
+		return nil, fmt.Errorf("invalid Raiko response(start: %d, end: %d): %w", start, end, err)
 	}
 	if output.ProofType != proofType {
 		return nil, fmt.Errorf(
@@ -420,20 +256,8 @@ func validateRaikoProofResponse(
 			"end", end,
 			"time", time.Since(requestAt),
 		)
-		// Update metrics.
 		updateProvingMetrics(proofType, requestAt, isAggregation)
 	}
 
 	return output, nil
-}
-
-func raikoCheckpointFromOptions(opts *ProposalProofRequestOptions) *RaikoCheckpoint {
-	if opts.Checkpoint == nil {
-		return nil
-	}
-	return &RaikoCheckpoint{
-		BlockNum:  opts.Checkpoint.BlockNumber,
-		BlockHash: common.BytesToHash(opts.Checkpoint.BlockHash[:]).Hex()[2:],
-		StateRoot: common.BytesToHash(opts.Checkpoint.StateRoot[:]).Hex()[2:],
-	}
 }

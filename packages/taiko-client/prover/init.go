@@ -1,7 +1,6 @@
 package prover
 
 import (
-	"context"
 	"fmt"
 	"math/big"
 
@@ -39,32 +38,20 @@ func enabledProofTypes(forceSGXProof bool) []producer.ProofType {
 	return []producer.ProofType{producer.ProofTypeZKR0, producer.ProofTypeZKSP1}
 }
 
-// initProofSubmitter initializes the proof submitter from the non-zero verifier addresses set in protocol.
-func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.ProveBatchesTxBuilder) error {
-	var (
-		// All activated proof types in protocol.
-		proofTypes = enabledProofTypes(p.cfg.ForceSGXProof)
-		err        error
-	)
-
-	if p.cfg.ForceSGXProof {
-		if inboxConfig, err := p.rpc.ShastaClients.Inbox.GetConfig(&bind.CallOpts{Context: ctx}); err != nil {
-			log.Warn("Force SGX proof mode is enabled, but fetching the inbox's proof verifier failed", "error", err)
-		} else {
-			log.Warn(
-				"Force SGX proof mode is enabled: the inbox's proof verifier must accept the "+
-					"[SGX_GETH, SGX_RETH] sub-proof pair, otherwise every proof submission will revert",
-				"proofVerifier", inboxConfig.ProofVerifier,
-			)
+// initProofSubmitter initializes the proof submitter, with a proof buffer and a cache for each enabled proof type.
+func (p *Prover) initProofSubmitter() {
+	if p.cfg.ForceSGXProof || p.cfg.SGXRethCompanionProof {
+		mode, subProofPairs := "Force SGX proof mode is enabled", "[SGX_GETH, SGX_RETH] sub-proof pair"
+		if p.cfg.SGXRethCompanionProof {
+			mode = "SGX_RETH companion proofs are enabled"
+			subProofPairs = "[SGX_RETH, RISC0] and [SGX_RETH, SP1] sub-proof pairs"
 		}
-	}
-	if p.cfg.SGXRethCompanionProof {
-		if inboxConfig, err := p.rpc.ShastaClients.Inbox.GetConfig(&bind.CallOpts{Context: ctx}); err != nil {
-			log.Warn("SGX_RETH companion proofs are enabled, but fetching the inbox's proof verifier failed", "error", err)
+		if inboxConfig, err := p.rpc.ShastaClients.Inbox.GetConfig(&bind.CallOpts{Context: p.ctx}); err != nil {
+			log.Warn(mode+", but fetching the inbox's proof verifier failed", "error", err)
 		} else {
 			log.Warn(
-				"SGX_RETH companion proofs are enabled: the inbox's proof verifier must accept the "+
-					"[SGX_RETH, RISC0] and [SGX_RETH, SP1] sub-proof pairs, otherwise every proof submission will revert",
+				mode+": the inbox's proof verifier must accept the "+subProofPairs+
+					", otherwise every proof submission will revert",
 				"proofVerifier", inboxConfig.ProofVerifier,
 			)
 		}
@@ -86,17 +73,13 @@ func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.
 		}
 	}
 
-	// Initialize proof verifier IDs and the Raiko proof producer.
-	verifierIDs := verifierIDsByProofType()
-
 	zkvmProducer := &producer.ComposeProofProducer{
-		VerifierIDs:         verifierIDs,
+		VerifierIDs:         verifierIDsByProofType(),
 		RaikoHostEndpoint:   p.cfg.RaikoHostEndpoint,
 		ApiKey:              p.cfg.RaikoApiKey,
 		RaikoRequestTimeout: p.cfg.RaikoRequestTimeout,
 		Dummy:               p.cfg.Dummy,
 	}
-	// Init proof buffers.
 	var (
 		proofBuffers = make(map[producer.ProofType]*producer.ProofBuffer, proofSubmitter.MaxNumSupportedProofTypes)
 		cacheMaps    = make(
@@ -104,31 +87,21 @@ func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.
 			proofSubmitter.MaxNumSupportedProofTypes,
 		)
 	)
-	// nolint:exhaustive
-	// We deliberately handle only known proof types and catch others in default case
-	for _, proofType := range proofTypes {
+	for _, proofType := range enabledProofTypes(p.cfg.ForceSGXProof) {
 		cacheMaps[proofType] = cmap.New[*producer.ProofResponse]()
-		switch proofType {
-		case producer.ProofTypeSgx, producer.ProofTypeZKR0, producer.ProofTypeZKSP1:
-			proofBuffers[proofType] = producer.NewProofBuffer(p.cfg.ZKVMProofBufferSize)
-		default:
-			return fmt.Errorf("unexpected proof type: %s", proofType)
-		}
+		proofBuffers[proofType] = producer.NewProofBuffer(p.cfg.ZKVMProofBufferSize)
 	}
 
-	if p.proofSubmitter, err = proofSubmitter.NewProofSubmitter(
+	p.proofSubmitter = proofSubmitter.NewProofSubmitter(
 		p.ctx,
 		zkvmProducer,
 		p.batchProofGenerationCh,
 		p.batchesAggregationNotify,
 		p.proofSubmissionCh,
-		&proofSubmitter.SenderOptions{
-			RPCClient:    p.rpc,
-			Txmgr:        p.txmgr,
-			PrivateTxmgr: p.privateTxmgr,
-			GasLimit:     p.cfg.ProveBatchesGasLimit,
-		},
-		txBuilder,
+		p.rpc,
+		transaction.NewSender(p.rpc, p.txmgr, p.privateTxmgr, p.cfg.ProveBatchesGasLimit),
+		p.txmgr.From(),
+		transaction.NewProveBatchesTxBuilder(p.rpc, p.cfg.InboxAddress),
 		p.cfg.ProofPollingInterval,
 		proofBuffers,
 		p.cfg.ForceBatchProvingInterval,
@@ -140,14 +113,9 @@ func (p *Prover) initProofSubmitter(ctx context.Context, txBuilder *transaction.
 		p.cfg.SP1ProofPercentage,
 		p.cfg.ForceSGXProof,
 		p.cfg.SGXRethCompanionProof,
-	); err != nil {
-		return fmt.Errorf("failed to initialize proof submitter: %w", err)
-	}
-
-	return nil
+	)
 }
 
-// initL1Current initializes prover's L1Current cursor.
 func (p *Prover) initL1Current(startingProposalID *big.Int) error {
 	if err := p.rpc.WaitTillL2ExecutionEngineSynced(p.ctx); err != nil {
 		return err
@@ -189,11 +157,11 @@ func (p *Prover) initL1Current(startingProposalID *big.Int) error {
 		return nil
 	}
 
-	_, eventLog, err := p.rpc.GetProposalByID(p.ctx, startingProposalID)
+	event, err := p.rpc.GetProposalByID(p.ctx, startingProposalID)
 	if err != nil {
 		return fmt.Errorf("failed to get proposal by ID %d: %w", startingProposalID, err)
 	}
-	l1Current, err := p.rpc.L1.HeaderByHash(p.ctx, eventLog.BlockHash)
+	l1Current, err := p.rpc.L1.HeaderByHash(p.ctx, event.Raw.BlockHash)
 	if err != nil {
 		return err
 	}
@@ -201,29 +169,20 @@ func (p *Prover) initL1Current(startingProposalID *big.Int) error {
 	return nil
 }
 
-// initEventHandlers initialize all event handlers which will be used by the current prover.
-func (p *Prover) initEventHandlers() error {
-	p.eventHandlers = &eventHandlers{}
-	// ------- Proposal -------
-	opts := &handler.NewProposalEventHandlerOps{
-		SharedState:              p.sharedState,
-		ProverAddress:            p.ProverAddress(),
-		RPC:                      p.rpc,
-		LocalProposerAddresses:   p.cfg.LocalProposerAddresses,
-		AssignmentExpiredCh:      p.assignmentExpiredCh,
-		ProofSubmissionCh:        p.proofSubmissionCh,
-		BackOffRetryInterval:     p.cfg.BackOffRetryInterval,
-		BackOffMaxRetries:        p.cfg.BackOffMaxRetries,
-		ProveUnassignedProposals: p.cfg.ProveUnassignedProposals,
+func (p *Prover) initEventHandlers() {
+	p.eventHandlers = &eventHandlers{
+		proposalHandler: &handler.ProposalEventHandler{
+			SharedState:              p.sharedState,
+			ProverAddress:            p.txmgr.From(),
+			RPC:                      p.rpc,
+			LocalProposerAddresses:   p.cfg.LocalProposerAddresses,
+			AssignmentExpiredCh:      p.assignmentExpiredCh,
+			ProofSubmissionCh:        p.proofSubmissionCh,
+			BackOffRetryInterval:     p.cfg.BackOffRetryInterval,
+			BackOffMaxRetries:        p.cfg.BackOffMaxRetries,
+			ProveUnassignedProposals: p.cfg.ProveUnassignedProposals,
+		},
+		proofsReceivedHandler:    handler.NewProofsReceivedEventHandler(p.rpc),
+		assignmentExpiredHandler: handler.NewAssignmentExpiredEventHandler(p.rpc, p.proofSubmissionCh),
 	}
-	p.eventHandlers.proposalHandler = handler.NewProposalEventHandler(opts)
-	// ------- ProofsReceived -------
-	p.eventHandlers.proofsReceivedHandler = handler.NewProofsReceivedEventHandler(p.rpc)
-	// ------- AssignmentExpired -------
-	p.eventHandlers.assignmentExpiredHandler = handler.NewAssignmentExpiredEventHandler(
-		p.rpc,
-		p.proofSubmissionCh,
-	)
-
-	return nil
 }

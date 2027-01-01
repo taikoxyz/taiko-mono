@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/big"
-	"os"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -19,26 +18,19 @@ const (
 	DefaultRpcTimeout = 1 * time.Minute
 )
 
-// ShastaClients contains all smart contract clients for ShastaClients fork.
+// ShastaClients contains the clients of the protocol contracts.
 type ShastaClients struct {
 	Inbox            *shastaBindings.ShastaInboxClient
 	Anchor           *shastaBindings.ShastaAnchor
-	ComposeVerifier  *shastaBindings.ComposeVerifier
 	PreconfWhitelist *shastaBindings.PreconfWhitelist
-	InboxAddress     common.Address
 }
 
-// Client contains all L1/L2 RPC clients that a driver needs.
 type Client struct {
-	// Geth ethclient clients
-	L1           *EthClient
-	L2           *EthClient
-	L2CheckPoint *EthClient
-	// Geth Engine API clients
-	L2Engine *EngineClient
-	// Beacon clients
-	L1Beacon *BeaconClient
-	// Protocol contract clients
+	L1            *EthClient
+	L2            *EthClient
+	L2CheckPoint  *EthClient
+	L2Engine      *EngineClient
+	L1Beacon      *BeaconClient
 	ShastaClients *ShastaClients
 }
 
@@ -57,11 +49,10 @@ type ClientConfig struct {
 	Timeout            time.Duration
 }
 
-// NewClient initializes all RPC clients used by Taiko client software.
 func NewClient(ctx context.Context, cfg *ClientConfig) (_ *Client, err error) {
 	var c *Client
 
-	// Keep retrying to connect to the RPC endpoints until success or context is cancelled.
+	// Retry until every endpoint answers, ctx is cancelled or 15 minutes (the default of backoff) have passed.
 	if err := backoff.Retry(func() (err error) {
 		ctxWithTimeout, cancel := CtxWithTimeoutOrDefault(ctx, DefaultRpcTimeout)
 		defer cancel()
@@ -83,8 +74,7 @@ func NewClient(ctx context.Context, cfg *ClientConfig) (_ *Client, err error) {
 			return err
 		}
 
-		// NOTE: when running tests, we do not have a L1 beacon endpoint.
-		if cfg.L1BeaconEndpoint != "" && os.Getenv("RUN_TESTS") == "" {
+		if cfg.L1BeaconEndpoint != "" {
 			if attempt.L1Beacon, err = NewBeaconClient(cfg.L1BeaconEndpoint, DefaultRpcTimeout); err != nil {
 				log.Error("Failed to connect to L1 beacon endpoint, retrying", "endpoint", cfg.L1BeaconEndpoint, "err", err)
 				return err
@@ -109,8 +99,6 @@ func NewClient(ctx context.Context, cfg *ClientConfig) (_ *Client, err error) {
 		}
 	}()
 
-	// If not providing L2EngineEndpoint or JwtSecret, then the L2Engine client
-	// won't be initialized.
 	if len(cfg.L2EngineEndpoint) != 0 && len(cfg.JwtSecret) != 0 {
 		c.L2Engine, err = NewJWTEngineClient(cfg.L2EngineEndpoint, cfg.JwtSecret)
 		if err != nil {
@@ -143,7 +131,6 @@ func (c *Client) closeRPCClients() {
 	}
 }
 
-// initShastaClients initializes all smart contract clients.
 func (c *Client) initShastaClients(ctx context.Context, cfg *ClientConfig) error {
 	inbox, err := shastaBindings.NewShastaInboxClient(cfg.InboxAddress, c.L1)
 	if err != nil {
@@ -159,25 +146,15 @@ func (c *Client) initShastaClients(ctx context.Context, cfg *ClientConfig) error
 	if err != nil {
 		return fmt.Errorf("failed to get inbox config: %w", err)
 	}
-	composeVerifier, err := shastaBindings.NewComposeVerifier(config.ProofVerifier, c.L1)
+	preconfWhitelist, err := shastaBindings.NewPreconfWhitelist(config.ProposerChecker, c.L1)
 	if err != nil {
-		return fmt.Errorf("failed to create new instance of ComposeVerifier: %w", err)
-	}
-
-	var preconfWhitelist *shastaBindings.PreconfWhitelist
-	if config.ProposerChecker.Hex() != ZeroAddress.Hex() {
-		preconfWhitelist, err = shastaBindings.NewPreconfWhitelist(config.ProposerChecker, c.L1)
-		if err != nil {
-			return fmt.Errorf("failed to create new instance of PreconfWhitelist: %w", err)
-		}
+		return fmt.Errorf("failed to create new instance of PreconfWhitelist: %w", err)
 	}
 
 	c.ShastaClients = &ShastaClients{
 		Inbox:            inbox,
 		Anchor:           anchor,
-		ComposeVerifier:  composeVerifier,
 		PreconfWhitelist: preconfWhitelist,
-		InboxAddress:     cfg.InboxAddress,
 	}
 
 	return nil

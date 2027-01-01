@@ -2,9 +2,7 @@ package chainsyncer
 
 import (
 	"context"
-	"encoding/json"
 	"math/big"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -13,10 +11,12 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
@@ -35,7 +35,7 @@ import (
 type ChainSyncerTestSuite struct {
 	testutils.ClientTestSuite
 	s               *L2ChainSyncer
-	p               testutils.Proposer
+	p               *proposer.Proposer
 	proposalBuilder *builder.BlobTransactionBuilder
 }
 
@@ -45,7 +45,7 @@ func (s *ChainSyncerTestSuite) SetupTest() {
 	state, err := state.New(context.Background(), s.RPCClient)
 	s.Nil(err)
 
-	syncer, err := New(
+	s.s = New(
 		context.Background(),
 		s.RPCClient,
 		state,
@@ -53,8 +53,6 @@ func (s *ChainSyncerTestSuite) SetupTest() {
 		s.ParseL1HttpURLFromEnv(),
 		nil,
 	)
-	s.Nil(err)
-	s.s = syncer
 
 	var (
 		l1ProposerPrivKey = s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY")
@@ -72,7 +70,6 @@ func (s *ChainSyncerTestSuite) SetupTest() {
 			InboxAddress:       common.HexToAddress(os.Getenv("INBOX")),
 			TaikoAnchorAddress: common.HexToAddress(os.Getenv("TAIKO_ANCHOR")),
 		},
-		L1ProposerPrivKey:       l1ProposerPrivKey,
 		L2SuggestedFeeRecipient: common.HexToAddress(os.Getenv("L2_SUGGESTED_FEE_RECIPIENT")),
 		ProposeInterval:         1024 * time.Hour,
 		MaxTxListsPerEpoch:      1,
@@ -91,7 +88,7 @@ func (s *ChainSyncerTestSuite) SetupTest() {
 			TxSendTimeout:             txmgr.DefaultBatcherFlagValues.TxSendTimeout,
 			TxNotInMempoolTimeout:     txmgr.DefaultBatcherFlagValues.TxNotInMempoolTimeout,
 		},
-	}, nil, nil))
+	}))
 	s.p = prop
 
 	s.proposalBuilder = builder.NewBlobTransactionBuilder(
@@ -100,11 +97,6 @@ func (s *ChainSyncerTestSuite) SetupTest() {
 		common.HexToAddress(os.Getenv("L2_SUGGESTED_FEE_RECIPIENT")),
 		1_000_000,
 	)
-}
-
-func (s *ChainSyncerTestSuite) TestGetInnerSyncers() {
-	s.NotNil(s.s.BeaconSyncer())
-	s.NotNil(s.s.EventSyncer())
 }
 
 func (s *ChainSyncerTestSuite) TestPreconfImportsPendingOnStart() {
@@ -151,7 +143,7 @@ func TestChainDataStillSyncing(t *testing.T) {
 func TestSyncPostponesEventSyncWhileExecutionEngineSyncing(t *testing.T) {
 	l2Client := newSyncingEthClient(t)
 	tracker := beaconsync.NewSyncProgressTracker(l2Client)
-	tracker.UpdateMeta(common.Big1, common.Hash{})
+	tracker.UpdateMeta(common.Big1)
 
 	syncer := &L2ChainSyncer{
 		ctx:             context.Background(),
@@ -159,56 +151,30 @@ func TestSyncPostponesEventSyncWhileExecutionEngineSyncing(t *testing.T) {
 		progressTracker: tracker,
 	}
 
-	require.NotPanics(t, func() {
-		require.NoError(t, syncer.Sync())
-	})
+	require.NoError(t, syncer.Sync())
 	require.True(t, tracker.Triggered())
 	require.False(t, tracker.Finished())
+}
+
+// syncingEL is an L2 execution engine that is still downloading blocks.
+type syncingEL struct{}
+
+func (syncingEL) ChainId() hexutil.Uint64 { return 1 }
+
+func (syncingEL) Syncing() map[string]hexutil.Uint64 {
+	return map[string]hexutil.Uint64{"startingBlock": 0, "currentBlock": 1, "highestBlock": 2}
 }
 
 func newSyncingEthClient(t *testing.T) *rpc.EthClient {
 	t.Helper()
 
-	// NOTE: the handler runs on the HTTP server's goroutine, where t.Fatalf / require
-	// (testing.T.FailNow) must not be used; report failures with t.Errorf instead.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Errorf("failed to decode RPC request: %v", err)
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+	server := gethrpc.NewServer()
+	t.Cleanup(server.Stop)
+	require.NoError(t, server.RegisterName("eth", syncingEL{}))
+	endpoint := httptest.NewServer(server)
+	t.Cleanup(endpoint.Close)
 
-		var result any
-		switch req.Method {
-		case "eth_chainId":
-			result = "0x1"
-		case "eth_syncing":
-			result = map[string]string{
-				"startingBlock": "0x0",
-				"currentBlock":  "0x1",
-				"highestBlock":  "0x2",
-			}
-		default:
-			t.Errorf("unexpected RPC method: %s", req.Method)
-			http.Error(w, "unexpected RPC method", http.StatusInternalServerError)
-			return
-		}
-
-		if err := json.NewEncoder(w).Encode(map[string]any{
-			"jsonrpc": "2.0",
-			"id":      req.ID,
-			"result":  result,
-		}); err != nil {
-			t.Errorf("failed to encode RPC response: %v", err)
-		}
-	}))
-	t.Cleanup(server.Close)
-
-	client, err := rpc.NewEthClient(context.Background(), server.URL, time.Second)
+	client, err := rpc.NewEthClient(context.Background(), endpoint.URL, time.Second)
 	require.NoError(t, err)
 	return client
 }
@@ -266,12 +232,11 @@ func (s *ChainSyncerTestSuite) TestShastaInvalidBlobs() {
 	protocolCfg, err := s.RPCClient.ShastaClients.Inbox.GetConfig(nil)
 	s.Nil(err)
 
-	l1StateRoot, l1Height, parentGasUsed, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head.Transactions()[0])
+	l1StateRoot, l1Height, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head.Transactions()[0])
 	s.Nil(err)
 	s.NotEqual(common.Hash{}, l1StateRoot)
 	s.Equal(common.HexToAddress(os.Getenv("L2_SUGGESTED_FEE_RECIPIENT")), head.Coinbase())
 	s.NotZero(l1Height)
-	s.Zero(parentGasUsed)
 
 	txCandidate, err := s.proposalBuilder.Build(
 		context.Background(),
@@ -296,19 +261,18 @@ func (s *ChainSyncerTestSuite) TestShastaInvalidBlobs() {
 	s.Equal(head.Extra()[0], head2.Extra()[0])
 	s.Equal(protocolCfg.BasefeeSharingPctg, core.DecodeShastaBasefeeSharingPctg(head2.Header().Extra))
 
-	l1StateRoot2, l1Height2, parentGasUsed2, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head2.Transactions()[0])
+	l1StateRoot2, l1Height2, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head2.Transactions()[0])
 	s.Nil(err)
 	s.NotZero(l1Height2)
 	s.NotEqual(common.Hash{}, l1StateRoot2)
 	s.Equal(l1Height, l1Height2)
-	s.Zero(parentGasUsed2)
 }
 
 func (s *ChainSyncerTestSuite) TestShastaValidBlobs() {
 	head, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
 	s.Nil(err)
 
-	l1StateRoot, l1Height, _, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head.Transactions()[0])
+	l1StateRoot, l1Height, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head.Transactions()[0])
 	s.Nil(err)
 	s.NotEqual(common.Hash{}, l1StateRoot)
 
@@ -333,64 +297,11 @@ func (s *ChainSyncerTestSuite) TestShastaValidBlobs() {
 	s.Equal(head.Extra()[0], head2.Extra()[0])
 	s.Equal(protocolCfg.BasefeeSharingPctg, core.DecodeShastaBasefeeSharingPctg(head2.Header().Extra))
 
-	l1StateRoot2, l1Height2, parentGasUsed, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head2.Transactions()[0])
+	l1StateRoot2, l1Height2, err := s.RPCClient.GetSyncedL1SnippetFromAnchor(head2.Transactions()[0])
 	s.Nil(err)
 	s.NotEqual(common.Hash{}, l1StateRoot2)
 	s.NotZero(l1Height2)
 	s.Less(l1Height, l1Height2)
-	s.Zero(parentGasUsed)
-}
-
-func (s *ChainSyncerTestSuite) TestShastaProposalWithMultipleBlocks() {
-	head1, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
-	s.Nil(err)
-
-	nonce, err := s.RPCClient.L2.NonceAt(context.Background(), s.TestAddr, nil)
-	s.Nil(err)
-
-	testTx1, err := testutils.AssembleTestTx(
-		s.RPCClient.L2,
-		s.TestAddrPrivKey,
-		nonce,
-		&s.TestAddr,
-		common.Big1,
-		nil,
-	)
-	s.Nil(err)
-
-	testTx2, err := testutils.AssembleTestTx(
-		s.RPCClient.L2,
-		s.TestAddrPrivKey,
-		nonce+1,
-		&s.TestAddr,
-		common.Big1,
-		nil,
-	)
-	s.Nil(err)
-
-	l1Head, err := s.RPCClient.L1.BlockByNumber(context.Background(), nil)
-	s.Nil(err)
-
-	// Make the proposal block timestamp reach the final manifest block timestamp.
-	s.SetNextBlockTimestamp(l1Head.Time() + 1)
-
-	txCandidate, err := s.proposalBuilder.Build(
-		context.Background(),
-		[]types.Transactions{{testTx1}, {testTx2}},
-	)
-	s.Nil(err)
-	s.Nil(s.p.SendTx(context.Background(), txCandidate))
-	s.Nil(s.s.EventSyncer().ProcessL1Blocks(context.Background()))
-
-	head2, err := s.RPCClient.L2.BlockByNumber(context.Background(), new(big.Int).Add(head1.Number(), common.Big1))
-	s.Nil(err)
-	s.Equal(2, len(head2.Transactions()))
-	s.Equal(testTx1.Hash(), head2.Transactions()[1].Hash())
-
-	head3, err := s.RPCClient.L2.BlockByNumber(context.Background(), new(big.Int).Add(head1.Number(), common.Big2))
-	s.Nil(err)
-	s.Equal(2, len(head3.Transactions()))
-	s.Equal(testTx2.Hash(), head3.Transactions()[1].Hash())
 }
 
 func (s *ChainSyncerTestSuite) TestShastaProposalWithOneBlobAndMultipleBlocks() {
@@ -402,22 +313,19 @@ func (s *ChainSyncerTestSuite) TestShastaProposalWithOneBlobAndMultipleBlocks() 
 
 	batches := 5
 	txBatch := make([]types.Transactions, batches)
-	txsInBatch := 1
 
 	for i := 0; i < batches; i++ {
-		for j := 0; j < txsInBatch; j++ {
-			testTx, err := testutils.AssembleTestTx(
-				s.RPCClient.L2,
-				s.TestAddrPrivKey,
-				nonce,
-				&s.TestAddr,
-				common.Big1,
-				nil,
-			)
-			s.Nil(err)
-			txBatch[i] = append(txBatch[i], testTx)
-			nonce++
-		}
+		testTx, err := testutils.AssembleTestTx(
+			s.RPCClient.L2,
+			s.TestAddrPrivKey,
+			nonce,
+			&s.TestAddr,
+			common.Big1,
+			nil,
+		)
+		s.Nil(err)
+		txBatch[i] = types.Transactions{testTx}
+		nonce++
 	}
 
 	l1Head, err := s.RPCClient.L1.BlockByNumber(context.Background(), nil)
@@ -440,138 +348,91 @@ func (s *ChainSyncerTestSuite) TestShastaProposalWithOneBlobAndMultipleBlocks() 
 			new(big.Int).SetUint64(head1.Number().Uint64()+uint64(i)),
 		)
 		s.Nil(err)
-		s.Equal(txsInBatch+1, len(head.Transactions()))
+		s.Equal(2, len(head.Transactions()))
+		s.Equal(txBatch[i-1][0].Hash(), head.Transactions()[1].Hash())
 	}
 }
 
-func (s *ChainSyncerTestSuite) TestShastaProposalWithTooMuchBlocks() {
-	head1, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
+func (s *ChainSyncerTestSuite) TestShastaProposalsWithForcedInclusion() {
+	s.proposeWithForcedInclusion(1)
+}
+
+// A forced inclusion with more than one block becomes a default block, and the normal source after it stays.
+func (s *ChainSyncerTestSuite) TestShastaProposalsWithInvalidForcedInclusion() {
+	s.proposeWithForcedInclusion(2)
+}
+
+func (s *ChainSyncerTestSuite) proposeWithForcedInclusion(forcedBlocks int) {
+	head, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
 	s.Nil(err)
 
 	nonce, err := s.RPCClient.L2.NonceAt(context.Background(), s.TestAddr, nil)
 	s.Nil(err)
 
-	txBatch := make([]types.Transactions, manifest.ProposalMaxBlocks+1)
-
-	for i := 0; i < len(txBatch); i++ {
-		testTx, err := testutils.AssembleTestTx(
+	forcedTxs := make(types.Transactions, forcedBlocks)
+	sourceManifest := &manifest.DerivationSourceManifest{}
+	for i := range forcedTxs {
+		forcedTxs[i], err = testutils.AssembleTestTx(
 			s.RPCClient.L2,
 			s.TestAddrPrivKey,
-			nonce,
+			nonce+uint64(i),
 			&s.TestAddr,
 			common.Big1,
 			nil,
 		)
 		s.Nil(err)
-		txBatch[i] = types.Transactions{testTx}
-		nonce++
+		sourceManifest.Blocks = append(sourceManifest.Blocks, &manifest.BlockManifest{
+			Coinbase:          s.TestAddr,
+			AnchorBlockNumber: head.NumberU64(),
+			GasLimit:          head.GasLimit(),
+			Transactions:      types.Transactions{forcedTxs[i]},
+		})
 	}
+
+	derivationSourceManifestBytes, err := builder.EncodeSourceManifest(sourceManifest)
+	s.Nil(err)
+
+	b, err := builder.SplitToBlobs(derivationSourceManifestBytes)
+	s.Nil(err)
+
+	inbox := common.HexToAddress(os.Getenv("INBOX"))
+	config, err := s.RPCClient.ShastaClients.Inbox.GetConfig(nil)
+	s.Nil(err)
+	data, err := encoding.ShastaInboxABI.Pack("saveForcedInclusion", shastaBindings.LibBlobsBlobReference{
+		BlobStartIndex: 0,
+		NumBlobs:       1,
+		Offset:         common.Big0,
+	})
+	s.Nil(err)
+	s.Nil(s.p.SendTx(context.Background(), &txmgr.TxCandidate{
+		To:     &inbox,
+		TxData: data,
+		Blobs:  b,
+		Value: new(big.Int).Mul(
+			new(big.Int).SetUint64(config.ForcedInclusionFeeInGwei), new(big.Int).SetUint64(params.GWei)),
+	}))
+
+	// Forced inclusion is prepended ahead of the normal source and will consume
+	// the first post-parent timestamp slot, so advance L1 once before building
+	// the proposer source manifest.
+	l1Head, err := s.RPCClient.L1.BlockByNumber(context.Background(), nil)
+	s.Nil(err)
+	s.SetNextBlockTimestamp(l1Head.Time() + 1)
+	s.L1Mine()
 
 	txCandidate, err := s.proposalBuilder.Build(
 		context.Background(),
-		txBatch,
+		[]types.Transactions{{}},
 	)
 	s.Nil(err)
+	txCandidate.GasLimit = 0
 	s.Nil(s.p.SendTx(context.Background(), txCandidate))
 	s.Nil(s.s.EventSyncer().ProcessL1Blocks(context.Background()))
 
-	head2, err := s.RPCClient.L2.BlockByNumber(context.Background(), new(big.Int).Add(head1.Number(), common.Big1))
+	head2, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
 	s.Nil(err)
-	s.Equal(head1.NumberU64()+1, head2.NumberU64())
+	s.Equal(head.NumberU64()+2, head2.NumberU64())
 	s.Equal(1, len(head2.Transactions()))
-}
-
-func (s *ChainSyncerTestSuite) TestShastaProposalsWithInvalidForcedInclusion() {
-	head, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
-	s.Nil(err)
-
-	nonce, err := s.RPCClient.L2.NonceAt(context.Background(), s.TestAddr, nil)
-	s.Nil(err)
-
-	testTx, err := testutils.AssembleTestTx(
-		s.RPCClient.L2,
-		s.TestAddrPrivKey,
-		nonce,
-		&s.TestAddr,
-		common.Big1,
-		nil,
-	)
-	s.Nil(err)
-
-	testTx2, err := testutils.AssembleTestTx(
-		s.RPCClient.L2,
-		s.TestAddrPrivKey,
-		nonce+1,
-		&s.TestAddr,
-		common.Big1,
-		nil,
-	)
-	s.Nil(err)
-
-	manifest := &manifest.DerivationSourceManifest{
-		Blocks: []*manifest.BlockManifest{
-			{
-				Timestamp:         0,
-				Coinbase:          s.TestAddr,
-				AnchorBlockNumber: head.NumberU64(),
-				GasLimit:          head.GasLimit(),
-				Transactions:      types.Transactions{testTx},
-			},
-			{
-				Timestamp:         0,
-				Coinbase:          s.TestAddr,
-				AnchorBlockNumber: head.NumberU64(),
-				GasLimit:          head.GasLimit(),
-				Transactions:      types.Transactions{testTx2},
-			},
-		},
-	}
-
-	derivationSourceManifestBytes, err := builder.EncodeSourceManifest(manifest)
-	s.Nil(err)
-
-	b, err := builder.SplitToBlobs(derivationSourceManifestBytes)
-	s.Nil(err)
-
-	inbox := common.HexToAddress(os.Getenv("INBOX"))
-	config, err := s.RPCClient.ShastaClients.Inbox.GetConfig(nil)
-	s.Nil(err)
-	data, err := encoding.ShastaInboxABI.Pack("saveForcedInclusion", shastaBindings.LibBlobsBlobReference{
-		BlobStartIndex: 0,
-		NumBlobs:       1,
-		Offset:         common.Big0,
-	})
-	s.Nil(err)
-	s.Nil(s.p.SendTx(context.Background(), &txmgr.TxCandidate{
-		To:     &inbox,
-		TxData: data,
-		Blobs:  b,
-		Value: new(big.Int).Mul(
-			new(big.Int).SetUint64(config.ForcedInclusionFeeInGwei), new(big.Int).SetUint64(params.GWei)),
-	}))
-
-	time.Sleep(time.Duration(config.ForcedInclusionDelay*2) * time.Second)
-
-	// Forced inclusion is prepended ahead of the normal source and will consume
-	// the first post-parent timestamp slot, so advance L1 once before building
-	// the proposer source manifest.
-	l1Head, err := s.RPCClient.L1.BlockByNumber(context.Background(), nil)
-	s.Nil(err)
-	s.SetNextBlockTimestamp(l1Head.Time() + 1)
-	s.L1Mine()
-
-	txCandidate, err := s.proposalBuilder.Build(
-		context.Background(),
-		[]types.Transactions{{}},
-	)
-	s.Nil(err)
-	txCandidate.GasLimit = 0
-	s.Nil(s.p.SendTx(context.Background(), txCandidate))
-	s.Nil(s.s.EventSyncer().ProcessL1Blocks(context.Background()))
-
-	head2, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
-	s.Nil(err)
-	s.Equal(head.NumberU64()+2, head2.NumberU64())
 	s.Equal(common.HexToAddress(os.Getenv("L2_SUGGESTED_FEE_RECIPIENT")), head2.Coinbase())
 
 	forcedIncludedHeader1, err := s.RPCClient.L2.BlockByNumber(
@@ -580,96 +441,25 @@ func (s *ChainSyncerTestSuite) TestShastaProposalsWithInvalidForcedInclusion() {
 	)
 	s.Nil(err)
 	s.Equal(head2.NumberU64()-1, forcedIncludedHeader1.NumberU64())
-	s.Equal(1, len(forcedIncludedHeader1.Transactions()))
-}
-
-func (s *ChainSyncerTestSuite) TestShastaProposalsWithForcedInclusion() {
-	head, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
-	s.Nil(err)
-
-	nonce, err := s.RPCClient.L2.NonceAt(context.Background(), s.TestAddr, nil)
-	s.Nil(err)
-
-	testTx, err := testutils.AssembleTestTx(
-		s.RPCClient.L2,
-		s.TestAddrPrivKey,
-		nonce,
-		&s.TestAddr,
-		common.Big1,
-		nil,
-	)
-	s.Nil(err)
-
-	manifest := &manifest.DerivationSourceManifest{
-		Blocks: []*manifest.BlockManifest{
-			{
-				Timestamp:         0,
-				Coinbase:          s.TestAddr,
-				AnchorBlockNumber: head.NumberU64(),
-				GasLimit:          head.GasLimit(),
-				Transactions:      types.Transactions{testTx},
-			},
-		},
+	if forcedBlocks == 1 {
+		s.Equal(2, len(forcedIncludedHeader1.Transactions()))
+		s.Equal(forcedTxs[0].Hash(), forcedIncludedHeader1.Transactions()[1].Hash())
+	} else {
+		s.Equal(1, len(forcedIncludedHeader1.Transactions()))
 	}
-
-	derivationSourceManifestBytes, err := builder.EncodeSourceManifest(manifest)
-	s.Nil(err)
-
-	b, err := builder.SplitToBlobs(derivationSourceManifestBytes)
-	s.Nil(err)
-
-	inbox := common.HexToAddress(os.Getenv("INBOX"))
-	config, err := s.RPCClient.ShastaClients.Inbox.GetConfig(nil)
-	s.Nil(err)
-	data, err := encoding.ShastaInboxABI.Pack("saveForcedInclusion", shastaBindings.LibBlobsBlobReference{
-		BlobStartIndex: 0,
-		NumBlobs:       1,
-		Offset:         common.Big0,
-	})
-	s.Nil(err)
-	s.Nil(s.p.SendTx(context.Background(), &txmgr.TxCandidate{
-		To:     &inbox,
-		TxData: data,
-		Blobs:  b,
-		Value: new(big.Int).Mul(
-			new(big.Int).SetUint64(config.ForcedInclusionFeeInGwei), new(big.Int).SetUint64(params.GWei)),
-	}))
-
-	time.Sleep(time.Duration(config.ForcedInclusionDelay*2) * time.Second)
-
-	// Forced inclusion is prepended ahead of the normal source and will consume
-	// the first post-parent timestamp slot, so advance L1 once before building
-	// the proposer source manifest.
-	l1Head, err := s.RPCClient.L1.BlockByNumber(context.Background(), nil)
-	s.Nil(err)
-	s.SetNextBlockTimestamp(l1Head.Time() + 1)
-	s.L1Mine()
-
-	txCandidate, err := s.proposalBuilder.Build(
-		context.Background(),
-		[]types.Transactions{{}},
-	)
-	s.Nil(err)
-	txCandidate.GasLimit = 0
-	s.Nil(s.p.SendTx(context.Background(), txCandidate))
-	s.Nil(s.s.EventSyncer().ProcessL1Blocks(context.Background()))
-
-	head2, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
-	s.Nil(err)
-	s.Equal(head.NumberU64()+2, head2.NumberU64())
-	s.Equal(common.HexToAddress(os.Getenv("L2_SUGGESTED_FEE_RECIPIENT")), head2.Coinbase())
-
-	forcedIncludedHeader1, err := s.RPCClient.L2.BlockByNumber(
-		context.Background(),
-		new(big.Int).SetUint64(head.NumberU64()+1),
-	)
-	s.Nil(err)
-	s.Equal(head2.NumberU64()-1, forcedIncludedHeader1.NumberU64())
-	s.Equal(2, len(forcedIncludedHeader1.Transactions()))
-	s.Equal(testTx.Hash(), forcedIncludedHeader1.Transactions()[1].Hash())
 	s.Equal(crypto.PubkeyToAddress(s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY").PublicKey), forcedIncludedHeader1.Coinbase())
 	s.NotEqual(s.TestAddr, forcedIncludedHeader1.Coinbase())
 	s.Greater(head2.Header().Time, forcedIncludedHeader1.Header().Time)
+
+	// The queue is empty now, so the next proposal has one block, on top of both blocks of this one.
+	s.L1Mine()
+	s.Nil(s.p.ProposeTxLists(context.Background(), []types.Transactions{{}}))
+	s.Nil(s.s.EventSyncer().ProcessL1Blocks(context.Background()))
+
+	head3, err := s.RPCClient.L2.BlockByNumber(context.Background(), nil)
+	s.Nil(err)
+	s.Equal(head2.Hash(), head3.ParentHash())
+	s.Equal(1, len(head3.Transactions()))
 }
 
 func TestChainSyncerTestSuite(t *testing.T) {

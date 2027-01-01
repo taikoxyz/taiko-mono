@@ -21,36 +21,30 @@ import (
 )
 
 var (
-	// Request urls.
 	blobsRequestURL   = "/eth/v1/beacon/blobs/%d"
 	genesisRequestURL = "/eth/v1/beacon/genesis"
 	getConfigSpecPath = "/eth/v1/config/spec"
 )
 
-// blobsResponse is the response from the beacon node for fetching blobs.
 type blobsResponse struct {
 	Data []*eth.Blob `json:"data"`
 }
 
-// ConfigSpec is the config spec of the beacon node.
 type ConfigSpec struct {
 	SecondsPerSlot string `json:"SECONDS_PER_SLOT"`
 	SlotsPerEpoch  string `json:"SLOTS_PER_EPOCH"`
 }
 
-// configSpecResponse is the response from the beacon node for fetching the config spec.
 type configSpecResponse struct {
 	Data ConfigSpec `json:"data"`
 }
 
-// GenesisResponse is the response from the beacon node for fetching the genesis time.
 type GenesisResponse struct {
 	Data struct {
 		GenesisTime string `json:"genesis_time"`
 	} `json:"data"`
 }
 
-// BeaconClient is a client for the beacon node.
 type BeaconClient struct {
 	*beacon.Client
 	timeout        time.Duration
@@ -59,9 +53,8 @@ type BeaconClient struct {
 	SlotsPerEpoch  uint64
 }
 
-// NewBeaconClient returns a new beacon client.
 func NewBeaconClient(endpoint string, timeout time.Duration) (*BeaconClient, error) {
-	rateLimitedTransport := NewRateLimitedTransport(http.DefaultTransport, RateLimitMaxRetries)
+	rateLimitedTransport := &RateLimitedTransport{MaxRetries: RateLimitMaxRetries}
 
 	cli, err := beacon.NewClient(
 		strings.TrimSuffix(endpoint, "/"),
@@ -75,7 +68,6 @@ func NewBeaconClient(endpoint string, timeout time.Duration) (*BeaconClient, err
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	// Get the genesis time.
 	var genesisDetail GenesisResponse
 	resBytes, err := cli.Get(ctx, cli.BaseURL().Path+genesisRequestURL)
 	if err != nil {
@@ -91,7 +83,6 @@ func NewBeaconClient(endpoint string, timeout time.Duration) (*BeaconClient, err
 		return nil, err
 	}
 
-	// Get the seconds per slot and the slots per epoch.
 	spec, err := getConfigSpec(ctx, cli)
 	if err != nil {
 		return nil, err
@@ -201,7 +192,6 @@ func (c *BeaconClient) GetBlobs(ctx context.Context, timestamp uint64, blobHashe
 	return matchBlobs(blobs, blobHashes)
 }
 
-// getBlobs fetches the blobs with the given versioned hashes from the beacon block at the given slot.
 func (c *BeaconClient) getBlobs(ctx context.Context, slot uint64, blobHashes []common.Hash) ([]*eth.Blob, error) {
 	query := url.Values{}
 	for _, blobHash := range blobHashes {
@@ -273,7 +263,6 @@ func matchBlobs(blobs []*eth.Blob, blobHashes []common.Hash) ([]*eth.Blob, error
 	return matched, nil
 }
 
-// timeToSlot returns the slots of the given timestamp.
 func (c *BeaconClient) timeToSlot(timestamp uint64) (uint64, error) {
 	if timestamp < c.genesisTime {
 		return 0, fmt.Errorf("provided timestamp (%v) precedes genesis time (%v)", timestamp, c.genesisTime)
@@ -297,7 +286,6 @@ func (c *BeaconClient) TimestampOfSlot(slot uint64) uint64 {
 	return c.genesisTime + slot*c.SecondsPerSlot
 }
 
-// getConfigSpec retrieves the current configs of the network used by the beacon node.
 func getConfigSpec(ctx context.Context, c *beacon.Client) (*ConfigSpec, error) {
 	body, err := c.Get(ctx, c.BaseURL().Path+getConfigSpecPath)
 	if err != nil {

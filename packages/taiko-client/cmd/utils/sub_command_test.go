@@ -2,7 +2,6 @@ package utils
 
 import (
 	"context"
-	"flag"
 	"net"
 	"os"
 	"os/signal"
@@ -19,46 +18,31 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
 )
 
-func TestApplyDevnetUnzenTimeOverride_SetsGethPackageVar(t *testing.T) {
-	original := gethcore.DevnetUnzenTime
-	t.Cleanup(func() { gethcore.DevnetUnzenTime = original })
-
-	app := cli.NewApp()
-	app.Flags = []cli.Flag{flags.TaikoDevnetUnzenTime}
-	set := flag.NewFlagSet("test", 0)
-	require.NoError(t, flags.TaikoDevnetUnzenTime.Apply(set))
-	require.NoError(t, set.Parse([]string{"--taiko.devnet-unzen-time", "42"}))
-	ctx := cli.NewContext(app, set, nil)
-
-	applyDevnetUnzenTimeOverride(ctx)
-
-	require.Equal(t, uint64(42), gethcore.DevnetUnzenTime)
-}
-
-func TestApplyDevnetUnzenTimeOverride_LeavesPackageVarWhenFlagAbsent(t *testing.T) {
+func TestApplyDevnetUnzenTimeOverride(t *testing.T) {
 	original := gethcore.DevnetUnzenTime
 	t.Cleanup(func() { gethcore.DevnetUnzenTime = original })
 	gethcore.DevnetUnzenTime = 7
 
 	app := cli.NewApp()
 	app.Flags = []cli.Flag{flags.TaikoDevnetUnzenTime}
-	set := flag.NewFlagSet("test", 0)
-	require.NoError(t, flags.TaikoDevnetUnzenTime.Apply(set))
-	require.NoError(t, set.Parse([]string{}))
-	ctx := cli.NewContext(app, set, nil)
+	app.Action = func(c *cli.Context) error {
+		applyDevnetUnzenTimeOverride(c)
+		return nil
+	}
 
-	applyDevnetUnzenTimeOverride(ctx)
-
+	require.NoError(t, app.Run([]string{"test"}))
 	require.Equal(t, uint64(7), gethcore.DevnetUnzenTime)
+
+	require.NoError(t, app.Run([]string{"test", "--taiko.devnet-unzen-time", "42"}))
+	require.Equal(t, uint64(42), gethcore.DevnetUnzenTime)
 }
 
 // testApp is a SubcommandApplication that starts at once and records whether Close ran.
 type testApp struct{ closed atomic.Bool }
 
 func (a *testApp) InitFromCli(context.Context, *cli.Context) error { return nil }
-func (a *testApp) Name() string                                    { return "test" }
-func (a *testApp) Start() error                                    { return nil }
-func (a *testApp) Close(context.Context)                           { a.closed.Store(true) }
+func (a *testApp) Start()                                          {}
+func (a *testApp) Close()                                          { a.closed.Store(true) }
 
 // runSubcommandAction runs SubcommandAction for app with metrics served on
 // 127.0.0.1:port, and returns a channel that receives the action's result.

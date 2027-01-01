@@ -49,7 +49,7 @@ func TestTryLastFinalizedCheckpointRequiresProtocolHash(t *testing.T) {
 }
 
 func TestWithoutInsertions(t *testing.T) {
-	inserter := NewBlocksInserter(nil, nil, nil, nil)
+	inserter := NewBlocksInserter(nil, nil, nil)
 	inserted := make(chan struct{})
 
 	require.NoError(t, inserter.WithoutInsertions(func() error {

@@ -140,7 +140,3 @@ func (c *p2pSyncedChain) GetBlockByNumber(number gethrpc.BlockNumber, fullTx boo
 	}
 	return block, nil
 }
-
-func (c *p2pSyncedChain) GetBlockByHash(common.Hash, bool) (map[string]any, error) {
-	return c.GetBlockByNumber(0, true)
-}

@@ -42,35 +42,29 @@ func validateTransactionEncoding(tx *types.Transaction) error {
 		{"maxPriorityFeePerGas", tx.GasTipCap(), 128},
 		{"value", tx.Value(), 256},
 	} {
-		if field.value.Sign() < 0 || field.value.BitLen() > field.bits {
+		if field.value.BitLen() > field.bits {
 			return fmt.Errorf("%s exceeds uint%d", field.name, field.bits)
 		}
 	}
 	v, r, s := tx.RawSignatureValues()
-	if r.Sign() < 0 || r.BitLen() > 256 || s.Sign() < 0 || s.BitLen() > 256 {
+	if r.BitLen() > 256 || s.BitLen() > 256 {
 		return fmt.Errorf("signature scalar exceeds uint256")
-	}
-	if tx.Type() == types.LegacyTxType {
-		if v.Cmp(big.NewInt(27)) == 0 || v.Cmp(big.NewInt(28)) == 0 {
-			return nil
-		}
-		if v.Cmp(big.NewInt(35)) < 0 {
-			return fmt.Errorf("invalid legacy signature v")
-		}
-		chainID := new(big.Int).Rsh(new(big.Int).Sub(v, big.NewInt(35)), 1)
-		if !chainID.IsUint64() {
-			return fmt.Errorf("legacy chain ID exceeds uint64")
-		}
-		return nil
 	}
 	if !tx.ChainId().IsUint64() {
 		return fmt.Errorf("chain ID exceeds uint64")
 	}
-	if v.Sign() < 0 || v.BitLen() > 1 {
+	if tx.Type() == types.LegacyTxType {
+		// 27 and 28 are signatures without a chain ID; EIP-155 values start at 35.
+		if v.Cmp(big.NewInt(35)) < 0 && v.Cmp(big.NewInt(27)) != 0 && v.Cmp(big.NewInt(28)) != 0 {
+			return fmt.Errorf("invalid legacy signature v")
+		}
+		return nil
+	}
+	if v.BitLen() > 1 {
 		return fmt.Errorf("invalid typed transaction parity")
 	}
 	if tx.Type() == types.BlobTxType {
-		if fee := tx.BlobGasFeeCap(); fee.Sign() < 0 || fee.BitLen() > 128 {
+		if tx.BlobGasFeeCap().BitLen() > 128 {
 			return fmt.Errorf("maxFeePerBlobGas exceeds uint128")
 		}
 		if tx.BlobTxSidecar() != nil {

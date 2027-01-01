@@ -22,10 +22,6 @@ const (
 	AnchorMaxOffset = uint64(128)
 	// MainnetAnchorMaxOffset The maximum anchor block number offset from the proposal origin block number on mainnet.
 	MainnetAnchorMaxOffset = uint64(512)
-	// TimestampMaxOffset The maximum timestamp offset from the proposal origin timestamp on Hoodi.
-	TimestampMaxOffset = uint64(12) * AnchorMaxOffset
-	// MainnetTimestampMaxOffset The maximum timestamp offset from the proposal origin timestamp on mainnet.
-	MainnetTimestampMaxOffset = uint64(12) * MainnetAnchorMaxOffset
 	// MaxBlockGasLimitMaxChange The maximum block gas limit change per block,
 	// expressed in millionths (1/1,000,000).
 	MaxBlockGasLimitMaxChange = 200 // 0.02%
@@ -35,60 +31,44 @@ const (
 	MinBlockGasLimit = 10_000_000
 	// MaxBlockGasLimit The maximum block gas limit.
 	MaxBlockGasLimit = 45_000_000
-	// MainnetAnchorCheckSkipProposalOffset is the proposal offset after which anchor checks can be skipped on mainnet.
+	// MainnetAnchorCheckSkipProposalOffset is the last mainnet proposal whose parent anchor is read from the
+	// anchor transaction.
 	MainnetAnchorCheckSkipProposalOffset = uint64(7)
 )
 
-// BlockManifest represents the blocks inside a derivation source.
 type BlockManifest struct {
-	// The timestamp of the block
-	Timestamp uint64 `json:"timestamp"`
-	// The coinbase of the block
-	Coinbase common.Address `json:"coinbase"`
-	// The anchor block number. This field can be zero, if so, this block will use the
-	// most recent anchor in a previous block
-	AnchorBlockNumber uint64 `json:"anchorBlockNumber"`
-	// The block's gas limit
-	GasLimit uint64 `json:"gasLimit"`
-	// The transactions for this block
-	Transactions types.Transactions `json:"transactions"`
+	Timestamp uint64         `json:"timestamp"`
+	Coinbase  common.Address `json:"coinbase"`
+	// The anchor block number. If it is below the parent's, the default source replaces the whole source.
+	// Forced inclusions inherit the parent's anchor instead.
+	AnchorBlockNumber uint64             `json:"anchorBlockNumber"`
+	GasLimit          uint64             `json:"gasLimit"`
+	Transactions      types.Transactions `json:"transactions"`
 }
 
-// DerivationSourceManifest represents a derivation source manifest containing blocks for one source.
 type DerivationSourceManifest struct {
 	Blocks []*BlockManifest `json:"blocks"`
 }
 
-// AnchorMaxOffsetByChainID returns the maximum anchor offset based on chainID.
 func AnchorMaxOffsetByChainID(chainID *big.Int) uint64 {
-	if chainID != nil && chainID.Cmp(params.TaikoMainnetNetworkID) == 0 {
+	if chainID.Cmp(params.TaikoMainnetNetworkID) == 0 {
 		return MainnetAnchorMaxOffset
 	}
 
 	return AnchorMaxOffset
 }
 
-// TimestampMaxOffsetByChainID returns the maximum timestamp offset based on chainID.
 func TimestampMaxOffsetByChainID(chainID *big.Int) uint64 {
-	if chainID != nil && chainID.Cmp(params.TaikoMainnetNetworkID) == 0 {
-		return MainnetTimestampMaxOffset
-	}
-
-	return TimestampMaxOffset
+	return 12 * AnchorMaxOffsetByChainID(chainID)
 }
 
 // ShastaForkTimeByChainID returns the Shasta fork activation timestamp based on chainID.
 //
-// The values are sourced from the taiko-geth fork schedule (the same source consumed by
-// pkg/config.ChainConfig), so the driver stays in lockstep with the execution client. A return
-// value of 0 means Shasta is active from genesis for the internal devnet, which imposes no
-// additional lower-bound constraint on derived block timestamps. Unknown or nil chain IDs are
+// The values are sourced from the taiko-geth fork schedule, so the driver stays in lockstep with the
+// execution client. A return value of 0 means Shasta is active from genesis for the internal devnet,
+// which imposes no additional lower-bound constraint on derived block timestamps. Unknown chain IDs are
 // treated as genesis-activated (0).
 func ShastaForkTimeByChainID(chainID *big.Int) uint64 {
-	if chainID == nil {
-		return 0
-	}
-
 	switch chainID.Uint64() {
 	case params.TaikoMainnetNetworkID.Uint64():
 		return gethcore.MainnetShastaTime

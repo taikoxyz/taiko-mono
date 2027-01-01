@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum-optimism/optimism/op-service/txmgr/metrics"
 	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/stretchr/testify/suite"
@@ -33,44 +34,50 @@ type ClientTestSuite struct {
 
 func (s *ClientTestSuite) SetupTest() {
 	LoadEnv()
-	// Default logger
 	ver, err := strconv.Atoi(os.Getenv("VERBOSITY"))
 	s.Nil(err)
 	glogger := log.NewGlogHandler(log.NewTerminalHandler(os.Stdout, true))
 	glogger.Verbosity(log.FromLegacyLevel(ver))
 	log.SetDefault(log.NewLogger(glogger))
 
-	var (
-		testAddrPrivKey   = s.KeyFromEnv("TEST_ACCOUNT_PRIVATE_KEY")
-		l1ProposerPrivKey = s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY")
-	)
+	s.TestAddrPrivKey = s.KeyFromEnv("TEST_ACCOUNT_PRIVATE_KEY")
+	s.TestAddr = crypto.PubkeyToAddress(s.TestAddrPrivKey.PublicKey)
 
-	s.TestAddrPrivKey = testAddrPrivKey
-	s.TestAddr = crypto.PubkeyToAddress(testAddrPrivKey.PublicKey)
-
-	jwtSecret, err := jwt.ParseSecretFromFile(os.Getenv("JWT_SECRET"))
-	s.Nil(err)
-	s.NotEmpty(jwtSecret)
-
-	rpcCli, err := rpc.NewClient(context.Background(), &rpc.ClientConfig{
-		L1Endpoint:         os.Getenv("L1_WS"),
-		L2Endpoint:         os.Getenv("L2_WS"),
-		InboxAddress:       common.HexToAddress(os.Getenv("INBOX")),
-		TaikoAnchorAddress: common.HexToAddress(os.Getenv("TAIKO_ANCHOR")),
-		L2EngineEndpoint:   os.Getenv("L2_AUTH"),
-		JwtSecret:          string(jwtSecret),
-	})
+	rpcCli, err := rpc.NewClient(context.Background(), s.ClientConfig())
 	s.Nil(err)
 	s.RPCClient = rpcCli
 
 	s.Nil(s.RPCClient.WaitTillL2ExecutionEngineSynced(context.Background()))
 	s.ensureActivePreconfOperator()
 
-	// At the beginning of each test, reset the L2 chain to its Shasta-only base state.
+	// Reset the L2 chain once before the first test; TearDownTest resets it after every test.
 	s.once.Do(func() {
-		s.resetToBaseBlock(l1ProposerPrivKey)
+		s.resetToBaseBlock()
 		s.testnetL1SnapshotID = s.SetL1Snapshot()
 	})
+}
+
+func (s *ClientTestSuite) ClientConfig() *rpc.ClientConfig {
+	jwtSecret, err := jwt.ParseSecretFromFile(os.Getenv("JWT_SECRET"))
+	s.Nil(err)
+	s.NotEmpty(jwtSecret)
+
+	return &rpc.ClientConfig{
+		L1Endpoint:         os.Getenv("L1_WS"),
+		L2Endpoint:         os.Getenv("L2_WS"),
+		InboxAddress:       common.HexToAddress(os.Getenv("INBOX")),
+		TaikoAnchorAddress: common.HexToAddress(os.Getenv("TAIKO_ANCHOR")),
+		L2EngineEndpoint:   os.Getenv("L2_AUTH"),
+		JwtSecret:          string(jwtSecret),
+	}
+}
+
+func (s *ClientTestSuite) TxMgrConfig(key *ecdsa.PrivateKey) *txmgr.CLIConfig {
+	cfg := txmgr.NewCLIConfig(os.Getenv("L1_WS"), txmgr.DefaultBatcherFlagValues)
+	cfg.NumConfirmations = 0
+	cfg.PrivateKey = common.Bytes2Hex(crypto.FromECDSA(key))
+	cfg.ReceiptQueryInterval = time.Second
+	return &cfg
 }
 
 func (s *ClientTestSuite) TxMgr(name string, key *ecdsa.PrivateKey) txmgr.TxManager {
@@ -78,21 +85,7 @@ func (s *ClientTestSuite) TxMgr(name string, key *ecdsa.PrivateKey) txmgr.TxMana
 		name,
 		log.Root(),
 		new(metrics.NoopTxMetrics),
-		txmgr.CLIConfig{
-			L1RPCURL:                  os.Getenv("L1_WS"),
-			NumConfirmations:          0,
-			SafeAbortNonceTooLowCount: txmgr.DefaultBatcherFlagValues.SafeAbortNonceTooLowCount,
-			PrivateKey:                common.Bytes2Hex(crypto.FromECDSA(key)),
-			FeeLimitMultiplier:        txmgr.DefaultBatcherFlagValues.FeeLimitMultiplier,
-			FeeLimitThresholdGwei:     txmgr.DefaultBatcherFlagValues.FeeLimitThresholdGwei,
-			MinBaseFeeGwei:            txmgr.DefaultBatcherFlagValues.MinBaseFeeGwei,
-			MinTipCapGwei:             txmgr.DefaultBatcherFlagValues.MinTipCapGwei,
-			ResubmissionTimeout:       txmgr.DefaultBatcherFlagValues.ResubmissionTimeout,
-			ReceiptQueryInterval:      1 * time.Second,
-			NetworkTimeout:            txmgr.DefaultBatcherFlagValues.NetworkTimeout,
-			TxSendTimeout:             txmgr.DefaultBatcherFlagValues.TxSendTimeout,
-			TxNotInMempoolTimeout:     txmgr.DefaultBatcherFlagValues.TxNotInMempoolTimeout,
-		},
+		*s.TxMgrConfig(key),
 	)
 	s.Nil(err)
 	return txmgr
@@ -106,32 +99,24 @@ func (s *ClientTestSuite) KeyFromEnv(envName string) *ecdsa.PrivateKey {
 
 func (s *ClientTestSuite) TearDownTest() {
 	s.RevertL1Snapshot(s.testnetL1SnapshotID)
-	s.resetToBaseBlock(s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY"))
+	s.resetToBaseBlock()
 	s.testnetL1SnapshotID = s.SetL1Snapshot()
-}
-
-func (s *ClientTestSuite) TearDownSuite() {
-	s.RevertL1Snapshot(s.testnetL1SnapshotID)
 }
 
 func (s *ClientTestSuite) SetHead(headNum *big.Int) {
 	switch os.Getenv("L2_NODE") {
 	case "l2_geth":
-		s.Nil(rpc.SetHead(context.Background(), s.RPCClient.L2, headNum))
-		return
+		s.Nil(s.RPCClient.L2.CallContext(context.Background(), nil, "debug_setHead", hexutil.EncodeBig(headNum)))
 	case "l2_reth":
 		s.setHeadByForkchoiceAncestor(headNum)
-		return
 	}
+	s.Nil(s.RPCClient.L2Engine.SetHeadL1Origin(context.Background(), headNum))
 }
 
 func (s *ClientTestSuite) setHeadByForkchoiceAncestor(headNum *big.Int) {
 	ctx := context.Background()
 
 	block, err := s.RPCClient.L2.BlockByNumber(ctx, headNum)
-	s.Nil(err)
-
-	l1Origin, err := s.RPCClient.L2.L1OriginByID(ctx, block.Number())
 	s.Nil(err)
 
 	fcRes, err := s.RPCClient.L2Engine.ForkchoiceUpdate(
@@ -150,9 +135,6 @@ func (s *ClientTestSuite) setHeadByForkchoiceAncestor(headNum *big.Int) {
 	s.Nil(err)
 	s.Equal(block.Hash(), head.Hash())
 
-	_, err = s.RPCClient.L2Engine.SetHeadL1Origin(ctx, l1Origin.BlockID)
-	s.Nil(err)
-
 	s.clearTxPoolAfterReorg(ctx)
 }
 
@@ -162,28 +144,12 @@ func (s *ClientTestSuite) ParseL1HttpURLFromEnv() *url.URL {
 	return u
 }
 
-func (s *ClientTestSuite) SetL1Automine(automine bool) {
-	s.Nil(s.RPCClient.L1.CallContext(context.Background(), nil, "evm_setAutomine", automine))
-}
-
-func (s *ClientTestSuite) SetIntervalMining(time uint64) {
-	s.Nil(s.RPCClient.L1.CallContext(context.Background(), nil, "evm_setIntervalMining", time))
-}
-
-func (s *ClientTestSuite) IncreaseTime(time uint64) {
-	var result uint64
-	s.Nil(s.RPCClient.L1.CallContext(context.Background(), &result, "evm_increaseTime", time))
-	s.NotNil(result)
-}
-
 func (s *ClientTestSuite) L1Mine() {
 	s.Nil(s.RPCClient.L1.CallContext(context.Background(), nil, "evm_mine"))
 }
 
 func (s *ClientTestSuite) SetNextBlockTimestamp(time uint64) {
-	var result uint64
-	s.Nil(s.RPCClient.L1.CallContext(context.Background(), &result, "evm_setNextBlockTimestamp", time))
-	s.NotNil(result)
+	s.Nil(s.RPCClient.L1.CallContext(context.Background(), nil, "evm_setNextBlockTimestamp", time))
 }
 
 func (s *ClientTestSuite) SetL1Snapshot() string {
@@ -194,8 +160,6 @@ func (s *ClientTestSuite) SetL1Snapshot() string {
 }
 
 func (s *ClientTestSuite) ensureActivePreconfOperator() {
-	s.NotNil(s.RPCClient.ShastaClients.PreconfWhitelist)
-
 	expected := crypto.PubkeyToAddress(s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY").PublicKey)
 	operator, err := s.RPCClient.GetPreconfWhiteListOperator(nil)
 	s.Nil(err)
@@ -227,15 +191,6 @@ func (s *ClientTestSuite) RevertL1Snapshot(snapshotID string) {
 	var revertRes bool
 	s.Nil(s.RPCClient.L1.CallContext(context.Background(), &revertRes, "evm_revert", snapshotID))
 	s.True(revertRes)
-}
-
-func (s *ClientTestSuite) SetBlockTimestampInterval(interval time.Duration) {
-	s.Nil(s.RPCClient.L1.CallContext(
-		context.Background(),
-		nil,
-		"anvil_setBlockTimestampInterval",
-		interval.Seconds(),
-	))
 }
 
 func (s *ClientTestSuite) forkTo(attributes *engine.PayloadAttributes, parentHash common.Hash) {

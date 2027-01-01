@@ -8,33 +8,26 @@ import (
 	"github.com/ethereum/go-ethereum/beacon/engine"
 	"github.com/ethereum/go-ethereum/log"
 
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/state"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
-// Syncer responsible for letting the L2 execution engine catching up with protocol's latest
-// verified block through P2P beacon sync.
+// Syncer lets the L2 execution engine catch up with the checkpoint node through P2P beacon sync.
 type Syncer struct {
 	ctx             context.Context
 	rpc             *rpc.Client
-	state           *state.State
-	progressTracker *SyncProgressTracker // Sync progress tracker
+	progressTracker *SyncProgressTracker
 }
 
-// NewSyncer creates a new syncer instance.
 func NewSyncer(
 	ctx context.Context,
 	rpc *rpc.Client,
-	state *state.State,
 	progressTracker *SyncProgressTracker,
 ) *Syncer {
-	return &Syncer{ctx, rpc, state, progressTracker}
+	return &Syncer{ctx, rpc, progressTracker}
 }
 
-// TriggerBeaconSync triggers the L2 execution engine to start performing a beacon sync, if the
-// latest verified block has changed.
+// TriggerBeaconSync starts a beacon sync of the L2 execution engine to the given block if NeedReSync asks for one.
 func (s *Syncer) TriggerBeaconSync(blockID uint64) error {
-	// If we don't need to trigger another beacon sync, just return.
 	needResync, err := s.progressTracker.NeedReSync(new(big.Int).SetUint64(blockID))
 	if err != nil {
 		return fmt.Errorf("failed to check if resync is needed: %w", err)
@@ -51,7 +44,15 @@ func (s *Syncer) TriggerBeaconSync(blockID uint64) error {
 		)
 	}
 
-	headPayload, err := s.getBlockPayload(s.ctx, blockID)
+	block, err := s.rpc.L2CheckPoint.BlockByNumber(s.ctx, new(big.Int).SetUint64(blockID))
+	if err != nil {
+		return fmt.Errorf("failed to get block %d: %w", blockID, err)
+	}
+
+	log.Info("Block to sync retrieved", "number", block.Number(), "hash", block.Hash())
+
+	envelope := engine.BlockToExecutableData(block, nil, nil, nil)
+	headPayload, err := rpc.NormalizeExecutableData(s.rpc.L2.ChainID, envelope.ExecutionPayload, envelope.BlockValue)
 	if err != nil {
 		return fmt.Errorf("failed to get block payload: %w", err)
 	}
@@ -75,28 +76,13 @@ func (s *Syncer) TriggerBeaconSync(blockID uint64) error {
 		return fmt.Errorf("unexpected ForkchoiceUpdate response status: %s", fcRes.PayloadStatus.Status)
 	}
 
-	// Update sync status.
-	s.progressTracker.UpdateMeta(new(big.Int).SetUint64(blockID), headPayload.BlockHash)
+	s.progressTracker.UpdateMeta(new(big.Int).SetUint64(blockID))
 
 	log.Info(
 		"⛓️ Beacon sync triggered",
 		"newHeadID", blockID,
-		"newHeadHash", s.progressTracker.LastSyncedBlockHash(),
+		"newHeadHash", headPayload.BlockHash,
 	)
 
 	return nil
-}
-
-// getBlockPayload fetches the block's header, and converts it to an Engine API executable data,
-// which will be used to let the node start beacon syncing.
-func (s *Syncer) getBlockPayload(ctx context.Context, blockID uint64) (*engine.ExecutableData, error) {
-	block, err := s.rpc.L2CheckPoint.BlockByNumber(s.ctx, new(big.Int).SetUint64(blockID))
-	if err != nil {
-		return nil, fmt.Errorf("failed to get block %d: %w", blockID, err)
-	}
-
-	log.Info("Block to sync retrieved", "number", block.Number(), "hash", block.Hash())
-
-	envelope := engine.BlockToExecutableData(block, nil, nil, nil)
-	return rpc.NormalizeExecutableData(s.rpc.L2.ChainID, envelope.ExecutionPayload, envelope.BlockValue)
 }

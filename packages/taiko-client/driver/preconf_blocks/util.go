@@ -28,16 +28,10 @@ func headerToEnvelope(
 	endOfSequencing *bool,
 	isForcedInclusion *bool,
 	signature *[65]byte,
-) (*eth.ExecutionPayloadEnvelope, error) {
-	// If the base fee is too large to fit in a uint256, we should return an error instead of silently truncating it.
-	var u256 uint256.Int
-	if overflow := u256.SetFromBig(header.BaseFee); overflow {
-		return nil, fmt.Errorf("failed to convert base fee to uint256: %v", overflow)
-	}
-
+) *eth.ExecutionPayloadEnvelope {
 	envelope := &eth.ExecutionPayloadEnvelope{
 		ExecutionPayload: &eth.ExecutionPayload{
-			BaseFeePerGas: eth.Uint256Quantity(u256),
+			BaseFeePerGas: eth.Uint256Quantity(*uint256.MustFromBig(header.BaseFee)),
 			ParentHash:    header.ParentHash,
 			FeeRecipient:  header.Coinbase,
 			StateRoot:     eth.Bytes32(header.Root),
@@ -59,17 +53,16 @@ func headerToEnvelope(
 	if header.Difficulty != nil && header.Difficulty.Cmp(common.Big0) > 0 {
 		envelope.HeaderDifficulty = new(big.Int).Set(header.Difficulty)
 	}
-	return envelope, nil
+	return envelope
 }
 
-// blockToEnvelope converts a block to an ExecutionPayloadEnvelope.
 func blockToEnvelope(
 	block *types.Block,
 	endOfSequencing *bool,
 	isForcedInclusion *bool,
 	signature *[65]byte,
 ) (*eth.ExecutionPayloadEnvelope, error) {
-	txs, err := utils.EncodeAndCompressTxList(block.Transactions())
+	txs, err := utils.EncodeAndCompress(block.Transactions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode and compress transaction list: %w", err)
 	}
@@ -80,7 +73,7 @@ func blockToEnvelope(
 		endOfSequencing,
 		isForcedInclusion,
 		signature,
-	)
+	), nil
 }
 
 // checkMessageBlockNumber checks if the block number of the message is greater than the

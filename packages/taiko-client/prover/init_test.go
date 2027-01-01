@@ -8,10 +8,6 @@ import (
 	producer "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_producer"
 )
 
-func (s *ProverTestSuite) TestInitUsesShastaSubmitterOnly() {
-	s.NotNil(s.p.proofSubmitter)
-}
-
 func TestVerifierIDsByProofTypeUsesSGXRethVerifierID(t *testing.T) {
 	require.Equal(t, uint8(4), verifierIDsByProofType()[producer.ProofTypeSgx])
 }

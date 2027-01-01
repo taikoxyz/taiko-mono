@@ -2,85 +2,35 @@ package rpc
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
+	"math/big"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/event"
+	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 )
 
-// fakeHeaderJSON returns a minimal valid eth_getBlockByNumber response body for
-// block number n, used by tests that mock a JSON-RPC server.
-func fakeHeaderJSON(n uint64) string {
-	const tmpl = `{` +
-		`"number":"0x%x",` +
-		`"hash":"0x%064x",` +
-		`"parentHash":"0x%064x",` +
-		`"stateRoot":"0x%064x",` +
-		`"transactionsRoot":"0x%064x",` +
-		`"receiptsRoot":"0x%064x",` +
-		`"logsBloom":"0x%0512x",` +
-		`"difficulty":"0x0",` +
-		`"gasLimit":"0x0",` +
-		`"gasUsed":"0x0",` +
-		`"timestamp":"0x0",` +
-		`"extraData":"0x",` +
-		`"mixHash":"0x%064x",` +
-		`"nonce":"0x0000000000000000",` +
-		`"sha3Uncles":"0x%064x",` +
-		`"miner":"0x%040x",` +
-		`"size":"0x0",` +
-		`"totalDifficulty":"0x0",` +
-		`"uncles":[],` +
-		`"transactions":[]` +
-		`}`
-	return fmt.Sprintf(tmpl, n, n, n-1, 0, 0, 0, 0, 0, 0, 0)
-}
+// advancingL1 reports a head that is one block higher on each call.
+type advancingL1 struct{ head atomic.Int64 }
 
-func TestSubscribeEvent(t *testing.T) {
-	sub := SubscribeEvent("test", func(_ context.Context) (event.Subscription, error) {
-		return event.NewSubscription(func(_ <-chan struct{}) error { return nil }), nil
-	})
-	require.NotNil(t, sub)
-	sub.Unsubscribe()
-}
+func (*advancingL1) ChainId() hexutil.Uint64 { return 1 }
 
-func TestSubscribeChainHead(t *testing.T) {
-	client := newTestClient(t)
-	sub := SubscribeChainHead(client.L1, make(chan *types.Header, 1024), 3*time.Second)
-	require.NotNil(t, sub)
-	sub.Unsubscribe()
+func (l1 *advancingL1) GetBlockByNumber(gethrpc.BlockNumber, bool) *types.Header {
+	return &types.Header{Number: big.NewInt(l1.head.Add(1)), Difficulty: common.Big0}
 }
 
 func TestPollChainHead_DeliversAndStops(t *testing.T) {
-	var blockNum atomic.Uint64
-	blockNum.Store(100)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		var req struct {
-			ID     int    `json:"id"`
-			Method string `json:"method"`
-		}
-		_ = json.Unmarshal(body, &req)
-		var result string
-		switch req.Method {
-		case "eth_chainId":
-			result = `"0x1"`
-		case "eth_getBlockByNumber":
-			n := blockNum.Add(1)
-			result = fakeHeaderJSON(n)
-		default:
-			result = `null`
-		}
-		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":%s}`, req.ID, result)
-	}))
+	l1 := new(advancingL1)
+	l1.head.Store(100)
+	server := gethrpc.NewServer()
+	t.Cleanup(server.Stop)
+	require.NoError(t, server.RegisterName("eth", l1))
+	srv := httptest.NewServer(server)
 	t.Cleanup(srv.Close)
 
 	c, err := NewEthClient(context.Background(), srv.URL, time.Second)
@@ -88,7 +38,7 @@ func TestPollChainHead_DeliversAndStops(t *testing.T) {
 	require.True(t, c.IsHTTP())
 
 	ch := make(chan *types.Header, 4)
-	sub := pollChainHead(context.Background(), c, ch, 20*time.Millisecond)
+	sub := pollChainHead(c, ch, 20*time.Millisecond)
 
 	select {
 	case h := <-ch:

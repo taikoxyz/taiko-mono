@@ -8,7 +8,6 @@ import (
 	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
 
@@ -17,101 +16,31 @@ import (
 )
 
 var (
-	l1Endpoint      = "http://localhost:8545"
-	l2Endpoint      = "http://localhost:9545"
-	inbox           = common.HexToAddress("0x00000000000000000000000000000000000000aa")
-	taikoAnchor     = common.HexToAddress("0x00000000000000000000000000000000000000bb")
-	proposeInterval = "10s"
-	rpcTimeout      = "5s"
+	inbox       = common.HexToAddress("0x00000000000000000000000000000000000000aa")
+	taikoAnchor = common.HexToAddress("0x00000000000000000000000000000000000000bb")
 )
 
-func (s *ProposerTestSuite) TestProposerConfigShastaOnlySurface() {
-	goldenTouchKey, err := crypto.ToECDSA(common.FromHex(encoding.GoldenTouchPrivKey))
-	s.Nil(err)
-	goldenTouchAddress := crypto.PubkeyToAddress(goldenTouchKey.PublicKey)
+func TestNewConfigFromCliContext(t *testing.T) {
+	recipient := common.HexToAddress("0x00000000000000000000000000000000000000cc")
+	key := []string{"--" + flags.L1ProposerPrivKey.Name, encoding.GoldenTouchPrivKey}
 
-	app := cli.NewApp()
-	app.Flags = []cli.Flag{
-		&cli.StringFlag{Name: flags.L1WSEndpoint.Name},
-		&cli.StringFlag{Name: flags.L2WSEndpoint.Name},
-		&cli.StringFlag{Name: flags.InboxAddress.Name},
-		&cli.StringFlag{Name: flags.TaikoAnchorAddress.Name},
-		&cli.StringFlag{Name: flags.L1ProposerPrivKey.Name},
-		&cli.StringFlag{Name: flags.L2SuggestedFeeRecipient.Name},
-		&cli.DurationFlag{Name: flags.MinProposingInternal.Name},
-		&cli.DurationFlag{Name: flags.ProposeInterval.Name},
-		&cli.DurationFlag{Name: flags.RPCTimeout.Name},
-	}
-	app.Flags = append(app.Flags, flags.TxmgrFlags...)
+	cfg, err := newConfigFromProposerFlags(t, append(key,
+		"--"+flags.L2SuggestedFeeRecipient.Name, recipient.Hex(),
+		"--"+flags.ProposeInterval.Name, "10s",
+		"--"+flags.RPCTimeout.Name, "5s",
+	)...)
+	require.NoError(t, err)
+	require.Equal(t, "ws://localhost:8546", cfg.L1Endpoint)
+	require.Equal(t, "ws://localhost:9546", cfg.L2Endpoint)
+	require.Equal(t, inbox, cfg.InboxAddress)
+	require.Equal(t, taikoAnchor, cfg.TaikoAnchorAddress)
+	require.Equal(t, encoding.GoldenTouchPrivKey, cfg.TxmgrConfigs.PrivateKey)
+	require.Equal(t, recipient, cfg.L2SuggestedFeeRecipient)
+	require.Equal(t, 10*time.Second, cfg.ProposeInterval)
+	require.Equal(t, 5*time.Second, cfg.Timeout)
 
-	app.Action = func(cliCtx *cli.Context) error {
-		c, err := NewConfigFromCliContext(cliCtx)
-		s.Nil(err)
-		s.Equal(l1Endpoint, c.L1Endpoint)
-		s.Equal(l2Endpoint, c.L2Endpoint)
-		s.Equal(inbox.String(), c.InboxAddress.String())
-		s.Equal(taikoAnchor.String(), c.TaikoAnchorAddress.String())
-		s.Equal(goldenTouchAddress, crypto.PubkeyToAddress(c.L1ProposerPrivKey.PublicKey))
-		s.Equal(goldenTouchAddress, c.L2SuggestedFeeRecipient)
-		s.Equal(float64(10), c.ProposeInterval.Seconds())
-		s.Equal(5*time.Second, c.Timeout)
-		return nil
-	}
-
-	s.Nil(app.Run([]string{
-		"TestProposerConfigShastaOnlySurface",
-		"--" + flags.L1WSEndpoint.Name, l1Endpoint,
-		"--" + flags.L2WSEndpoint.Name, l2Endpoint,
-		"--" + flags.InboxAddress.Name, inbox.Hex(),
-		"--" + flags.TaikoAnchorAddress.Name, taikoAnchor.Hex(),
-		"--" + flags.L1ProposerPrivKey.Name, encoding.GoldenTouchPrivKey,
-		"--" + flags.L2SuggestedFeeRecipient.Name, goldenTouchAddress.Hex(),
-		"--" + flags.ProposeInterval.Name, proposeInterval,
-		"--" + flags.RPCTimeout.Name, rpcTimeout,
-		"--" + flags.TxGasLimit.Name, "100000",
-	}))
-}
-
-func (s *ProposerTestSuite) TestNewConfigFromCliContextPrivKeyErr() {
-	app := s.SetupApp()
-
-	s.ErrorContains(app.Run([]string{
-		"TestNewConfigFromCliContextPrivKeyErr",
-		"--" + flags.L1ProposerPrivKey.Name, string(common.FromHex("0x")),
-	}), "invalid L1 proposer private key")
-}
-
-func (s *ProposerTestSuite) TestNewConfigFromCliContextL2RecipErr() {
-	app := s.SetupApp()
-
-	s.ErrorContains(app.Run([]string{
-		"TestNewConfigFromCliContextL2RecipErr",
-		"--" + flags.L1ProposerPrivKey.Name, encoding.GoldenTouchPrivKey,
-		"--" + flags.ProposeInterval.Name, proposeInterval,
-		"--" + flags.MinProposingInternal.Name, proposeInterval,
-		"--" + flags.L2SuggestedFeeRecipient.Name, "notAnAddress",
-	}), "invalid L2 suggested fee recipient address")
-}
-
-func (s *ProposerTestSuite) SetupApp() *cli.App {
-	app := cli.NewApp()
-	app.Flags = []cli.Flag{
-		&cli.StringFlag{Name: flags.L1WSEndpoint.Name},
-		&cli.StringFlag{Name: flags.L2WSEndpoint.Name},
-		&cli.StringFlag{Name: flags.InboxAddress.Name},
-		&cli.StringFlag{Name: flags.TaikoAnchorAddress.Name},
-		&cli.StringFlag{Name: flags.L1ProposerPrivKey.Name},
-		&cli.StringFlag{Name: flags.L2SuggestedFeeRecipient.Name},
-		&cli.DurationFlag{Name: flags.MinProposingInternal.Name},
-		&cli.DurationFlag{Name: flags.ProposeInterval.Name},
-		&cli.DurationFlag{Name: flags.RPCTimeout.Name},
-	}
-	app.Flags = append(app.Flags, flags.TxmgrFlags...)
-	app.Action = func(ctx *cli.Context) error {
-		_, err := NewConfigFromCliContext(ctx)
-		return err
-	}
-	return app
+	_, err = newConfigFromProposerFlags(t, append(key, "--"+flags.L2SuggestedFeeRecipient.Name, "notAnAddress")...)
+	require.ErrorContains(t, err, "invalid L2 suggested fee recipient address")
 }
 
 func TestNewConfigFromCliContextL1Signer(t *testing.T) {
@@ -125,7 +54,6 @@ func TestNewConfigFromCliContextL1Signer(t *testing.T) {
 	t.Run("remote signer", func(t *testing.T) {
 		cfg, err := newConfigFromProposerFlags(t, remote...)
 		require.NoError(t, err)
-		require.Nil(t, cfg.L1ProposerPrivKey)
 		for _, txmgrCfg := range []*txmgr.CLIConfig{cfg.TxmgrConfigs, cfg.PrivateTxmgrConfigs} {
 			require.Empty(t, txmgrCfg.PrivateKey)
 			require.Equal(t, endpoint, txmgrCfg.SignerCLIConfig.Endpoint)
@@ -139,7 +67,7 @@ func TestNewConfigFromCliContextL1Signer(t *testing.T) {
 
 	t.Run("neither", func(t *testing.T) {
 		_, err := newConfigFromProposerFlags(t)
-		require.ErrorContains(t, err, "must be set")
+		require.ErrorContains(t, err, "invalid L1 proposer private key: either")
 	})
 
 	t.Run("endpoint without address", func(t *testing.T) {

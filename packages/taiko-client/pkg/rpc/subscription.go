@@ -32,12 +32,22 @@ func SubscribeEvent(
 ) event.Subscription {
 	return event.ResubscribeErr(
 		backoff.DefaultMaxInterval,
-		func(ctx context.Context, err error) (event.Subscription, error) {
+		func(ctx context.Context, _ error) (event.Subscription, error) {
+			sub, err := handler(ctx)
 			if err != nil {
-				log.Warn("Failed to subscribe protocol event, try resubscribing", "event", eventName, "error", err)
+				log.Error("Create "+eventName+" subscription error", "error", err)
+				return nil, err
 			}
+			defer sub.Unsubscribe()
 
-			return handler(ctx)
+			// Wait here instead of returning the live subscription: ResubscribeErr then waits before it
+			// redials after a drop, and starts again at 6s when the subscription was up for over a minute.
+			select {
+			case err := <-sub.Err():
+				return sub, err
+			case <-ctx.Done():
+				return sub, ctx.Err()
+			}
 		},
 	)
 }
@@ -49,16 +59,8 @@ func SubscribeProposed(
 	taikoInbox *shastaBindings.ShastaInboxClient,
 	ch chan *shastaBindings.ShastaInboxClientProposed,
 ) event.Subscription {
-	return SubscribeEvent("Proposed", func(ctx context.Context) (event.Subscription, error) {
-		sub, err := taikoInbox.WatchProposed(nil, ch, nil, nil)
-		if err != nil {
-			log.Error("Create Inbox.Proposed subscription error", "error", err)
-			return nil, err
-		}
-
-		defer sub.Unsubscribe()
-
-		return waitSubErr(ctx, sub)
+	return SubscribeEvent("Inbox.Proposed", func(context.Context) (event.Subscription, error) {
+		return taikoInbox.WatchProposed(nil, ch, nil, nil)
 	})
 }
 
@@ -70,18 +72,10 @@ func SubscribeProved(
 	ch chan *shastaBindings.ShastaInboxClientProved,
 ) event.Subscription {
 	if l1.IsHTTP() {
-		return pollProved(context.Background(), l1, taikoInbox, ch, l1PollInterval)
+		return pollProved(l1, taikoInbox, ch, l1PollInterval)
 	}
-	return SubscribeEvent("Proved", func(ctx context.Context) (event.Subscription, error) {
-		sub, err := taikoInbox.WatchProved(nil, ch, nil)
-		if err != nil {
-			log.Error("Create Inbox.Proved subscription error", "error", err)
-			return nil, err
-		}
-
-		defer sub.Unsubscribe()
-
-		return waitSubErr(ctx, sub)
+	return SubscribeEvent("Inbox.Proved", func(context.Context) (event.Subscription, error) {
+		return taikoInbox.WatchProved(nil, ch, nil)
 	})
 }
 
@@ -94,39 +88,17 @@ func SubscribeChainHead(
 	pollInterval time.Duration,
 ) event.Subscription {
 	if client.IsHTTP() {
-		return pollChainHead(context.Background(), client, ch, pollInterval)
+		return pollChainHead(client, ch, pollInterval)
 	}
-	return SubscribeEvent("ChainHead", func(ctx context.Context) (event.Subscription, error) {
-		sub, err := client.SubscribeNewHead(ctx, ch)
-		if err != nil {
-			log.Error("Create chain head subscription error", "error", err)
-			return nil, err
-		}
-
-		defer sub.Unsubscribe()
-
-		return waitSubErr(ctx, sub)
+	return SubscribeEvent("chain head", func(ctx context.Context) (event.Subscription, error) {
+		return client.SubscribeNewHead(ctx, ch)
 	})
 }
 
-// waitSubErr keeps waiting until the given subscription failed.
-func waitSubErr(ctx context.Context, sub event.Subscription) (event.Subscription, error) {
-	select {
-	case err := <-sub.Err():
-		return sub, err
-	case <-ctx.Done():
-		return sub, ctx.Err()
-	}
-}
-
-// pollChainHead returns an event.Subscription that periodically calls
-// HeaderByNumber(nil) and forwards every observed canonical-head change on
-// ch. Used when the underlying client is HTTP-only and cannot use
-// eth_subscribe. We track both the last-seen height and hash so same-height
-// reorgs (block N replaced by a different block N) are still delivered, matching
-// the eth_subscribe("newHeads") posture from the WS path.
+// pollChainHead polls HeaderByNumber(nil) for HTTP-only clients, which cannot use eth_subscribe,
+// and sends each new head on ch, or drops it when ch is full. Heads are compared by hash, so a
+// same-height reorg is delivered too.
 func pollChainHead(
-	ctx context.Context,
 	client *EthClient,
 	ch chan *types.Header,
 	interval time.Duration,
@@ -135,33 +107,26 @@ func pollChainHead(
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 
-		var (
-			lastNumber uint64
-			lastHash   common.Hash
-		)
+		var lastHash common.Hash
 		for {
 			select {
 			case <-quit:
 				return nil
-			case <-ctx.Done():
-				return nil
 			case <-ticker.C:
-				h, err := client.HeaderByNumber(ctx, nil)
+				h, err := client.HeaderByNumber(context.Background(), nil)
 				if err != nil {
 					log.Warn("pollChainHead: HeaderByNumber failed", "err", err)
 					continue
 				}
-				n := h.Number.Uint64()
 				hash := h.Hash()
-				if n == lastNumber && hash == lastHash {
+				if hash == lastHash {
 					continue
 				}
 				select {
 				case ch <- h:
 				default:
-					log.Debug("pollChainHead: receiver channel full, dropping", "number", n, "hash", hash)
+					log.Debug("pollChainHead: receiver channel full, dropping", "number", h.Number.Uint64(), "hash", hash)
 				}
-				lastNumber = n
 				lastHash = hash
 			}
 		}
@@ -169,9 +134,7 @@ func pollChainHead(
 }
 
 // nextFilterRange computes the next [start, end] block range to poll for logs.
-// Returns ok=false when there's nothing new to fetch (head <= cursor). The
-// range is capped at maxRange blocks so long catch-ups don't produce a single
-// oversized eth_getLogs request.
+// Returns ok=false when there is nothing new to fetch (head <= cursor).
 func nextFilterRange(head, cursor, maxRange uint64) (start, end uint64, ok bool) {
 	if head <= cursor {
 		return 0, 0, false
@@ -187,7 +150,6 @@ func nextFilterRange(head, cursor, maxRange uint64) (start, end uint64, ok bool)
 // pollProved polls FilterProved over the L1 range advanced since the last tick
 // and forwards every event on ch. Used when the L1 client is HTTP-only.
 func pollProved(
-	ctx context.Context,
 	l1 *EthClient,
 	taikoInbox *shastaBindings.ShastaInboxClient,
 	ch chan *shastaBindings.ShastaInboxClientProved,
@@ -204,10 +166,8 @@ func pollProved(
 			select {
 			case <-quit:
 				return nil
-			case <-ctx.Done():
-				return nil
 			case <-ticker.C:
-				head, err := l1.BlockNumber(ctx)
+				head, err := l1.BlockNumber(context.Background())
 				if err != nil {
 					log.Warn("pollProved: BlockNumber failed", "err", err)
 					continue
@@ -227,7 +187,7 @@ func pollProved(
 				iter, err := taikoInbox.FilterProved(&bind.FilterOpts{
 					Start:   start,
 					End:     &end,
-					Context: ctx,
+					Context: context.Background(),
 				}, nil)
 				if err != nil {
 					log.Warn("pollProved: FilterProved failed", "start", start, "end", end, "err", err)

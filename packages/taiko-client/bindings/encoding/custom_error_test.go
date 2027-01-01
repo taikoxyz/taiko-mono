@@ -13,7 +13,7 @@ type testJSONError struct{}
 
 func (e *testJSONError) Error() string { return common.Bytes2Hex(randomBytes(10)) }
 
-func (e *testJSONError) ErrorData() interface{} { return "0x8a1c400f" }
+func (e *testJSONError) ErrorData() interface{} { return "0x7bb2c129" }
 
 type emptyTestJSONError struct{}
 
@@ -26,15 +26,15 @@ func TestTryParsingCustomError(t *testing.T) {
 	require.Equal(t, randomErr, TryParsingCustomError(errors.New(randomErr)).Error())
 
 	err := TryParsingCustomError(errors.New(
-		// L1_INVALID_BLOCK_ID
-		"VM Exception while processing transaction: reverted with an unrecognized custom error (return data: 0x8a1c400f)",
+		// SGX_INVALID_PROOF
+		"VM Exception while processing transaction: reverted with an unrecognized custom error (return data: 0x7bb2c129)",
 	))
 
-	require.True(t, strings.HasPrefix(err.Error(), "L1_INVALID_BLOCK_ID"))
+	require.True(t, strings.HasPrefix(err.Error(), "SGX_INVALID_PROOF"))
 
 	err = TryParsingCustomError(&testJSONError{})
 
-	require.True(t, strings.HasPrefix(err.Error(), "L1_INVALID_BLOCK_ID"))
+	require.True(t, strings.HasPrefix(err.Error(), "SGX_INVALID_PROOF"))
 
 	err = TryParsingCustomError(&emptyTestJSONError{})
 

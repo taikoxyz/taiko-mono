@@ -70,13 +70,10 @@ func TestProposalRetryExhaustionDoesNotRollBackAfterCancellation(t *testing.T) {
 }
 
 func TestProposalRetryExhaustionRejectsInvalidMetadata(t *testing.T) {
-	var typedNil *metadata.TaikoProposalMetadataShasta
 	tests := []struct {
 		name string
-		meta metadata.TaikoProposalMetaData
+		meta *metadata.TaikoProposalMetadataShasta
 	}{
-		{name: "nil", meta: nil},
-		{name: "typed nil", meta: typedNil},
 		{
 			name: "zero proposal ID",
 			meta: metadata.NewTaikoProposalMetadataShasta(

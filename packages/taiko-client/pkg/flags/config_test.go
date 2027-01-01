@@ -2,6 +2,7 @@ package flags
 
 import (
 	"crypto/ecdsa"
+	"slices"
 	"testing"
 
 	opsigner "github.com/ethereum-optimism/optimism/op-service/signer"
@@ -20,14 +21,8 @@ func TestReadSigner(t *testing.T) {
 	key := []string{"--key", encoding.GoldenTouchPrivKey}
 	endpoint := []string{"--" + opsigner.EndpointFlagName, "https://signer.example.com"}
 	address := []string{"--" + opsigner.AddressFlagName, signer.Hex()}
-	remote := append(append([]string{}, endpoint...), address...)
-	with := func(args ...[]string) []string {
-		var all []string
-		for _, a := range args {
-			all = append(all, a...)
-		}
-		return all
-	}
+	with := slices.Concat[[]string]
+	remote := with(endpoint, address)
 
 	for _, tc := range []struct {
 		name        string

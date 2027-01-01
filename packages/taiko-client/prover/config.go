@@ -1,7 +1,6 @@
 package prover
 
 import (
-	"crypto/ecdsa"
 	"fmt"
 	"math/big"
 	"strings"
@@ -16,24 +15,16 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
 	pkgFlags "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/flags"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/jwt"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 	proofSubmitter "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_submitter"
 )
 
-// Config contains the configurations to initialize a Taiko prover.
 type Config struct {
-	L1WsEndpoint                  string
-	L1BeaconEndpoint              string
-	L2WsEndpoint                  string
-	L2EngineEndpoint              string
-	JwtSecret                     string
-	InboxAddress                  common.Address
-	TaikoAnchorAddress            common.Address
-	L1ProverPrivKey               *ecdsa.PrivateKey
+	*rpc.ClientConfig
 	StartingProposalID            *big.Int
 	BackOffMaxRetries             uint64
 	BackOffRetryInterval          time.Duration
 	ProveUnassignedProposals      bool
-	RPCTimeout                    time.Duration
 	ProveBatchesGasLimit          uint64
 	RaikoHostEndpoint             string
 	RaikoApiKey                   string
@@ -54,7 +45,6 @@ type Config struct {
 	SGXRethCompanionProof         bool
 }
 
-// NewConfigFromCliContext creates a new config instance from command line flags.
 func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	var (
 		raikoApiKey []byte
@@ -64,8 +54,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		return nil, fmt.Errorf("invalid L1 prover private key: %w", err)
 	}
 
-	// Enforce WS endpoints after the private-key validation, so existing
-	// error-precedence assertions in tests stay intact.
 	if err := flags.CheckWSEndpointsRequired(c, "prover"); err != nil {
 		return nil, err
 	}
@@ -87,8 +75,7 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		}
 	}
 
-	// The Raiko endpoint is a required CLI flag. Keep explicit validation here for
-	// callers that construct a CLI context without the application's flag validation.
+	// Required accepts an empty value such as RAIKO_HOST="", so check it here.
 	raikoHostEndpoint := strings.TrimSpace(c.String(flags.RaikoHostEndpoint.Name))
 	if len(raikoHostEndpoint) == 0 {
 		return nil, fmt.Errorf("--%s is required", flags.RaikoHostEndpoint.Name)
@@ -124,14 +111,16 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	log.Info("Local proposer addresses", "addresses", localProposerAddresses)
 
 	return &Config{
-		L1WsEndpoint:             c.String(flags.L1WSEndpoint.Name),
-		L1BeaconEndpoint:         c.String(flags.L1BeaconEndpoint.Name),
-		L2WsEndpoint:             c.String(flags.L2WSEndpoint.Name),
-		L2EngineEndpoint:         c.String(flags.L2AuthEndpoint.Name),
-		JwtSecret:                string(jwtSecret),
-		InboxAddress:             common.HexToAddress(c.String(flags.InboxAddress.Name)),
-		TaikoAnchorAddress:       common.HexToAddress(c.String(flags.TaikoAnchorAddress.Name)),
-		L1ProverPrivKey:          l1ProverPrivKey,
+		ClientConfig: &rpc.ClientConfig{
+			L1Endpoint:         c.String(flags.L1WSEndpoint.Name),
+			L1BeaconEndpoint:   c.String(flags.L1BeaconEndpoint.Name),
+			L2Endpoint:         c.String(flags.L2WSEndpoint.Name),
+			L2EngineEndpoint:   c.String(flags.L2AuthEndpoint.Name),
+			JwtSecret:          string(jwtSecret),
+			InboxAddress:       common.HexToAddress(c.String(flags.InboxAddress.Name)),
+			TaikoAnchorAddress: common.HexToAddress(c.String(flags.TaikoAnchorAddress.Name)),
+			Timeout:            c.Duration(flags.RPCTimeout.Name),
+		},
 		RaikoHostEndpoint:        raikoHostEndpoint,
 		RaikoApiKey:              strings.TrimSpace(string(raikoApiKey)),
 		RaikoRequestTimeout:      c.Duration(flags.RaikoRequestTimeout.Name),
@@ -148,7 +137,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		SP1ProofPercentage:     sp1ProofPercentage,
 		ForceSGXProof:          c.Bool(flags.ForceSGXProof.Name),
 		SGXRethCompanionProof:  sgxRethCompanionProof,
-		RPCTimeout:             c.Duration(flags.RPCTimeout.Name),
 		ProveBatchesGasLimit:   c.Uint64(flags.TxGasLimit.Name),
 		LocalProposerAddresses: localProposerAddresses,
 		BlockConfirmations:     c.Uint64(flags.BlockConfirmations.Name),
@@ -171,7 +159,7 @@ func validateSP1ProofPercentage(percentage uint64, batchSize uint64) error {
 	if percentage > cycle {
 		return fmt.Errorf("--%s must be at most %d, got %d", flags.SP1ProofPercentage.Name, cycle, percentage)
 	}
-	if percentage == 0 || percentage == cycle || batchSize == 0 {
+	if percentage == 0 || percentage == cycle {
 		return nil
 	}
 	if percentage%batchSize != 0 || (cycle-percentage)%batchSize != 0 {

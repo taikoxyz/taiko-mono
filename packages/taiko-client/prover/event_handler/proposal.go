@@ -2,9 +2,7 @@ package handler
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -15,45 +13,42 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/metrics"
 	eventIterator "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/chain_iterator/event_iterator"
-	proofProducer "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_producer"
 )
 
-// handleProposal handles the protocol Proposed event.
-func (h *ProposalEventHandler) handleProposal(
+func (h *ProposalEventHandler) Handle(
 	ctx context.Context,
-	meta metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	end eventIterator.EndProposalEventIterFunc,
 ) error {
-	if !meta.IsShasta() {
-		log.Debug("Skip non-proposal event")
-		return nil
-	}
-
-	event := meta.Shasta().GetEventData()
+	event := meta.GetEventData()
 	proposalID := event.Id
 
 	if proposalID.Cmp(common.Big0) == 0 {
 		return nil
 	}
 
-	// Wait for the corresponding L2 block being mined in node.
-	header, err := h.rpc.WaitProposalHeader(ctx, proposalID)
+	header, err := h.RPC.WaitProposalHeader(ctx, proposalID)
 	if err != nil {
 		return fmt.Errorf("failed to wait L2 header (proposalID %d): %w", proposalID, err)
 	}
 
-	// Check if the L1 chain has reorged at first.
-	if err := h.checkL1Reorg(ctx, proposalID, meta); err != nil {
-		if errors.Is(err, errL1Reorged) {
-			end()
-			return nil
-		}
-
-		return err
+	l1Header, err := h.RPC.L1.HeaderByNumber(ctx, meta.GetRawBlockHeight())
+	if err != nil {
+		return fmt.Errorf("failed to get L1 header for proposal %s: %w", proposalID, err)
+	}
+	if l1Header.Hash() != meta.GetRawBlockHash() {
+		log.Warn(
+			"Detected L1 reorg for proposed proposal",
+			"proposalID", proposalID,
+			"l1Height", meta.GetRawBlockHeight(),
+			"l1HashOld", meta.GetRawBlockHash(),
+			"l1HashNew", l1Header.Hash(),
+		)
+		end()
+		return nil
 	}
 
-	// If the current batch is handled, just skip it.
-	if proposalID.Uint64() <= h.sharedState.GetLastHandledProposalID() {
+	if proposalID.Uint64() <= h.SharedState.GetLastHandledProposalID() {
 		return nil
 	}
 
@@ -64,35 +59,29 @@ func (h *ProposalEventHandler) handleProposal(
 		"proposalID", proposalID,
 		"lastBlockID", header.Number,
 		"proposer", meta.GetProposer(),
-		"proposalTimestamp", meta.Shasta().GetTimestamp(),
+		"proposalTimestamp", meta.GetTimestamp(),
 		"derivationSources", len(event.Sources),
 	)
 
 	metrics.ProverReceivedProposedBlockGauge.Set(float64(proposalID.Uint64()))
 
-	// Move l1Current cursor.
-	newL1Current, err := h.rpc.L1.HeaderByHash(ctx, meta.GetRawBlockHash())
+	// If a reorg has dropped the block since the check above, the cursors must not move past this proposal ID.
+	newL1Current, err := h.RPC.L1.HeaderByHash(ctx, meta.GetRawBlockHash())
 	if err != nil {
 		return err
 	}
-	h.sharedState.SetL1Current(newL1Current)
-	h.sharedState.SetLastHandledProposalID(proposalID.Uint64())
+	h.SharedState.SetL1Current(newL1Current)
+	h.SharedState.SetLastHandledProposalID(proposalID.Uint64())
 
-	// Try generating a proof for the proposed block with the given backoff policy.
 	go func() {
 		if err := backoff.Retry(
 			func() error {
-				if err := h.checkExpirationAndSubmitProof(
-					ctx,
-					meta,
-					proposalID,
-					meta.GetProposer(),
-				); err != nil {
+				if err := h.checkExpirationAndSubmitProof(ctx, meta); err != nil {
 					log.Error(
 						"Failed to check proof status and submit proof",
 						"proposalID", proposalID,
 						"derivationSources", len(event.Sources),
-						"maxRetries", h.backOffMaxRetries,
+						"maxRetries", h.BackOffMaxRetries,
 						"error", err,
 					)
 					return err
@@ -101,7 +90,7 @@ func (h *ProposalEventHandler) handleProposal(
 				return nil
 			},
 			backoff.WithContext(
-				backoff.WithMaxRetries(backoff.NewConstantBackOff(h.backOffRetryInterval), h.backOffMaxRetries),
+				backoff.WithMaxRetries(backoff.NewConstantBackOff(h.BackOffRetryInterval), h.BackOffMaxRetries),
 				ctx,
 			),
 		); err != nil {
@@ -110,7 +99,7 @@ func (h *ProposalEventHandler) handleProposal(
 			}
 			// Roll the cursors back, so that the periodic proposal re-scan can pick this
 			// proposal up again, otherwise it would be skipped forever.
-			if !h.sharedState.RollbackProposalCursor(ctx, proposalID.Uint64()-1, newL1Current) {
+			if !h.SharedState.RollbackProposalCursor(ctx, proposalID.Uint64()-1, newL1Current) {
 				return
 			}
 			log.Error(
@@ -129,11 +118,10 @@ func (h *ProposalEventHandler) handleProposal(
 // and submits a new proof if necessary.
 func (h *ProposalEventHandler) checkExpirationAndSubmitProof(
 	ctx context.Context,
-	meta metadata.TaikoProposalMetaData,
-	proposalID *big.Int,
-	designatedProver common.Address,
+	meta *metadata.TaikoProposalMetadataShasta,
 ) error {
-	coreState, err := h.rpc.GetCoreState(&bind.CallOpts{Context: ctx})
+	proposalID, designatedProver := meta.GetProposalID(), meta.GetProposer()
+	coreState, err := h.RPC.GetCoreState(&bind.CallOpts{Context: ctx})
 	if err != nil {
 		return fmt.Errorf("failed to get core state: %w", err)
 	}
@@ -147,63 +135,54 @@ func (h *ProposalEventHandler) checkExpirationAndSubmitProof(
 		return nil
 	}
 
-	windowExpired, _, timeToExpire, err := IsProvingWindowExpired(h.rpc, meta)
+	timeToExpire, err := provingWindowRemaining(h.RPC, meta)
 	if err != nil {
 		return fmt.Errorf("failed to check if the proving window is expired: %w", err)
 	}
 
-	// If the proving window is not expired, we need to check if the current prover is the assigned prover,
-	// if no and the current prover wants to prove unassigned proposals, then we should wait for its expiration.
-	if !windowExpired && !h.shouldProve(designatedProver) {
-		log.Info(
-			"Proposed proposal is not provable by current prover at the moment",
-			"proposalID", meta.Shasta().GetEventData().Id,
-			"designatedProver", designatedProver,
-			"timeToExpire", timeToExpire,
-			"localProposerAddresses", h.localProposerAddresses,
-		)
-
-		if h.proveUnassignedProposals {
+	// A proposal of another prover is skipped, unless `--prover.proveUnassignedProposals` is set: then it is proven
+	// once its proving window has expired.
+	if !h.shouldProve(designatedProver) {
+		if timeToExpire >= 0 {
 			log.Info(
-				"Add proposed proposal to wait for proof window expiration",
-				"proposalID", meta.Shasta().GetEventData().Id,
+				"Proposed proposal is not provable by current prover at the moment",
+				"proposalID", proposalID,
 				"designatedProver", designatedProver,
 				"timeToExpire", timeToExpire,
-				"localProposerAddresses", h.localProposerAddresses,
+				"localProposerAddresses", h.LocalProposerAddresses,
 			)
-			time.AfterFunc(
-				// Add another 72 seconds, to ensure one more L1 block will be mined before the proof submission
-				timeToExpire+proofExpirationDelay,
-				func() { h.assignmentExpiredCh <- meta },
+			if h.ProveUnassignedProposals {
+				log.Info("Add proposed proposal to wait for proof window expiration", "proposalID", proposalID)
+				time.AfterFunc(
+					// Add another 72 seconds, to ensure one more L1 block will be mined before the proof submission
+					timeToExpire+proofExpirationDelay,
+					func() { h.AssignmentExpiredCh <- meta },
+				)
+			}
+			return nil
+		}
+		if !h.ProveUnassignedProposals {
+			log.Info(
+				"Expired proposal is not provable by current prover",
+				"proposalID", proposalID,
+				"currentProver", h.ProverAddress,
+				"designatedProver", designatedProver,
+				"localProposerAddresses", h.LocalProposerAddresses,
 			)
-
 			return nil
 		}
 	}
 
-	// If the current prover is not the assigned prover, and `--prover.proveUnassignedProposals` is not set,
-	// we should skip proving this proposal.
-	if !h.proveUnassignedProposals && !h.shouldProve(designatedProver) {
-		log.Info(
-			"Expired proposal is not provable by current prover",
-			"proposalID", meta.Shasta().GetEventData().Id,
-			"currentProver", h.proverAddress,
-			"designatedProver", designatedProver,
-			"localProposerAddresses", h.localProposerAddresses,
-		)
-		return nil
-	}
-
 	log.Info(
 		"Proposed proposal is provable",
-		"proposalID", meta.Shasta().GetEventData().Id,
+		"proposalID", proposalID,
 		"designatedProver", designatedProver,
-		"localProposerAddresses", h.localProposerAddresses,
+		"localProposerAddresses", h.LocalProposerAddresses,
 	)
 
 	metrics.ProverProofsAssigned.Add(1)
 
-	h.proofSubmissionCh <- &proofProducer.ProofRequestBody{Meta: meta}
+	h.ProofSubmissionCh <- meta
 
 	return nil
 }

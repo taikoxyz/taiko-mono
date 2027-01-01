@@ -9,10 +9,8 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
-	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/log"
 	cmap "github.com/orcaman/concurrent-map/v2"
 
@@ -24,36 +22,19 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_submitter/transaction"
 )
 
-var ErrProposalOutOfAllowedRange = errors.New("proposalID out of allowed proving range")
-
-// SenderOptions is the options for the transaction sender.
-type SenderOptions struct {
-	RPCClient    *rpc.Client
-	Txmgr        txmgr.TxManager
-	PrivateTxmgr txmgr.TxManager
-	GasLimit     uint64
-}
-
-// ProofSubmitter is responsible requesting proofs for the given L2
-// blocks, and submitting the generated proofs to the TaikoInbox smart contract.
+// ProofSubmitter requests proofs for proposals and submits the aggregated proofs to the inbox contract.
 type ProofSubmitter struct {
-	rpc *rpc.Client
-	// Proof producers
-	zkvmProofProducer proofProducer.ProofProducer
-	// Channels
-	batchResultCh          chan *proofProducer.BatchProofs
-	batchAggregationNotify chan proofProducer.ProofType
-	proofSubmissionCh      chan *proofProducer.ProofRequestBody
-	flushCacheNotify       chan proofProducer.ProofType
-	// Utilities
-	txBuilder *transaction.ProveBatchesTxBuilder
-	sender    *transaction.Sender
-	// Addresses
-	proverAddress common.Address
-	// Batch proof related
-	proofBuffers   map[proofProducer.ProofType]*proofProducer.ProofBuffer
-	proofCacheMaps map[proofProducer.ProofType]cmap.ConcurrentMap[string, *proofProducer.ProofResponse]
-	// Intervals
+	rpc                           *rpc.Client
+	zkvmProofProducer             proofProducer.ProofProducer
+	batchResultCh                 chan *proofProducer.BatchProofs
+	batchAggregationNotify        chan proofProducer.ProofType
+	proofSubmissionCh             chan *metadata.TaikoProposalMetadataShasta
+	flushCacheNotify              chan proofProducer.ProofType
+	txBuilder                     *transaction.ProveBatchesTxBuilder
+	sender                        *transaction.Sender
+	proverAddress                 common.Address
+	proofBuffers                  map[proofProducer.ProofType]*proofProducer.ProofBuffer
+	proofCacheMaps                map[proofProducer.ProofType]cmap.ConcurrentMap[string, *proofProducer.ProofResponse]
 	forceBatchProvingInterval     time.Duration
 	proofPollingInterval          time.Duration
 	proposalWindowSize            *big.Int
@@ -70,14 +51,15 @@ type ProofSubmitter struct {
 	ctx context.Context
 }
 
-// NewProofSubmitter creates a new ProofSubmitter instance.
 func NewProofSubmitter(
 	ctx context.Context,
-	zkvmProofProducer proofProducer.ProofProducer,
+	zkvmProofProducer *proofProducer.ComposeProofProducer,
 	batchResultCh chan *proofProducer.BatchProofs,
 	batchAggregationNotify chan proofProducer.ProofType,
-	proofSubmissionCh chan *proofProducer.ProofRequestBody,
-	senderOpts *SenderOptions,
+	proofSubmissionCh chan *metadata.TaikoProposalMetadataShasta,
+	rpc *rpc.Client,
+	sender *transaction.Sender,
+	proverAddress common.Address,
 	builder *transaction.ProveBatchesTxBuilder,
 	proofPollingInterval time.Duration,
 	proofBuffers map[proofProducer.ProofType]*proofProducer.ProofBuffer,
@@ -90,24 +72,16 @@ func NewProofSubmitter(
 	sp1ProofPercentage uint64,
 	forceSGXProof bool,
 	sgxRethCompanionProof bool,
-) (*ProofSubmitter, error) {
-	if zkvmProofProducer == nil {
-		return nil, fmt.Errorf("proof submitter requires a ZKVM proof producer")
-	}
+) *ProofSubmitter {
 	proofSubmitter := &ProofSubmitter{
-		rpc:                    senderOpts.RPCClient,
-		zkvmProofProducer:      zkvmProofProducer,
-		batchResultCh:          batchResultCh,
-		batchAggregationNotify: batchAggregationNotify,
-		proofSubmissionCh:      proofSubmissionCh,
-		txBuilder:              builder,
-		sender: transaction.NewSender(
-			senderOpts.RPCClient,
-			senderOpts.Txmgr,
-			senderOpts.PrivateTxmgr,
-			senderOpts.GasLimit,
-		),
-		proverAddress:                 senderOpts.Txmgr.From(),
+		rpc:                           rpc,
+		zkvmProofProducer:             zkvmProofProducer,
+		batchResultCh:                 batchResultCh,
+		batchAggregationNotify:        batchAggregationNotify,
+		proofSubmissionCh:             proofSubmissionCh,
+		txBuilder:                     builder,
+		sender:                        sender,
+		proverAddress:                 proverAddress,
 		proofPollingInterval:          proofPollingInterval,
 		proofBuffers:                  proofBuffers,
 		forceBatchProvingInterval:     forceBatchProvingInterval,
@@ -119,32 +93,28 @@ func NewProofSubmitter(
 		sp1ProofPercentage:            sp1ProofPercentage,
 		forceSGXProof:                 forceSGXProof,
 		sgxRethCompanionProof:         sgxRethCompanionProof,
+		risc0Backlog:                  zkvmProofProducer,
 		ctx:                           ctx,
 	}
 
-	// Wire the raiko2 control-plane client (ClearBacklog/StatusClean) when a
-	// RISC0 producer is configured. This is a compile-time capability check, not a
-	// probe of the remote host. When the Raiko host predates raiko2 #93, the
-	// control-plane calls return 404 and the machine degrades by design (see
-	// canResumeRisc0).
-	if risc0Backlog, ok := zkvmProofProducer.(proofProducer.Risc0BacklogController); ok {
-		proofSubmitter.risc0Backlog = risc0Backlog
-	}
-
 	proofSubmitter.startBackgroundWorkers(ctx)
-	return proofSubmitter, nil
+	return proofSubmitter
 }
 
 // startBackgroundWorkers launches goroutines that monitor proof buffers and
 // prune cached proofs; should only run once during initialization.
 func (s *ProofSubmitter) startBackgroundWorkers(ctx context.Context) {
 	log.Info("Starting proof submitter background workers", "interval", monitorInterval)
-	startProofBufferMonitors(ctx, s.proofBuffers, s.TryAggregate)
-	startCacheCleanUpAndFlush(ctx, s.rpc, s.proofCacheMaps, s.flushCacheNotify)
+	for proofType, buffer := range s.proofBuffers {
+		go monitorProofBuffer(ctx, proofType, buffer, monitorInterval, s.TryAggregate)
+	}
+	for proofType, cacheMap := range s.proofCacheMaps {
+		go cleanUpStaleCacheAndFlush(ctx, s.rpc, cacheMap, proofType, s.flushCacheNotify)
+	}
 }
 
-// RequestProof requests proof for the given Taiko batch.
-func (s *ProofSubmitter) RequestProof(ctx context.Context, meta metadata.TaikoProposalMetaData) error {
+// RequestProof requests a proof for the given proposal.
+func (s *ProofSubmitter) RequestProof(ctx context.Context, meta *metadata.TaikoProposalMetadataShasta) error {
 	proposalID := meta.GetProposalID()
 
 	// Wait for the last block to be inserted at first.
@@ -160,15 +130,16 @@ func (s *ProofSubmitter) RequestProof(ctx context.Context, meta metadata.TaikoPr
 	if err != nil {
 		return err
 	}
-	l2BlockLength := header.Number.Uint64() - prevProposalLastBlockID.Uint64()
-	l2BlockNums := make([]*big.Int, 0, l2BlockLength)
-	for i := uint64(0); i < l2BlockLength; i++ {
-		l2BlockNums = append(
-			l2BlockNums,
-			new(big.Int).SetUint64(i+prevProposalLastBlockID.Uint64()+1),
+	// Only an L1 reorg that replaced the previous proposal too can reverse the two ends. Stop: a restart scans L1 again
+	// from the last finalized proposal, but a retry would request a proof with the L1 event of the old proposal.
+	if prevProposalLastBlockID.Cmp(header.Number) > 0 {
+		log.Crit(
+			"L1 reorg replaced a proposal during its proof request, restart the prover to scan L1 again",
+			"proposalID", proposalID,
+			"lastBlockID", header.Number,
+			"previousProposalLastBlockID", prevProposalLastBlockID,
 		)
 	}
-	// Request proof.
 	blockStateOpts := &bind.CallOpts{Context: ctx}
 	if prevProposalLastBlockID.Cmp(common.Big0) == 0 {
 		blockStateOpts.BlockNumber = common.Big0
@@ -187,29 +158,17 @@ func (s *ProofSubmitter) RequestProof(ctx context.Context, meta metadata.TaikoPr
 	}
 	var (
 		opts = &proofProducer.ProposalProofRequestOptions{
-			ProposalID:       proposalID,
-			ProverAddress:    s.proverAddress,
-			EventL1Hash:      meta.GetRawBlockHash(),
-			Headers:          []*types.Header{header},
-			L2BlockNums:      l2BlockNums,
-			DesignatedProver: meta.GetProposer(), // Designated prover is always the proposer for Shasta.
-			Checkpoint: &proofProducer.Checkpoint{
-				BlockNumber: header.Number,
-				BlockHash:   header.Hash(),
-				StateRoot:   header.Root,
-			},
+			ProverAddress:         s.proverAddress,
+			EventL1Hash:           meta.GetRawBlockHash(),
+			LastHeader:            header,
+			FirstBlockNumber:      new(big.Int).Add(prevProposalLastBlockID, common.Big1),
 			LastAnchorBlockNumber: lastBlockState.AnchorBlockNumber,
 		}
 		startAt       = time.Now()
 		proofResponse *proofProducer.ProofResponse
 	)
 
-	// Send the generated proof.
 	if err := backoff.Retry(func() error {
-		if ctx.Err() != nil {
-			log.Error("Failed to request proof, context is canceled", "proposalID", opts.ProposalID, "error", ctx.Err())
-			return nil
-		}
 		coreState, err := s.rpc.GetCoreState(&bind.CallOpts{Context: ctx})
 		if err != nil {
 			return fmt.Errorf("failed to get core state: %w", err)
@@ -230,14 +189,12 @@ func (s *ProofSubmitter) RequestProof(ctx context.Context, meta metadata.TaikoPr
 				"proposalID", proposalID,
 				"lastFinalizedProposalID", lastFinalizedProposalID,
 				"proposalWindowSize", s.proposalWindowSize,
-				"error", ErrProposalOutOfAllowedRange,
 			)
-			return ErrProposalOutOfAllowedRange
+			return errors.New("proposalID out of allowed proving range")
 		}
 		if proofResponse, err = s.requestProposalProof(
 			ctx,
 			opts,
-			meta.Shasta().GetEventData().Id,
 			meta,
 			startAt,
 			lastFinalizedProposalID,
@@ -249,18 +206,11 @@ func (s *ProofSubmitter) RequestProof(ctx context.Context, meta metadata.TaikoPr
 			}
 			return err
 		}
-		return s.handleProofResponse(meta, fromID, proofResponse)
+		return s.handleProofResponse(fromID, proofResponse)
 	}, backoff.WithContext(backoff.NewConstantBackOff(s.proofPollingInterval), ctx)); err != nil {
-		if !errors.Is(err, proofProducer.ErrProofInProgress) &&
-			!errors.Is(err, proofProducer.ErrRetry) &&
-			!errors.Is(err, ErrProposalOutOfAllowedRange) {
-			log.Error("Failed to request a proof", "proposalID", meta.Shasta().GetEventData().Id, "error", err)
-		} else {
-			log.Debug("Expected proof generation error", "error", err, "proposalID", meta.Shasta().GetEventData().Id)
-		}
+		log.Error("Failed to request a proof", "proposalID", proposalID, "error", err)
 		return err
 	}
-
 	return nil
 }
 
@@ -270,7 +220,7 @@ func (s *ProofSubmitter) isProposalOutOfRange(
 	proposalID *big.Int,
 	lastFinalizedProposalID *big.Int,
 ) bool {
-	if s.proposalWindowSize == nil || s.proposalWindowSize.Cmp(common.Big1) < 0 {
+	if s.proposalWindowSize.Cmp(common.Big1) < 0 {
 		return false
 	}
 
@@ -280,72 +230,51 @@ func (s *ProofSubmitter) isProposalOutOfRange(
 
 func (s *ProofSubmitter) requestProposalProof(
 	ctx context.Context,
-	opts proofProducer.ProofRequestOptions,
-	proposalID *big.Int,
-	meta metadata.TaikoProposalMetaData,
+	opts *proofProducer.ProposalProofRequestOptions,
+	meta *metadata.TaikoProposalMetadataShasta,
 	startAt time.Time,
 	lastFinalizedProposalID *big.Int,
 ) (*proofProducer.ProofResponse, error) {
-	if s.zkvmProofProducer == nil {
-		return nil, fmt.Errorf("proof submitter requires a ZKVM proof producer")
-	}
-
 	proofType := proofProducer.ProofTypeSgx
 	if !s.forceSGXProof {
-		proofType = s.decideZKProofType(ctx, proposalID, lastFinalizedProposalID)
+		proofType = s.decideZKProofType(ctx, meta.GetProposalID(), lastFinalizedProposalID)
 	}
 	companionProofType := proofProducer.ProofTypeSgxGeth
 	if s.sgxRethCompanionProof {
 		companionProofType = proofProducer.ProofTypeSgx
 	}
 
-	proposalOpts := opts.ProposalOptions()
-	proposalOpts.ProofType = proofType
-	proposalOpts.CompanionProofType = companionProofType
+	opts.ProofType = proofType
+	opts.CompanionProofType = companionProofType
 
-	proofResponse, err := s.zkvmProofProducer.RequestProof(ctx, opts, proposalID, meta, startAt)
+	proofResponse, err := s.zkvmProofProducer.RequestProof(ctx, opts, meta.GetProposalID(), meta, startAt)
 	if err != nil {
 		return nil, fmt.Errorf("failed to request %s proof, error: %w", proofType, err)
-	}
-	if proofResponse == nil {
-		return nil, fmt.Errorf("received nil proof response from ZKVM producer for type %s", proofType)
 	}
 	return proofResponse, nil
 }
 
 func (s *ProofSubmitter) shouldUseRisc0Proof(proposalID *big.Int, lastFinalizedProposalID *big.Int) bool {
-	maxRisc0ProofProposalDistance := s.maxRisc0ProofProposalDistance
-	if maxRisc0ProofProposalDistance == nil {
-		return true
-	}
-
-	maxRisc0ProofProposalID := new(big.Int).Add(lastFinalizedProposalID, maxRisc0ProofProposalDistance)
+	maxRisc0ProofProposalID := new(big.Int).Add(lastFinalizedProposalID, s.maxRisc0ProofProposalDistance)
 	return proposalID.Cmp(maxRisc0ProofProposalID) <= 0
 }
 
 // handleProofResponse routes a new proof into either the sequential buffer or cache.
 func (s *ProofSubmitter) handleProofResponse(
-	meta metadata.TaikoProposalMetaData,
 	fromID *big.Int,
 	proofResponse *proofProducer.ProofResponse,
 ) error {
-	if fromID == nil {
-		return fmt.Errorf("fromID cannot be nil when handling proof response")
-	}
 	proofBuffer, exist := s.proofBuffers[proofResponse.ProofType]
 	if !exist {
 		return fmt.Errorf("get unexpected proof type from raiko %s", proofResponse.ProofType)
 	}
-	cacheMap, exist := s.proofCacheMaps[proofResponse.ProofType]
-	if !exist {
-		return fmt.Errorf("get unexpected proof type from raiko %s", proofResponse.ProofType)
-	}
+	cacheMap := s.proofCacheMaps[proofResponse.ProofType]
 
 	toBeInsertedID := fromID
 	if proofBuffer.LastInsertID() > 0 {
 		toBeInsertedID = new(big.Int).SetUint64(proofBuffer.LastInsertID() + 1)
 	}
-	proposalID := meta.GetProposalID()
+	proposalID := proofResponse.BatchID
 	if proposalID.Cmp(toBeInsertedID) == 0 {
 		bufferSize, err := proofBuffer.Write(proofResponse)
 		if err != nil {
@@ -356,10 +285,7 @@ func (s *ProofSubmitter) handleProofResponse(
 				err,
 			)
 		}
-		if err := flushContiguousProofCache(proposalID, proofBuffer, cacheMap); err != nil {
-			return fmt.Errorf("failed to flush contiguous proof cache: %w", err)
-		}
-		// Try to aggregate the proofs in the buffer.
+		flushContiguousProofCache(proposalID, proofBuffer, cacheMap)
 		s.TryAggregate(proofBuffer, proofResponse.ProofType)
 	} else {
 		cacheMap.Set(proposalID.String(), proofResponse)
@@ -378,7 +304,6 @@ func (s *ProofSubmitter) handleProofResponse(
 	return nil
 }
 
-// BatchSubmitProofs submits the given aggregated proposal proofs to the inbox contract.
 func (s *ProofSubmitter) BatchSubmitProofs(ctx context.Context, batchProof *proofProducer.BatchProofs) error {
 	log.Info(
 		"Submit aggregated proposal proofs",
@@ -388,20 +313,13 @@ func (s *ProofSubmitter) BatchSubmitProofs(ctx context.Context, batchProof *proo
 		"lastID", batchProof.BatchIDs[len(batchProof.BatchIDs)-1],
 		"proofType", batchProof.ProofType,
 	)
-	proofBuffer, exist := s.proofBuffers[batchProof.ProofType]
-	if !exist {
-		return fmt.Errorf("unexpected proof type from raiko to submit: %s", batchProof.ProofType)
-	}
-
-	// Check if there are any invalid proposal proofs in the aggregation, and ignore them.
 	invalidProposalIDs, err := s.validateBatchProofs(ctx, batchProof)
 	if err != nil {
 		return fmt.Errorf("failed to validate proposal proofs: %w", err)
 	}
 	if len(invalidProposalIDs) > 0 {
-		// If there are invalid proposals in the aggregation, we ignore these proposals.
 		log.Warn("Invalid proposals in an aggregation, ignore these proposals", "proposalIDs", invalidProposalIDs)
-		proofBuffer.ClearItems(invalidProposalIDs...)
+		s.proofBuffers[batchProof.ProofType].ClearItems(invalidProposalIDs...)
 		return ErrInvalidProof
 	}
 	var (
@@ -410,8 +328,12 @@ func (s *ProofSubmitter) BatchSubmitProofs(ctx context.Context, batchProof *proo
 	)
 	// Extract all proposal IDs and the highest proven block ID in the aggregation.
 	for _, proof := range batchProof.ProofResponses {
-		blockNums := proof.Opts.ProposalOptions().L2BlockNums
-		currentLastBlockID := blockNums[len(blockNums)-1]
+		currentLastBlockID := proof.Opts.LastHeader.Number
+		// Only a dummy proof gets here without blocks, because no request goes to Raiko for an empty range. An L1 reorg
+		// replaced the proposals, so its state is stale. Stop: a restart scans L1 again.
+		if proof.Opts.FirstBlockNumber.Cmp(currentLastBlockID) > 0 {
+			log.Crit("Proof covers no blocks after an L1 reorg, restart the prover", "proposalID", proof.BatchID)
+		}
 		if currentLastBlockID.Cmp(latestProvenBlockID) > 0 {
 			latestProvenBlockID = currentLastBlockID
 		}
@@ -427,7 +349,6 @@ func (s *ProofSubmitter) BatchSubmitProofs(ctx context.Context, batchProof *proo
 		return fmt.Errorf("failed to wait parent transition verified: %w", err)
 	}
 
-	// Build the inbox prove transaction and send it to the L1 node.
 	if err := s.sender.SendBatchProof(
 		ctx,
 		s.txBuilder.BuildProveBatchesShasta(ctx, batchProof),
@@ -445,13 +366,21 @@ func (s *ProofSubmitter) BatchSubmitProofs(ctx context.Context, batchProof *proo
 
 // ClearProofBuffers removes the submitted proof items from the proof buffer.
 func (s *ProofSubmitter) ClearProofBuffers(batchProof *proofProducer.BatchProofs, resend bool) error {
-	if err := clearProofBufferItems(s.proofBuffers, batchProof); err != nil {
-		return err
+	log.Info(
+		"Clear proof buffers",
+		"size", len(batchProof.ProofResponses),
+		"firstID", batchProof.ProofResponses[0].BatchID,
+		"lastID", batchProof.ProofResponses[len(batchProof.BatchIDs)-1].BatchID,
+		"proofType", batchProof.ProofType,
+	)
+	batchIDs := make([]uint64, 0, len(batchProof.ProofResponses))
+	for _, proof := range batchProof.ProofResponses {
+		batchIDs = append(batchIDs, proof.BatchID.Uint64())
 	}
+	s.proofBuffers[batchProof.ProofType].ClearItems(batchIDs...)
 	if resend {
-		// Resend the proof request
 		for _, proofResp := range batchProof.ProofResponses {
-			s.proofSubmissionCh <- &proofProducer.ProofRequestBody{Meta: proofResp.Meta}
+			s.proofSubmissionCh <- proofResp.Meta
 		}
 	}
 	return nil
@@ -463,7 +392,7 @@ func (s *ProofSubmitter) ClearProofBuffers(batchProof *proofProducer.BatchProofs
 // proven with another proof type. The last two cases keep a partial batch at a run end from
 // waiting for the forced aggregation interval.
 func (s *ProofSubmitter) TryAggregate(buffer *proofProducer.ProofBuffer, proofType proofProducer.ProofType) bool {
-	// Check conditions first (without locking)
+	// Check the conditions first; MarkAggregatingIfNot below settles concurrent callers.
 	if uint64(buffer.Len()) < buffer.MaxLength &&
 		(buffer.Len() == 0 ||
 			(time.Since(buffer.LastItemAt()) <= s.forceBatchProvingInterval &&
@@ -497,36 +426,18 @@ func (s *ProofSubmitter) nextProposalCachedAsOtherType(
 	return false
 }
 
-// AggregateProofsByType aggregates proofs of the specified type and submits them in a batch.
+// AggregateProofsByType aggregates the buffered proofs of the given type and sends the result to batchResultCh.
 func (s *ProofSubmitter) AggregateProofsByType(ctx context.Context, proofType proofProducer.ProofType) error {
-	proofBuffer, exist := s.proofBuffers[proofType]
-	if !exist {
-		return fmt.Errorf("failed to get expected proof type: %s", proofType)
-	}
-	// nolint:exhaustive
-	// We deliberately handle only known proof types and catch others in default case
-	switch proofType {
-	case proofProducer.ProofTypeSgx, proofProducer.ProofTypeZKR0, proofProducer.ProofTypeZKSP1:
-	default:
-		return fmt.Errorf("unknown proof type: %s", proofType)
-	}
-	producer := s.zkvmProofProducer
-	if producer == nil {
-		return fmt.Errorf("proof producer is not configured for proof type %s", proofType)
-	}
 	startAt := time.Now()
-	buffer, err := proofBuffer.ReadAll()
-	if err != nil {
-		return fmt.Errorf("failed to read proof from buffer: %w", err)
-	}
-	// If the buffer is empty, skip the aggregation.
+	proofBuffer := s.proofBuffers[proofType]
+	buffer := proofBuffer.ReadAll()
 	if len(buffer) == 0 {
 		log.Debug("Buffer is empty now, skip aggregating")
 		return nil
 	}
 	if err := backoff.Retry(
 		func() error {
-			result, err := producer.Aggregate(ctx, buffer, startAt)
+			result, err := s.zkvmProofProducer.Aggregate(ctx, buffer, startAt)
 			if err != nil {
 				if errors.Is(err, proofProducer.ErrProofInProgress) || errors.Is(err, proofProducer.ErrRetry) {
 					log.Debug(
@@ -547,12 +458,9 @@ func (s *ProofSubmitter) AggregateProofsByType(ctx context.Context, proofType pr
 		},
 		backoff.WithContext(backoff.NewConstantBackOff(s.proofPollingInterval), ctx),
 	); err != nil {
-		log.Error("Aggregate proof error", "error", err)
+		// Besides a canceled context, only an interval of -1ns (backoff.Stop) gets here: it gives up after one error.
 		batchIDs := make([]uint64, 0, len(buffer))
 		for _, proof := range buffer {
-			if proof.BatchID == nil {
-				continue
-			}
 			batchIDs = append(batchIDs, proof.BatchID.Uint64())
 		}
 		proofBuffer.ClearItems(batchIDs...)
@@ -569,30 +477,19 @@ func (s *ProofSubmitter) validateBatchProofs(
 ) ([]uint64, error) {
 	var invalidProposalIDs []uint64
 
-	if len(batchProof.ProofResponses) == 0 {
-		return nil, proofProducer.ErrInvalidLength
-	}
-
-	// Fetch the latest verified proposal ID.
 	coreState, err := s.rpc.GetCoreState(&bind.CallOpts{Context: ctx})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get core state: %w", err)
 	}
-	latestVerifiedID := coreState.LastFinalizedProposalId
 
-	// Check if any batch in this aggregation is already submitted and valid,
-	// if so, we skip this batch.
 	for _, proof := range batchProof.ProofResponses {
-		// Check if this proof is still needed to be submitted.
-		ok, err := s.ValidateProof(ctx, proof, latestVerifiedID)
+		ok, err := s.ValidateProof(ctx, proof, coreState.LastFinalizedProposalId)
 		if err != nil {
 			return nil, err
 		}
-		proposalID := proof.BatchID
 		if !ok {
-			log.Error("A valid proof for this proposal has already been submitted", "proposalID", proposalID)
-			invalidProposalIDs = append(invalidProposalIDs, proposalID.Uint64())
-			continue
+			log.Error("A valid proof for this proposal has already been submitted", "proposalID", proof.BatchID)
+			invalidProposalIDs = append(invalidProposalIDs, proof.BatchID.Uint64())
 		}
 	}
 	return invalidProposalIDs, nil
@@ -605,7 +502,6 @@ func (s *ProofSubmitter) ValidateProof(
 	proofResponse *proofProducer.ProofResponse,
 	latestVerifiedID *big.Int,
 ) (bool, error) {
-	// 1. Check if the corresponding L1 block is still in the canonical chain.
 	l1Header, err := s.rpc.L1.HeaderByNumber(ctx, proofResponse.Meta.GetRawBlockHeight())
 	if err != nil {
 		log.Warn(
@@ -616,12 +512,12 @@ func (s *ProofSubmitter) ValidateProof(
 		)
 		return false, err
 	}
-	if l1Header.Hash() != proofResponse.Opts.GetRawBlockHash() {
+	if l1Header.Hash() != proofResponse.Opts.EventL1Hash {
 		log.Warn(
 			"Reorg detected, skip the current proof submission",
 			"proposalID", proofResponse.BatchID,
 			"l1Height", proofResponse.Meta.GetRawBlockHeight(),
-			"l1HashOld", proofResponse.Opts.GetRawBlockHash(),
+			"l1HashOld", proofResponse.Opts.EventL1Hash,
 			"l1HashNew", l1Header.Hash(),
 		)
 		return false, nil
@@ -668,14 +564,7 @@ func (s *ProofSubmitter) WaitTransitionVerified(ctx context.Context, transitionI
 }
 
 func (s *ProofSubmitter) FlushCache(ctx context.Context, proofType proofProducer.ProofType) error {
-	buffer, exist := s.proofBuffers[proofType]
-	if !exist {
-		return fmt.Errorf("failed to get buffer with expected proof type: %s", proofType)
-	}
-	cacheMap, exist := s.proofCacheMaps[proofType]
-	if !exist {
-		return fmt.Errorf("failed to get cache map with expected proof type: %s", proofType)
-	}
+	buffer, cacheMap := s.proofBuffers[proofType], s.proofCacheMaps[proofType]
 	if cacheMap.IsEmpty() {
 		return nil
 	}
@@ -683,27 +572,11 @@ func (s *ProofSubmitter) FlushCache(ctx context.Context, proofType proofProducer
 	if err != nil {
 		return fmt.Errorf("failed to get core state: %w", err)
 	}
-	fromID := new(big.Int).Add(coreState.LastFinalizedProposalId, common.Big1)
+	lastID := coreState.LastFinalizedProposalId
 	if buffer.LastInsertID() > 0 {
-		fromID = new(big.Int).SetUint64(buffer.LastInsertID() + 1)
+		lastID = new(big.Int).SetUint64(buffer.LastInsertID())
 	}
-	availableCapacity := buffer.AvailableCapacity()
-	if availableCapacity == 0 {
-		s.TryAggregate(buffer, proofType)
-		return nil
-	}
-	toID := new(big.Int).Add(fromID, new(big.Int).SetUint64(availableCapacity-1))
-	if err := flushProofCacheRange(fromID, toID, buffer, cacheMap); err != nil {
-		if !errors.Is(err, ErrCacheNotFound) {
-			log.Error(
-				"Failed to flush proof cache range",
-				"error", err,
-				"fromID", fromID,
-				"toID", toID,
-			)
-			return fmt.Errorf("failed to flush proof cache range: %w", err)
-		}
-	}
+	flushContiguousProofCache(lastID, buffer, cacheMap)
 	s.TryAggregate(buffer, proofType)
 	return nil
 }

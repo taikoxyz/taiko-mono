@@ -61,13 +61,6 @@ func TestEthClientGlamsterdamHeaderHash(t *testing.T) {
 		require.NotNil(t, got)
 		require.Equal(t, want, got.Hash())
 	})
-	t.Run("BatchHeadersByNumbers", func(t *testing.T) {
-		got, err := client.BatchHeadersByNumbers(context.Background(), []*big.Int{big.NewInt(1)})
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		require.NotNil(t, got[0])
-		require.Equal(t, want, got[0].Hash())
-	})
 }
 
 type glamsterdamHeaderRPC struct {

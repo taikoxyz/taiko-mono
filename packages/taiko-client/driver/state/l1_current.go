@@ -12,12 +12,10 @@ import (
 	"github.com/ethereum/go-ethereum/log"
 )
 
-// GetL1Current reads the L1 current cursor concurrent safely.
 func (s *State) GetL1Current() *types.Header {
 	return s.l1Current.Load().(*types.Header)
 }
 
-// SetL1Current sets the L1 current cursor concurrent safely.
 func (s *State) SetL1Current(h *types.Header) {
 	if h == nil {
 		log.Warn("Empty l1 current cursor")
@@ -27,16 +25,13 @@ func (s *State) SetL1Current(h *types.Header) {
 	s.l1Current.Store(h)
 }
 
-// ResetL1Current resets the l1Current cursor to the L1 height which emitted a
-// Proposed event with given blockID.
+// ResetL1Current resets the l1Current cursor to the L1 anchor block of the last L2 block of the previous proposal,
+// or to the inbox activation block if the given L2 block belongs to the first proposal.
 func (s *State) ResetL1Current(ctx context.Context, blockID *big.Int) error {
 	if blockID == nil {
 		return errors.New("empty block ID")
 	}
 
-	log.Info("Reset L1 current cursor", "blockID", blockID)
-
-	// If blockID is zero, reset to genesis L1 height.
 	if blockID.Cmp(common.Big0) == 0 {
 		log.Info("Reset L1 current cursor to genesis L1 height", "blockID", blockID)
 		l1Current, err := s.rpc.GetGenesisL1Header(ctx)
@@ -47,7 +42,6 @@ func (s *State) ResetL1Current(ctx context.Context, blockID *big.Int) error {
 		return nil
 	}
 
-	// Fetch the L2 block by blockID.
 	block, err := s.rpc.L2.BlockByNumber(ctx, blockID)
 	if err != nil {
 		return fmt.Errorf("failed to get L2 header by number (%d): %w", blockID, err)
@@ -58,7 +52,7 @@ func (s *State) ResetL1Current(ctx context.Context, blockID *big.Int) error {
 	}
 
 	var proposedIn *big.Int
-	// For L2 blocks, we need to get the last block ID from the last seen proposal ID - 1.
+	// The cursor comes from the last block of the proposal before the one that contains this block.
 	proposalID, err := core.DecodeShastaProposalID(block.Extra())
 	if err != nil {
 		return fmt.Errorf("failed to decode proposal ID from block %d: %w", blockID, err)
@@ -83,8 +77,7 @@ func (s *State) ResetL1Current(ctx context.Context, blockID *big.Int) error {
 		if blockFromLastProposal.Transactions().Len() == 0 {
 			return fmt.Errorf("no transactions found in block %d", blockIDFromLastProposal.ToInt())
 		}
-		// Fetch the anchor block number from the anchorV4 transaction for blocks.
-		_, anchorBlockNumber, _, err := s.rpc.GetSyncedL1SnippetFromAnchor(blockFromLastProposal.Transactions()[0])
+		_, anchorBlockNumber, err := s.rpc.GetSyncedL1SnippetFromAnchor(blockFromLastProposal.Transactions()[0])
 		if err != nil {
 			return fmt.Errorf("failed to decode anchorV4 block params: %w", err)
 		}
@@ -97,7 +90,7 @@ func (s *State) ResetL1Current(ctx context.Context, blockID *big.Int) error {
 	}
 	s.SetL1Current(l1Current)
 
-	log.Info("Reset L1 current cursor", "height", s.GetL1Current().Number, "hash", s.GetL1Current().Hash())
+	log.Info("Reset L1 current cursor", "blockID", blockID, "height", l1Current.Number, "hash", l1Current.Hash())
 
 	return nil
 }
