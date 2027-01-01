@@ -29,8 +29,8 @@
     document.documentElement.style.setProperty('--yp', (y / window.innerHeight).toFixed(2));
   };
 
-  onMount(async () => {
-    await startWatching();
+  onMount(() => {
+    startWatching();
     initializeMediaQueries();
 
     if (desktopQuery) {
