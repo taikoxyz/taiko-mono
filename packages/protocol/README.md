@@ -77,6 +77,7 @@ This generates the following JSON files in `./test/genesis/data/`:
 
 - `genesis_alloc.json`: Contains the `alloc` field for the L2 genesis block. Use this in a `geth` or `taiko-geth` genesis block following [this guide](https://geth.ethereum.org/docs/fundamentals/private-network#creating-genesis-block).
 - `genesis_storage_layout.json`: Displays the storage layout of the pre-deployed contracts.
+- `genesis_config.json`: The configuration that was used, as JSON. The command overwrites the committed file.
 
 To validate the genesis data:
 
