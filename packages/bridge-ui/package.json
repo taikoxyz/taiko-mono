@@ -63,8 +63,6 @@
     "@moralisweb3/common-evm-utils": "^2.27.2",
     "@wagmi/connectors": "^4.3.10",
     "@wagmi/core": "^2.22.1",
-    "@walletconnect/ethereum-provider": "^2.26.2",
-    "@walletconnect/modal": "^2.7.0",
     "@web3modal/wagmi": "^4.1.11",
     "@zerodevx/svelte-toast": "^0.9.6",
     "axios": "^1.23.0",
