@@ -130,26 +130,14 @@ func (s *ProofSubmitter) RequestProof(ctx context.Context, meta *metadata.TaikoP
 	if err != nil {
 		return err
 	}
-	// The range is empty only after an L1 reorg that replaced the previous proposal as well. If the event of this
-	// proposal is gone, stop: a restart scans L1 again from the last finalized proposal. If not, L2 is not in step
-	// with L1 yet, and the caller's retry reads both ends again.
-	if prevProposalLastBlockID.Cmp(header.Number) >= 0 {
-		l1Header, err := s.rpc.L1.HeaderByNumber(ctx, meta.GetRawBlockHeight())
-		if err != nil {
-			return err
-		}
-		if l1Header.Hash() != meta.GetRawBlockHash() {
-			log.Crit(
-				"L1 reorg replaced a proposal before its proof request, restart the prover to scan L1 again",
-				"proposalID", proposalID,
-				"l1Height", meta.GetRawBlockHeight(),
-				"l1HashOld", meta.GetRawBlockHash(),
-				"l1HashNew", l1Header.Hash(),
-			)
-		}
-		return fmt.Errorf(
-			"proposal %d has no blocks: it ends at %d, the proposal before it at %d",
-			proposalID, header.Number, prevProposalLastBlockID,
+	// Only an L1 reorg that replaced the previous proposal too can reverse the two ends. Stop: a restart scans L1 again
+	// from the last finalized proposal, but a retry would request a proof with the L1 event of the old proposal.
+	if prevProposalLastBlockID.Cmp(header.Number) > 0 {
+		log.Crit(
+			"L1 reorg replaced a proposal during its proof request, restart the prover to scan L1 again",
+			"proposalID", proposalID,
+			"lastBlockID", header.Number,
+			"previousProposalLastBlockID", prevProposalLastBlockID,
 		)
 	}
 	blockStateOpts := &bind.CallOpts{Context: ctx}

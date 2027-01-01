@@ -171,6 +171,17 @@ func TestComposeProducerRequestProofRequestsPrimaryAndSgxGethCompanion(t *testin
 	}
 }
 
+func TestComposeProducerRequestProofRefusesEmptyBlockRange(t *testing.T) {
+	recorder := &raikoRequestRecorder{}
+	opts := newTestOptions(ProofTypeSgx, ProofTypeSgxGeth)
+	opts.FirstBlockNumber = common.Big2
+
+	_, err := requestProof(newRecordedProducer(t, recorder), opts)
+
+	require.ErrorIs(t, err, ErrInvalidLength)
+	require.Empty(t, recorder.requestedTypes())
+}
+
 func TestComposeProducerAggregateRequestsPrimaryAndCompanion(t *testing.T) {
 	for _, tc := range []struct {
 		primary, companion     ProofType
