@@ -181,12 +181,13 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
     }
 
     function test_onMessageRecalled_RemintsBurnedBeaconProxyTokens() public {
-        BridgedERC20V2 btoken = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
+        uint256 amount = type(uint96).max;
+        BridgedERC20V2 btoken = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, amount));
 
         IBridge.Message memory sent = _sendToEthereum(address(btoken), Alice, Alice, 40 ether);
         bytes32 msgHash = tBridge.hashMessage(sent);
-        assertEq(btoken.balanceOf(Alice), 60 ether);
-        assertEq(btoken.totalSupply(), 60 ether);
+        assertEq(btoken.balanceOf(Alice), amount - 40 ether);
+        assertEq(btoken.totalSupply(), amount - 40 ether);
 
         // The delivery fails for good on Ethereum, so nothing is released there...
         _failDelivery(sent, eVault);
@@ -198,9 +199,9 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         tBridge.recallMessage(sent, "");
 
         assertTrue(tBridge.messageStatus(msgHash) == IBridge.Status.RECALLED);
-        assertEq(btoken.balanceOf(Alice), 100 ether);
-        assertEq(btoken.totalSupply(), 100 ether);
-        assertEq(eTokenA.balanceOf(address(eVault)), 100 ether);
+        assertEq(btoken.balanceOf(Alice), amount);
+        assertEq(btoken.totalSupply(), amount);
+        assertEq(eTokenA.balanceOf(address(eVault)), amount);
     }
 
     // ---------------------------------------------------------------

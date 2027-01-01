@@ -15,8 +15,10 @@ contract TestBridge2_receive is TestBridge2Base {
     {
         uint256 bridgeBalanceBefore = address(eBridge).balance;
 
-        (bool ok,) = address(eBridge).call{ value: 1 ether }("");
+        (bool ok,) = address(eBridge).call{ value: 0 }("");
+        assertTrue(ok);
 
+        (ok,) = address(eBridge).call{ value: 1 ether }("");
         assertTrue(ok);
         assertEq(address(eBridge).balance, bridgeBalanceBefore + 1 ether);
     }

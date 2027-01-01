@@ -122,28 +122,31 @@ contract TestERC1155Vault_bridgedTokenBeacon is BridgedERC1155BeaconTestBase {
     }
 
     function test_onMessageRecalled_RemintsBurnedBeaconProxyTokens() public {
-        BridgedERC1155 btoken = BridgedERC1155(_bridgeIn(eNftA, Alice, Alice, 1, 100));
+        uint256 id = type(uint256).max;
+        uint256 amount = type(uint96).max;
+        uint256 burned = amount - 60;
+        BridgedERC1155 btoken = BridgedERC1155(_bridgeIn(eNftA, Alice, Alice, id, amount));
 
         // Alice sends part of her tokens back: they are burned on Taiko.
-        IBridge.Message memory sent = _sendToEthereum(address(btoken), Alice, Alice, 1, 40);
+        IBridge.Message memory sent = _sendToEthereum(address(btoken), Alice, Alice, id, burned);
         bytes32 msgHash = tBridge.hashMessage(sent);
-        assertEq(btoken.balanceOf(Alice, 1), 60);
-        assertEq(btoken.balanceOf(address(tVault), 1), 0);
+        assertEq(btoken.balanceOf(Alice, id), 60);
+        assertEq(btoken.balanceOf(address(tVault), id), 0);
 
         // The delivery fails for good on Ethereum, so the canonical tokens stay in the vault...
         _failDelivery(sent, eVault);
-        assertEq(eNftA.balanceOf(address(eVault), 1), 100);
-        assertEq(eNftA.balanceOf(Alice, 1), 0);
+        assertEq(eNftA.balanceOf(address(eVault), id), amount);
+        assertEq(eNftA.balanceOf(Alice, id), 0);
 
         // ...and the recall mints the burned tokens back to their sender on Taiko.
         vm.expectEmit();
         emit BaseNFTVault.TokenReleased(
-            msgHash, Alice, address(eNftA), address(btoken), _toArray(1), _toArray(40)
+            msgHash, Alice, address(eNftA), address(btoken), _toArray(id), _toArray(burned)
         );
         tBridge.recallMessage(sent, "");
 
         assertTrue(tBridge.messageStatus(msgHash) == IBridge.Status.RECALLED);
-        assertEq(btoken.balanceOf(Alice, 1), 100);
+        assertEq(btoken.balanceOf(Alice, id), amount);
     }
 
     // ---------------------------------------------------------------
@@ -234,13 +237,16 @@ contract TestERC1155Vault_bridgedTokenBeacon is BridgedERC1155BeaconTestBase {
         assertEq(a.balanceOf(Alice, 2), 0);
         assertEq(a.balanceOf(address(tVault), 2), 0);
 
-        // A token deployed after the upgrade runs the new implementation from the start.
+        // A token deployed after the upgrade runs the new implementation from the start, and belongs
+        // to whoever owns the vault by then.
+        _transferTokenOwnership(address(tVault), Frank);
         BridgedERC1155 c = BridgedERC1155(_bridgeIn(eNftC, Carol, Carol, 1, 3));
         assertEq(IVersioned(address(c)).version(), 2);
         _assertIsBeaconProxyOf(address(c), address(tVault));
         assertEq(c.name(), "Collection C");
         assertEq(c.balanceOf(Carol, 1), 3);
-        assertEq(c.owner(), deployer);
+        assertEq(c.owner(), Frank);
+        assertEq(a.owner(), Emma);
     }
 
     // ---------------------------------------------------------------

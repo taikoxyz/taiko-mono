@@ -49,6 +49,7 @@ contract TestBridge2_recallMessage is TestBridge2Base {
         assertEq(Alice.balance, aliceBalance);
         assertEq(Carol.balance, carolBalance - 1 ether);
         assertEq(address(eBridge).balance, bridgeBalance + 1 ether);
+        assertTrue(eBridge.isMessageSent(m));
 
         eBridge.recallMessage(m, FAKE_PROOF);
         bytes32 hash = eBridge.hashMessage(m);

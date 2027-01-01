@@ -137,7 +137,7 @@ contract TestERC20Vault_quotaRecall is ERC20VaultTestBase {
                     to: holder,
                     fee: 0,
                     token: address(feeToken),
-                    gasLimit: 0,
+                    gasLimit: 1_000_000,
                     amount: 10_000
                 })
             );

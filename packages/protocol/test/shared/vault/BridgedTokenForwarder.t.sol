@@ -76,12 +76,13 @@ contract TestBridgedTokenForwarder is ForwarderERC20V2Kit {
         address otherBeacon = address(_newBeacon(tVault.implementation()));
 
         // The vault of the other chain, a beacon that names the very same implementation, no
-        // address, the forwarder itself, the implementation of the vault, the implementation the
-        // vault names, and a token.
-        address[7] memory others = [
+        // address, an EOA, the forwarder itself, the implementation of the vault, the
+        // implementation the vault names, and a token.
+        address[8] memory others = [
             address(eVault),
             otherBeacon,
             address(0),
+            Emma,
             address(forwarder),
             tVault.impl(),
             tVault.implementation(),

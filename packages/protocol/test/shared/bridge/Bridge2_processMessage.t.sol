@@ -367,7 +367,7 @@ contract TestBridge2_processMessage is TestBridge2Base {
         MessageReceiver_SendingHalfEtherBalance receiver =
             new MessageReceiver_SendingHalfEtherBalance();
 
-        IBridge.Message memory message = _l2ToL1Message(Alice, 1000);
+        IBridge.Message memory message = _l2ToL1Message(Alice, 20 ether);
         message.to = address(receiver);
         message.data = abi.encodeCall(receiver.onMessageInvocation, abi.encode(Carol));
 
@@ -375,8 +375,8 @@ contract TestBridge2_processMessage is TestBridge2Base {
         eBridge.processMessage(message, FAKE_PROOF);
 
         assertTrue(eBridge.messageStatus(eBridge.hashMessage(message)) == IBridge.Status.DONE);
-        assertEq(address(receiver).balance, 500);
-        assertEq(Carol.balance, 500);
+        assertEq(address(receiver).balance, 10 ether);
+        assertEq(Carol.balance, 10 ether);
     }
 
     /// @dev A recipient that burns all the gas of its invocation leaves the message RETRIABLE.

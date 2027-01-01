@@ -43,6 +43,7 @@ contract TestBridge2_sendMessage is TestBridge2Base {
         message.value = 10_000_000;
         message.gasLimit = 20_000_000;
         message.fee = 30_000_000;
+        message.from = Alice; // Ignored: the bridge records the caller
 
         vm.expectRevert(Bridge.B_INVALID_VALUE.selector);
 
@@ -52,13 +53,14 @@ contract TestBridge2_sendMessage is TestBridge2Base {
         (bytes32 mhash, IBridge.Message memory m) =
             eBridge.sendMessage{ value: 40_000_000 }(message);
         assertEq(m.id, 1);
+        assertEq(m.from, Carol);
         assertEq(m.srcOwner, Alice); // Not Carol
         assertEq(m.srcChainId, ethereumChainId);
         assertEq(mhash, eBridge.hashMessage(m));
         assertTrue(eBridge.isMessageSent(m));
 
         m.id = 0;
-        m.from = address(0);
+        m.from = Alice;
         m.srcChainId = 0;
         assertEq(keccak256(abi.encode(message)), keccak256(abi.encode(m)));
 

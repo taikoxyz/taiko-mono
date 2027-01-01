@@ -34,7 +34,7 @@ contract TestBridge2_failMessage is TestBridge2Base {
         message.srcChainId = taikoChainId;
 
         message.fee = 0;
-        message.value = 2 ether;
+        message.value = 20 ether;
         message.destOwner = Alice;
         message.to = David;
         message.gasLimit = eBridge.getMessageMinGasLimit(0) - 1;

@@ -312,6 +312,11 @@ contract TestERC20VaultPermit is CommonTest {
         vm.prank(Alice);
         vm.expectRevert(Permit2Mock.InvalidSigner.selector);
         eVault.sendTokenWithPermit2(_op(amount), 0, deadline, sig);
+
+        // The vault imposes no length on the signature, so this rejection is Permit2's too.
+        vm.prank(Alice);
+        vm.expectRevert(Permit2Mock.InvalidSignatureLength.selector);
+        eVault.sendTokenWithPermit2(_op(amount), 0, deadline, "");
     }
 
     /// @dev Every other test in this file etches the mock at whatever `eVault.PERMIT2()` returns,
@@ -707,6 +712,10 @@ contract TestERC20VaultPermit is CommonTest {
         vm.prank(Alice);
         vm.expectRevert(BaseVault.VAULT_INSUFFICIENT_FEE.selector);
         eVault.sendTokenWithPermit{ value: 999 }(op, deadline, v, r, s);
+
+        vm.prank(Alice);
+        vm.expectRevert(BaseVault.VAULT_INSUFFICIENT_FEE.selector);
+        eVault.sendToken(op);
     }
 
     /// @dev The value path end to end: `msg.value - fee` becomes the message value and the fee is
