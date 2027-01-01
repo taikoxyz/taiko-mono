@@ -20,7 +20,6 @@ func NewProofsReceivedEventHandler(rpc *rpc.Client) *ProofsReceivedEventHandler 
 	return &ProofsReceivedEventHandler{rpc: rpc}
 }
 
-// Handle implements the ProofsReceivedHandler interface.
 func (h *ProofsReceivedEventHandler) Handle(
 	ctx context.Context,
 	e *shastaBindings.ShastaInboxClientProved,

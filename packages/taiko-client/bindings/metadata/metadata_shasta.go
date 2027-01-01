@@ -4,13 +4,11 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
 )
 
-var _ TaikoProposalMetaData = (*TaikoProposalMetadataShasta)(nil)
-
+// TaikoProposalMetadataShasta is the metadata of a Shasta Taiko proposal.
 type TaikoProposalMetadataShasta struct {
 	*shastaBindings.ShastaInboxClientProposed
 	timestamp uint64
@@ -26,14 +24,6 @@ func NewTaikoProposalMetadataShasta(
 	}
 }
 
-func (m *TaikoProposalMetadataShasta) Shasta() TaikoProposalMetaDataShasta {
-	return m
-}
-
-func (m *TaikoProposalMetadataShasta) IsShasta() bool {
-	return true
-}
-
 // GetRawBlockHeight returns the raw L1 block height.
 func (m *TaikoProposalMetadataShasta) GetRawBlockHeight() *big.Int {
 	return new(big.Int).SetUint64(m.Raw.BlockNumber)
@@ -44,25 +34,8 @@ func (m *TaikoProposalMetadataShasta) GetRawBlockHash() common.Hash {
 	return m.Raw.BlockHash
 }
 
-func (m *TaikoProposalMetadataShasta) GetTxIndex() uint {
-	return m.Raw.TxIndex
-}
-
-func (m *TaikoProposalMetadataShasta) GetTxHash() common.Hash {
-	return m.Raw.TxHash
-}
-
 func (m *TaikoProposalMetadataShasta) GetProposer() common.Address {
 	return m.Proposer
-}
-
-// GetCoinbase returns block coinbase. Sets it to common.Address{}, because we need to fetch the value from blob.
-func (m *TaikoProposalMetadataShasta) GetCoinbase() common.Address {
-	return common.Address{}
-}
-
-func (m *TaikoProposalMetadataShasta) GetLog() *types.Log {
-	return &m.Raw
 }
 
 func (m *TaikoProposalMetadataShasta) GetBlobHashes(idx int) []common.Hash {

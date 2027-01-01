@@ -98,10 +98,6 @@ func (s *DriverTestSuite) SetupTest() {
 	s.InitProposer()
 }
 
-func (s *DriverTestSuite) TestName() {
-	s.Equal("driver", s.d.Name())
-}
-
 func (s *DriverTestSuite) TestProcessL1Blocks() {
 	l2Head1, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
 	s.Nil(err)
@@ -163,13 +159,13 @@ func (s *DriverTestSuite) TestCheckL1ReorgToHigherFork() {
 	s.Greater(l2Head2.Number.Uint64(), l2Head1.Number.Uint64())
 	s.Greater(l1Head2.Number.Uint64(), l1Head1.Number.Uint64())
 
-	headL1Origin, err := s.RPCClient.L2Engine.LastL1OriginByBatchID(context.Background(), m.Shasta().GetEventData().Id)
+	headL1Origin, err := s.RPCClient.L2Engine.LastL1OriginByBatchID(context.Background(), m.GetEventData().Id)
 	s.Nil(err)
 	s.Equal(l2Head2.Hash(), headL1Origin.L2BlockHash)
 
 	res, err := s.RPCClient.CheckL1Reorg(
 		context.Background(),
-		m.Shasta().GetEventData().Id,
+		m.GetEventData().Id,
 	)
 	s.Nil(err)
 	s.False(res.IsReorged)
@@ -221,13 +217,13 @@ func (s *DriverTestSuite) TestCheckL1ReorgToLowerFork() {
 	s.Greater(l2Head2.Number.Uint64(), l2Head1.Number.Uint64())
 	s.Greater(l1Head2.Number.Uint64(), l1Head1.Number.Uint64())
 
-	headL1Origin, err := s.RPCClient.L2Engine.LastL1OriginByBatchID(context.Background(), m.Shasta().GetEventData().Id)
+	headL1Origin, err := s.RPCClient.L2Engine.LastL1OriginByBatchID(context.Background(), m.GetEventData().Id)
 	s.Nil(err)
 	s.Equal(l2Head2.Hash(), headL1Origin.L2BlockHash)
 
 	res, err := s.RPCClient.CheckL1Reorg(
 		context.Background(),
-		m.Shasta().GetEventData().Id,
+		m.GetEventData().Id,
 	)
 	s.Nil(err)
 	s.False(res.IsReorged)
@@ -266,16 +262,15 @@ func (s *DriverTestSuite) TestCheckL1ReorgRollbackToGenesis() {
 
 	l1Head1, err := s.d.rpc.L1.HeaderByNumber(context.Background(), nil)
 	s.Nil(err)
-	var m metadata.TaikoProposalMetaData
+	var m *metadata.TaikoProposalMetadataShasta
 	for i := 0; i < 5; i++ {
 		m = s.ProposeAndInsertValidBlock(s.p, s.d.ChainSyncer().EventSyncer())
 	}
 
-	s.True(m.IsShasta())
 	l2Head3, err := s.d.rpc.L2.HeaderByNumber(context.Background(), nil)
 	s.Nil(err)
 
-	headL1Origin, err := s.RPCClient.L2Engine.LastL1OriginByBatchID(context.Background(), m.Shasta().GetEventData().Id)
+	headL1Origin, err := s.RPCClient.L2Engine.LastL1OriginByBatchID(context.Background(), m.GetEventData().Id)
 	s.Nil(err)
 	s.Equal(l2Head3.Hash(), headL1Origin.L2BlockHash)
 
@@ -283,7 +278,7 @@ func (s *DriverTestSuite) TestCheckL1ReorgRollbackToGenesis() {
 	s.Nil(err)
 	s.Greater(l1Head2.Number.Uint64(), l1Head1.Number.Uint64())
 
-	res, err := s.RPCClient.CheckL1Reorg(context.Background(), m.Shasta().GetEventData().Id)
+	res, err := s.RPCClient.CheckL1Reorg(context.Background(), m.GetEventData().Id)
 	s.Nil(err)
 	s.False(res.IsReorged)
 
@@ -337,13 +332,13 @@ func (s *DriverTestSuite) TestCheckL1ReorgToSameHeightFork() {
 	s.Greater(l2Head2.Number.Uint64(), l2Head1.Number.Uint64())
 	s.Greater(l1Head2.Number.Uint64(), l1Head1.Number.Uint64())
 
-	headL1Origin, err := s.RPCClient.L2Engine.LastL1OriginByBatchID(context.Background(), m.Shasta().GetEventData().Id)
+	headL1Origin, err := s.RPCClient.L2Engine.LastL1OriginByBatchID(context.Background(), m.GetEventData().Id)
 	s.Nil(err)
 	s.Equal(l2Head2.Hash(), headL1Origin.L2BlockHash)
 
 	res, err := s.RPCClient.CheckL1Reorg(
 		context.Background(),
-		m.Shasta().GetEventData().Id,
+		m.GetEventData().Id,
 	)
 	s.Nil(err)
 	s.False(res.IsReorged)
@@ -1229,7 +1224,6 @@ func (s *DriverTestSuite) InitProposer() {
 			InboxAddress:       common.HexToAddress(os.Getenv("INBOX")),
 			TaikoAnchorAddress: common.HexToAddress(os.Getenv("TAIKO_ANCHOR")),
 		},
-		L1ProposerPrivKey:       l1ProposerPrivKey,
 		L2SuggestedFeeRecipient: common.HexToAddress(os.Getenv("L2_SUGGESTED_FEE_RECIPIENT")),
 		ProposeInterval:         1024 * time.Hour,
 		MaxTxListsPerEpoch:      1,
@@ -1248,7 +1242,7 @@ func (s *DriverTestSuite) InitProposer() {
 			TxSendTimeout:             txmgr.DefaultBatcherFlagValues.TxSendTimeout,
 			TxNotInMempoolTimeout:     txmgr.DefaultBatcherFlagValues.TxNotInMempoolTimeout,
 		},
-	}, nil, nil))
+	}))
 	s.p = p
 }
 

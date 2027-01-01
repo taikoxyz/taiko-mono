@@ -1,28 +1,7 @@
 package submitter
 
-import (
-	"context"
-	"errors"
+import "errors"
 
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
-	proofProducer "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_producer"
-)
+var ErrInvalidProof = errors.New("invalid proof found")
 
-var (
-	_ Submitter = (*ProofSubmitter)(nil)
-
-	ErrInvalidProof = errors.New("invalid proof found")
-)
-
-const (
-	MaxNumSupportedZkTypes    = 2
-	MaxNumSupportedProofTypes = MaxNumSupportedZkTypes
-)
-
-type Submitter interface {
-	RequestProof(ctx context.Context, meta metadata.TaikoProposalMetaData) error
-	BatchSubmitProofs(ctx context.Context, proofsWithHeaders *proofProducer.BatchProofs) error
-	AggregateProofsByType(ctx context.Context, proofType proofProducer.ProofType) error
-	FlushCache(ctx context.Context, proofType proofProducer.ProofType) error
-	ClearProofBuffers(batchProof *proofProducer.BatchProofs, resend bool) error
-}
+const MaxNumSupportedProofTypes = 2

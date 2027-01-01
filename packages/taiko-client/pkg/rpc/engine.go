@@ -130,7 +130,6 @@ func (c *EngineClient) TxPoolContentWithMinTip(
 	baseFee *big.Int,
 	blockMaxGasLimit uint64,
 	maxBytesPerTxList uint64,
-	locals []string,
 	maxTransactionsLists uint64,
 	minTip uint64,
 ) ([]*miner.PreBuiltTxList, error) {
@@ -143,7 +142,7 @@ func (c *EngineClient) TxPoolContentWithMinTip(
 		baseFee,
 		blockMaxGasLimit,
 		maxBytesPerTxList,
-		locals,
+		nil, // locals
 		maxTransactionsLists,
 		minTip,
 	); err != nil {

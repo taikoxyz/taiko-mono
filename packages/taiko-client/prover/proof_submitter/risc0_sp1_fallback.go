@@ -208,7 +208,7 @@ func (s *ProofSubmitter) clearRisc0ProofBuffersAndResend() {
 	}
 
 	for _, proof := range resend {
-		s.proofSubmissionCh <- &proofProducer.ProofRequestBody{Meta: proof.Meta}
+		s.proofSubmissionCh <- proof.Meta
 	}
 	if len(resend) > 0 {
 		log.Info("Cleared RISC0 proof buffer and resent proposals for SP1 fallback", "count", len(resend))

@@ -41,7 +41,6 @@ func TestApplyDevnetUnzenTimeOverride(t *testing.T) {
 type testApp struct{ closed atomic.Bool }
 
 func (a *testApp) InitFromCli(context.Context, *cli.Context) error { return nil }
-func (a *testApp) Name() string                                    { return "test" }
 func (a *testApp) Start()                                          {}
 func (a *testApp) Close(context.Context)                           { a.closed.Store(true) }
 

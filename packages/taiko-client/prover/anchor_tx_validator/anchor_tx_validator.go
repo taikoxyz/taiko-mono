@@ -19,15 +19,9 @@ type AnchorTxValidator struct {
 	taikoAnchorAddress common.Address
 	goldenTouchAddress common.Address
 	chainID            *big.Int
-	rpc                *rpc.Client
 }
 
-// New creates a new AnchorTxValidator instance.
 func New(taikoAnchor common.Address, chainID *big.Int, rpc *rpc.Client) (*AnchorTxValidator, error) {
-	if rpc.ShastaClients == nil || rpc.ShastaClients.Anchor == nil {
-		return nil, fmt.Errorf("anchor client is not initialized")
-	}
-
 	goldenTouchAddress, err := rpc.ShastaClients.Anchor.GOLDENTOUCHADDRESS(nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get golden touch address: %w", err)
@@ -37,7 +31,6 @@ func New(taikoAnchor common.Address, chainID *big.Int, rpc *rpc.Client) (*Anchor
 		taikoAnchorAddress: taikoAnchor,
 		goldenTouchAddress: goldenTouchAddress,
 		chainID:            chainID,
-		rpc:                rpc,
 	}, nil
 }
 

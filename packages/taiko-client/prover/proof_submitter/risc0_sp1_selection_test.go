@@ -22,7 +22,7 @@ func (p *recordingProofProducer) RequestProof(
 	_ context.Context,
 	opts *proofProducer.ProposalProofRequestOptions,
 	batchID *big.Int,
-	meta metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	_ time.Time,
 ) (*proofProducer.ProofResponse, error) {
 	p.requestedTypes = append(p.requestedTypes, opts.ProofType)

@@ -1,7 +1,6 @@
 package proposer
 
 import (
-	"crypto/ecdsa"
 	"fmt"
 	"time"
 
@@ -16,10 +15,8 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
-// Config contains all configurations to initialize a Taiko proposer.
 type Config struct {
 	*rpc.ClientConfig
-	L1ProposerPrivKey       *ecdsa.PrivateKey
 	L2SuggestedFeeRecipient common.Address
 	ProposeInterval         time.Duration
 	MinTip                  uint64
@@ -31,8 +28,6 @@ type Config struct {
 	PrivateTxmgrConfigs     *txmgr.CLIConfig
 }
 
-// NewConfigFromCliContext initializes a Config instance from
-// command line flags.
 func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	jwtSecret, err := jwt.ParseSecretFromFile(c.String(flags.JWTSecret.Name))
 	if err != nil {
@@ -76,7 +71,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 			JwtSecret:          string(jwtSecret),
 			Timeout:            c.Duration(flags.RPCTimeout.Name),
 		},
-		L1ProposerPrivKey:       l1ProposerPrivKey,
 		L2SuggestedFeeRecipient: common.HexToAddress(l2SuggestedFeeRecipient),
 		ProposeInterval:         c.Duration(flags.ProposeInterval.Name),
 		MinTip:                  minTip.Uint64(),

@@ -28,18 +28,12 @@ import (
 
 // Proposer keep proposing new transactions from L2 execution engine's tx pool at a fixed interval.
 type Proposer struct {
-	// configurations
 	*Config
 
-	// RPC clients
 	rpc *rpc.Client
 
-	// Private keys and account addresses
 	proposerAddress common.Address
 
-	proposingTimer *time.Timer
-
-	// Transaction builder
 	txBuilder *builder.BlobTransactionBuilder
 
 	lastProposedAt time.Time
@@ -51,27 +45,20 @@ type Proposer struct {
 	wg  sync.WaitGroup
 }
 
-// InitFromCli initializes the given proposer instance based on the command line flags.
 func (p *Proposer) InitFromCli(ctx context.Context, c *cli.Context) error {
 	cfg, err := NewConfigFromCliContext(c)
 	if err != nil {
 		return err
 	}
 
-	return p.InitFromConfig(ctx, cfg, nil, nil)
+	return p.InitFromConfig(ctx, cfg)
 }
 
-// InitFromConfig initializes the proposer instance based on the given configurations.
-func (p *Proposer) InitFromConfig(
-	ctx context.Context, cfg *Config,
-	txMgr *txmgr.SimpleTxManager,
-	privateTxMgr *txmgr.SimpleTxManager,
-) (err error) {
+func (p *Proposer) InitFromConfig(ctx context.Context, cfg *Config) (err error) {
 	p.ctx = ctx
 	p.Config = cfg
 	p.lastProposedAt = time.Now()
 
-	// RPC clients
 	if p.rpc, err = rpc.NewClient(p.ctx, cfg.ClientConfig); err != nil {
 		return fmt.Errorf("initialize rpc clients error: %w", err)
 	}
@@ -82,22 +69,15 @@ func (p *Proposer) InitFromConfig(
 	}
 	config.ReportProtocolConfigs(configs)
 
-	if txMgr == nil {
-		if txMgr, err = remotesigner.NewTxManager(
-			"proposer",
-			log.Root(),
-			&metrics.TxMgrMetrics,
-			*cfg.TxmgrConfigs,
-		); err != nil {
-			return err
-		}
+	txMgr, err := remotesigner.NewTxManager("proposer", log.Root(), &metrics.TxMgrMetrics, *cfg.TxmgrConfigs)
+	if err != nil {
+		return err
 	}
 	p.proposerAddress = txMgr.From()
 	log.Info("Proposer address", "address", p.proposerAddress.Hex())
 
-	if privateTxMgr == nil &&
-		cfg.PrivateTxmgrConfigs != nil &&
-		len(cfg.PrivateTxmgrConfigs.L1RPCURL) > 0 {
+	var privateTxMgr *txmgr.SimpleTxManager
+	if cfg.PrivateTxmgrConfigs != nil && len(cfg.PrivateTxmgrConfigs.L1RPCURL) > 0 {
 		if privateTxMgr, err = remotesigner.NewTxManager(
 			"privateMempoolProposer",
 			log.Root(),
@@ -119,45 +99,33 @@ func (p *Proposer) InitFromConfig(
 	return nil
 }
 
-// Start starts the proposer's main loop.
 func (p *Proposer) Start() {
 	p.wg.Add(1)
 	go p.eventLoop()
 }
 
-// eventLoop starts the main loop of Taiko proposer.
 func (p *Proposer) eventLoop() {
-	defer func() {
-		p.proposingTimer.Stop()
-		p.wg.Done()
-	}()
+	defer p.wg.Done()
 
 	for {
-		p.updateProposingTicker()
-
 		select {
 		case <-p.ctx.Done():
 			return
-		// proposing interval timer has been reached
-		case <-p.proposingTimer.C:
+		case <-time.After(p.nextProposingDelay()):
 			metrics.ProposerProposeEpochCounter.Add(1)
 			p.totalEpochs++
 
-			// Attempt a proposing operation
 			if err := p.ProposeOp(p.ctx); err != nil {
 				log.Error("Proposing operation error", "error", err)
-				continue
 			}
 		}
 	}
 }
 
-// Close closes the proposer instance.
 func (p *Proposer) Close(_ context.Context) {
 	p.wg.Wait()
 }
 
-// fetchPoolContent fetches the transaction pool content from L2 execution engine.
 func (p *Proposer) fetchPoolContent(allowEmptyPoolContent bool) ([]types.Transactions, error) {
 	var (
 		minTip  = p.MinTip
@@ -175,13 +143,10 @@ func (p *Proposer) fetchPoolContent(allowEmptyPoolContent bool) ([]types.Transac
 		return nil, fmt.Errorf("failed to get L2 head: %w", err)
 	}
 
-	// Fetch the pool content.
 	preBuiltTxList, err := p.rpc.GetPoolContent(
 		p.ctx,
 		p.proposerAddress,
 		uint32(l2Head.GasLimit),
-		rpc.BlockMaxTxListBytes,
-		[]common.Address{},
 		p.MaxTxListsPerEpoch,
 		minTip,
 	)
@@ -192,13 +157,10 @@ func (p *Proposer) fetchPoolContent(allowEmptyPoolContent bool) ([]types.Transac
 	poolContentFetchTime := time.Since(startAt)
 	metrics.ProposerPoolContentFetchTime.Set(poolContentFetchTime.Seconds())
 
-	// Extract the transaction lists from the pre-built transaction lists information.
 	txLists := make([]types.Transactions, 0, len(preBuiltTxList))
 	for _, txs := range preBuiltTxList {
 		txLists = append(txLists, txs.TxList)
 	}
-	// If the pool content is empty and the `--epoch.minProposingInterval` flag is set, we check
-	// whether the proposer should propose an empty block.
 	if allowEmptyPoolContent && len(txLists) == 0 {
 		log.Info(
 			"Pool content is empty, proposing an empty block",
@@ -221,9 +183,8 @@ func (p *Proposer) fetchPoolContent(allowEmptyPoolContent bool) ([]types.Transac
 
 // ProposeOp performs a proposing operation, fetching transactions
 // from L2 execution engine's tx pool, splitting them by proposing constraints,
-// and then proposing them to TaikoInbox contract.
+// and then proposing them to the inbox contract.
 func (p *Proposer) ProposeOp(ctx context.Context) error {
-	// Wait until L2 execution engine is synced at first.
 	if err := p.rpc.WaitTillL2ExecutionEngineSynced(ctx); err != nil {
 		return fmt.Errorf("failed to wait until L2 execution engine synced: %w", err)
 	}
@@ -232,11 +193,10 @@ func (p *Proposer) ProposeOp(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to check if proposer should propose: %w", err)
 	} else if !ok {
-		log.Info("Proposer is not allowed to propose at this time, skipping")
 		return nil
 	}
 
-	// Check whether it's time to allow proposing empty pool content, if the `--epoch.minProposingInterval` flag is set.
+	// Allow an empty block once MinProposingInternal has passed since the last proposal (0: always).
 	allowEmptyPoolContent := time.Now().After(p.lastProposedAt.Add(p.MinProposingInternal))
 
 	log.Info(
@@ -247,42 +207,24 @@ func (p *Proposer) ProposeOp(ctx context.Context) error {
 		"lastProposedAt", p.lastProposedAt,
 	)
 
-	// Fetch pending L2 transactions from mempool.
 	txLists, err := p.fetchPoolContent(allowEmptyPoolContent)
 	if err != nil {
 		return err
 	}
 
-	// If there is an empty transaction list, just return without proposing.
 	if len(txLists) == 0 {
 		return nil
 	}
 
-	// Propose the transactions lists.
 	return p.ProposeTxLists(ctx, txLists)
 }
 
-// ProposeTxLists proposes the given transactions lists to TaikoInbox smart contract.
-func (p *Proposer) ProposeTxLists(
-	ctx context.Context,
-	txLists []types.Transactions,
-) error {
-	if err := p.ProposeTxList(ctx, txLists); err != nil {
-		return err
-	}
-	p.lastProposedAt = time.Now()
-	return nil
-}
-
-// ProposeTxList proposes the given transaction lists to the inbox contract.
-func (p *Proposer) ProposeTxList(ctx context.Context, proposalTxLists []types.Transactions) error {
-	// Count the total number of transactions.
+func (p *Proposer) ProposeTxLists(ctx context.Context, txLists []types.Transactions) error {
 	var txs uint64
-	for _, txList := range proposalTxLists {
+	for _, txList := range txLists {
 		txs += uint64(len(txList))
 	}
 
-	// Get the last proposal to ensure we are proposing a block after its NextProposalBlockId.
 	state, err := p.rpc.GetCoreState(&bind.CallOpts{Context: ctx})
 	if err != nil {
 		return fmt.Errorf("failed to get inbox core state: %w", err)
@@ -300,6 +242,7 @@ func (p *Proposer) ProposeTxList(ctx context.Context, proposalTxLists []types.Tr
 		"l1Head", l1Head.Number,
 	)
 
+	// The inbox rejects a second proposal in one L1 block, so wait until the L1 head is past LastProposalBlockId.
 	if state.LastProposalBlockId.Cmp(l1Head.Number) >= 0 {
 		if l1Head, err = p.rpc.WaitL1Header(ctx, new(big.Int).Add(l1Head.Number, common.Big1)); err != nil {
 			return fmt.Errorf("failed to wait for next L1 block: %w", err)
@@ -308,16 +251,15 @@ func (p *Proposer) ProposeTxList(ctx context.Context, proposalTxLists []types.Tr
 
 	// Proposer intentionally keeps the stricter Shasta cap. It is below the
 	// Unzen derivation-source cap, so proposals that pass here are safe there.
-	if len(proposalTxLists) > manifest.ProposalMaxBlocks {
+	if len(txLists) > manifest.ProposalMaxBlocks {
 		return fmt.Errorf(
 			"proposal exceeds proposalMaxBlocks: blocks=%d max=%d",
-			len(proposalTxLists),
+			len(txLists),
 			manifest.ProposalMaxBlocks,
 		)
 	}
 
-	// Build the proposal transaction.
-	txCandidate, err := p.txBuilder.Build(ctx, proposalTxLists)
+	txCandidate, err := p.txBuilder.Build(ctx, txLists)
 	if err != nil {
 		log.Warn("Failed to build Inbox.propose transaction", "error", encoding.TryParsingCustomError(err))
 		return err
@@ -327,33 +269,23 @@ func (p *Proposer) ProposeTxList(ctx context.Context, proposalTxLists []types.Tr
 		return err
 	}
 
-	log.Info("📝 Propose inbox proposal succeeded", "blocksInProposal", len(proposalTxLists), "txs", txs)
+	log.Info("📝 Propose inbox proposal succeeded", "blocksInProposal", len(txLists), "txs", txs)
 
-	metrics.ProposerProposedTxListsCounter.Add(float64(len(proposalTxLists)))
+	metrics.ProposerProposedTxListsCounter.Add(float64(len(txLists)))
 	metrics.ProposerProposedTxsCounter.Add(float64(txs))
 
+	p.lastProposedAt = time.Now()
 	return nil
 }
 
-// updateProposingTicker updates the internal proposing timer.
-func (p *Proposer) updateProposingTicker() {
-	if p.proposingTimer != nil {
-		p.proposingTimer.Stop()
-	}
-
-	var duration time.Duration
+// nextProposingDelay returns ProposeInterval, or a random delay of 12 to 120 seconds when it is zero.
+func (p *Proposer) nextProposingDelay() time.Duration {
 	if p.ProposeInterval != 0 {
-		duration = p.ProposeInterval
-	} else {
-		// Random number between 12 - 120
-		randomSeconds := rand.Intn(120-11) + 12 // nolint: gosec
-		duration = time.Duration(randomSeconds) * time.Second
+		return p.ProposeInterval
 	}
-
-	p.proposingTimer = time.NewTimer(duration)
+	return time.Duration(rand.Intn(120-11)+12) * time.Second // nolint: gosec
 }
 
-// SendTx is the function to send a transaction with a selected tx manager.
 func (p *Proposer) SendTx(ctx context.Context, txCandidate *txmgr.TxCandidate) error {
 	txMgr, isPrivate := p.txmgrSelector.Select()
 	receipt, err := txMgr.Send(ctx, *txCandidate)
@@ -375,17 +307,10 @@ func (p *Proposer) SendTx(ctx context.Context, txCandidate *txmgr.TxCandidate) e
 	return nil
 }
 
-// Name returns the application name.
-func (p *Proposer) Name() string {
-	return "proposer"
-}
-
-// shouldPropose checks whether the proposer should propose at this time.
 func (p *Proposer) shouldPropose(ctx context.Context) (bool, error) {
 	if p.rpc.ShastaClients.PreconfWhitelist == nil {
 		return true, nil
 	}
-	// check the current epoch operator
 	operator, err := p.rpc.GetPreconfWhiteListOperator(&bind.CallOpts{
 		Context: ctx,
 	})

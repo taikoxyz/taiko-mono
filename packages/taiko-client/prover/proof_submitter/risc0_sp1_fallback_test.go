@@ -12,6 +12,7 @@ import (
 	cmap "github.com/orcaman/concurrent-map/v2"
 	"github.com/stretchr/testify/suite"
 
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 	proofProducer "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_producer"
 )
 
@@ -51,7 +52,7 @@ func newRisc0SP1FallbackSubmitter(backlog proofProducer.Risc0BacklogController) 
 			proofProducer.ProofTypeZKR0:  cmap.New[*proofProducer.ProofResponse](),
 			proofProducer.ProofTypeZKSP1: cmap.New[*proofProducer.ProofResponse](),
 		},
-		proofSubmissionCh:         make(chan *proofProducer.ProofRequestBody, 8),
+		proofSubmissionCh:         make(chan *metadata.TaikoProposalMetadataShasta, 8),
 		batchAggregationNotify:    make(chan proofProducer.ProofType, 2),
 		flushCacheNotify:          make(chan proofProducer.ProofType, 1),
 		forceBatchProvingInterval: time.Hour,
@@ -275,8 +276,8 @@ func (s *Risc0SP1FallbackTestSuite) TestDecideZKProofTypeBreachClearsLocalRisc0B
 	resent := map[uint64]bool{}
 	for i := 0; i < 2; i++ {
 		select {
-		case req := <-sub.proofSubmissionCh:
-			resent[req.Meta.GetProposalID().Uint64()] = true
+		case meta := <-sub.proofSubmissionCh:
+			resent[meta.GetProposalID().Uint64()] = true
 		case <-time.After(time.Second):
 			s.FailNow("expected resend on proofSubmissionCh")
 		}

@@ -48,7 +48,7 @@ func NewDerivationSourceFetcher(cli *rpc.Client, dataSource *rpc.BlobDataSource)
 // Fetch builds a derivation source payload for the given proposal source index.
 func (f *DerivationSourceFetcher) Fetch(
 	ctx context.Context,
-	meta metadata.TaikoProposalMetaDataShasta,
+	meta *metadata.TaikoProposalMetadataShasta,
 	derivationIdx int,
 ) (*DerivationSourcePayload, error) {
 	// If there is no blob hash, or its offset is invalid, return the default payload.
@@ -76,7 +76,7 @@ func (f *DerivationSourceFetcher) Fetch(
 // manifestFromBlobBytes constructs the derivation payload from the given blob bytes.
 func (f *DerivationSourceFetcher) manifestFromBlobBytes(
 	b []byte,
-	meta metadata.TaikoProposalMetaDataShasta,
+	meta *metadata.TaikoProposalMetadataShasta,
 	derivationIdx int,
 ) (*DerivationSourcePayload, error) {
 	var (
@@ -170,7 +170,7 @@ func (f *DerivationSourceFetcher) manifestFromBlobBytes(
 // fetchBlobs fetches the blob source from the L1 block sidecar.
 func (f *DerivationSourceFetcher) fetchBlobs(
 	ctx context.Context,
-	meta metadata.TaikoProposalMetaDataShasta,
+	meta *metadata.TaikoProposalMetadataShasta,
 	derivationIdx int,
 ) ([]byte, error) {
 	blobHashes := meta.GetBlobHashes(derivationIdx)

@@ -19,7 +19,7 @@ type EndProposalEventIterFunc func()
 
 type OnProposalEvent func(
 	context.Context,
-	metadata.TaikoProposalMetaData,
+	*metadata.TaikoProposalMetadataShasta,
 	EndProposalEventIterFunc,
 ) error
 
@@ -82,7 +82,7 @@ func assembleProposalIteratorCallback(
 			}
 
 			proposedEventPayload := metadata.NewTaikoProposalMetadataShasta(event, header.Time)
-			proposalID := proposedEventPayload.Shasta().GetEventData().Id.Uint64()
+			proposalID := proposedEventPayload.GetEventData().Id.Uint64()
 			log.Debug("Processing Proposed event", "proposalID", proposalID, "l1BlockHeight", event.Raw.BlockNumber)
 
 			if lastProposalID != 0 && proposalID != lastProposalID+1 {

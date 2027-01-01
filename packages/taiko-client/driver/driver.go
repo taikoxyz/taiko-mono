@@ -676,8 +676,3 @@ func (d *Driver) peerTick() {
 		"advertisedIP", advertisedIP,
 	)
 }
-
-// Name returns the application name.
-func (d *Driver) Name() string {
-	return "driver"
-}

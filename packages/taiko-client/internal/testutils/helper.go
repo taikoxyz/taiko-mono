@@ -58,7 +58,7 @@ func (s *ClientTestSuite) ProposeAndInsertEmptyBlocks(
 func (s *ClientTestSuite) ProposeAndInsertValidBlock(
 	proposer Proposer,
 	chainSyncer ChainSyncer,
-) metadata.TaikoProposalMetaData {
+) *metadata.TaikoProposalMetadataShasta {
 	// Sync all pending L2 blocks at first.
 	if err := chainSyncer.ProcessL1Blocks(context.Background()); err != nil {
 		log.Warn("Failed to process L1 blocks", "error", err)
@@ -76,7 +76,7 @@ func (s *ClientTestSuite) ProposeAndInsertValidBlock(
 	return meta
 }
 
-func (s *ClientTestSuite) ProposeValidBlock(proposer Proposer) metadata.TaikoProposalMetaData {
+func (s *ClientTestSuite) ProposeValidBlock(proposer Proposer) *metadata.TaikoProposalMetadataShasta {
 	l2Head, err := s.RPCClient.L2.HeaderByNumber(context.Background(), nil)
 	s.Nil(err)
 

@@ -113,14 +113,13 @@ func (s *PreconfBlockAPIServer) BuildPreconfBlock(c echo.Context) error {
 	}
 
 	if s.latestSeenProposal != nil &&
-		s.latestSeenProposal.IsShasta() &&
 		bytes.HasPrefix(parent.Transactions()[0].Data(), taiko.AnchorV4Selector) {
 		parentProposalID, err := core.DecodeShastaProposalID(parent.Extra())
 		if err != nil {
 			return s.returnError(c, http.StatusBadRequest, fmt.Errorf("failed to get parent block proposal ID: %w", err))
 		}
 
-		latestProposalID := s.latestSeenProposal.Shasta().GetEventData().Id
+		latestProposalID := s.latestSeenProposal.GetEventData().Id
 		if parentProposalID.Cmp(latestProposalID) < 0 {
 			log.Warn(
 				"The parent block proposal ID is smaller than the latest proposal ID seen in event",

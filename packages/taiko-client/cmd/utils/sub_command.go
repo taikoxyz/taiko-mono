@@ -18,7 +18,6 @@ import (
 // subcommands such as the driver, proposer, and prover.
 type SubcommandApplication interface {
 	InitFromCli(context.Context, *cli.Context) error
-	Name() string
 	// Start starts the application services.
 	Start()
 	Close(context.Context)
@@ -39,14 +38,14 @@ func SubcommandAction(app SubcommandApplication) cli.ActionFunc {
 			return err
 		}
 
-		log.Info("Starting Taiko client application", "name", app.Name())
+		log.Info("Starting Taiko client application", "name", c.Command.Name)
 
 		app.Start()
 
 		defer func() {
 			ctxClose()
 			app.Close(ctx)
-			log.Info("Application stopped", "name", app.Name())
+			log.Info("Application stopped", "name", c.Command.Name)
 		}()
 
 		if err := metrics.Serve(

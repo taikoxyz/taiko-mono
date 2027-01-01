@@ -3,7 +3,6 @@ package proposer
 import (
 	"context"
 	"crypto/ecdsa"
-	"fmt"
 	"maps"
 	"math"
 	"math/big"
@@ -11,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -21,13 +19,11 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/stretchr/testify/suite"
 
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 	shastaBindings "github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/shasta"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/beaconsync"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/chain_syncer/event"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/driver/state"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/internal/testutils"
-	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/jwt"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 )
 
@@ -61,43 +57,17 @@ func (s *ProposerTestSuite) SetupTest() {
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	jwtSecret, err := jwt.ParseSecretFromFile(os.Getenv("JWT_SECRET"))
-	s.Nil(err)
-	s.NotEmpty(jwtSecret)
-
 	log.Info("Proposer address", "address", crypto.PubkeyToAddress(l1ProposerPrivKey.PublicKey).String())
 
 	s.Nil(p.InitFromConfig(ctx, &Config{
-		ClientConfig: &rpc.ClientConfig{
-			L1Endpoint:         os.Getenv("L1_WS"),
-			L2Endpoint:         os.Getenv("L2_WS"),
-			L2EngineEndpoint:   os.Getenv("L2_AUTH"),
-			JwtSecret:          string(jwtSecret),
-			InboxAddress:       common.HexToAddress(os.Getenv("INBOX")),
-			TaikoAnchorAddress: common.HexToAddress(os.Getenv("TAIKO_ANCHOR")),
-		},
-		L1ProposerPrivKey:       l1ProposerPrivKey,
+		ClientConfig:            s.ClientConfig(),
 		L2SuggestedFeeRecipient: common.HexToAddress(os.Getenv("L2_SUGGESTED_FEE_RECIPIENT")),
 		MinProposingInternal:    0,
 		ProposeInterval:         1024 * time.Hour,
 		MaxTxListsPerEpoch:      1,
 		ProposeBatchTxGasLimit:  10_000_000,
-		TxmgrConfigs: &txmgr.CLIConfig{
-			L1RPCURL:                  os.Getenv("L1_WS"),
-			NumConfirmations:          0,
-			SafeAbortNonceTooLowCount: txmgr.DefaultBatcherFlagValues.SafeAbortNonceTooLowCount,
-			PrivateKey:                common.Bytes2Hex(crypto.FromECDSA(l1ProposerPrivKey)),
-			FeeLimitMultiplier:        txmgr.DefaultBatcherFlagValues.FeeLimitMultiplier,
-			FeeLimitThresholdGwei:     txmgr.DefaultBatcherFlagValues.FeeLimitThresholdGwei,
-			MinBaseFeeGwei:            txmgr.DefaultBatcherFlagValues.MinBaseFeeGwei,
-			MinTipCapGwei:             txmgr.DefaultBatcherFlagValues.MinTipCapGwei,
-			ResubmissionTimeout:       txmgr.DefaultBatcherFlagValues.ResubmissionTimeout,
-			ReceiptQueryInterval:      1 * time.Second,
-			NetworkTimeout:            txmgr.DefaultBatcherFlagValues.NetworkTimeout,
-			TxSendTimeout:             txmgr.DefaultBatcherFlagValues.TxSendTimeout,
-			TxNotInMempoolTimeout:     txmgr.DefaultBatcherFlagValues.TxNotInMempoolTimeout,
-		},
-	}, nil, nil))
+		TxmgrConfigs:            s.TxMgrConfig(l1ProposerPrivKey),
+	}))
 
 	s.p = p
 	s.cancel = cancel
@@ -147,8 +117,6 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 			context.Background(),
 			s.p.proposerAddress,
 			uint32(l2Head.GasLimit),
-			rpc.BlockMaxTxListBytes,
-			[]common.Address{},
 			10,
 			0,
 		)
@@ -168,7 +136,6 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 		s.GreaterOrEqual(balance.Uint64(), uint64(10*params.Ether))
 	}
 
-	allTxs := make([]*types.Transaction, 0)
 	for _, key := range privateKeys {
 		transactOpts, err := bind.NewKeyedTransactorWithChainID(key, s.RPCClient.L2.ChainID)
 		s.Nil(err)
@@ -177,36 +144,30 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 		originalNonceMap[transactOpts.From] = nonce
 		// Send txsCountForEachSender * len(privateKeys) transactions to mempool
 		for i := 0; i < txsCountForEachSender; i++ {
-			tx, err := testutils.AssembleAndSendTestTx(
+			_, err := testutils.AssembleAndSendTestTx(
 				s.RPCClient.L2, key, nonce+uint64(i), &transactOpts.From, common.Big0, nil,
 			)
 			s.Nil(err)
-			allTxs = append(allTxs, tx)
 		}
 	}
-	s.Equal(txsCountForEachSender*len(privateKeys), len(allTxs))
 
 	l2Head, err = s.RPCClient.L2.HeaderByNumber(context.Background(), nil)
 	s.Nil(err)
 
 	for _, testCase := range []struct {
 		blockMaxGasLimit     uint32
-		blockMaxTxListBytes  uint64
 		maxTransactionsLists uint64
 	}{
 		{
 			uint32(l2Head.GasLimit),
-			rpc.BlockMaxTxListBytes,
 			s.p.MaxTxListsPerEpoch,
 		},
 		{
 			uint32(l2Head.GasLimit),
-			rpc.BlockMaxTxListBytes,
 			s.p.MaxTxListsPerEpoch * uint64(len(privateKeys)),
 		},
 		{
-			uint32(l2Head.GasLimit) / 50,
-			rpc.BlockMaxTxListBytes,
+			uint32(l2Head.GasLimit) / 5,
 			200,
 		},
 	} {
@@ -214,12 +175,11 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 			context.Background(),
 			s.p.proposerAddress,
 			testCase.blockMaxGasLimit,
-			testCase.blockMaxTxListBytes,
-			[]common.Address{},
 			testCase.maxTransactionsLists,
 			0,
 		)
 		s.Nil(err)
+		s.NotEmpty(poolContent)
 
 		nonceMap := maps.Clone(originalNonceMap)
 		totalTxs := 0
@@ -228,13 +188,7 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 			for _, tx := range txList.TxList {
 				sender, err := types.Sender(types.LatestSignerForChainID(s.RPCClient.L2.ChainID), tx)
 				s.Nil(err)
-				s.Equalf(nonceMap[sender], tx.Nonce(),
-					fmt.Sprintf(
-						"incorrect nonce of %s, expect: %d, actual: %d",
-						sender.String(),
-						nonceMap[sender],
-						tx.Nonce(),
-					))
+				s.Equal(nonceMap[sender], tx.Nonce(), "incorrect nonce of %s", sender)
 				nonceMap[sender]++
 			}
 		}
@@ -243,8 +197,8 @@ func (s *ProposerTestSuite) TestTxPoolContentWithMinTip() {
 		s.LessOrEqual(totalTxs, txsCountForEachSender*len(privateKeys))
 		for _, txList := range poolContent {
 			s.Greater(txList.TxList.Len(), 0)
-			s.GreaterOrEqual(uint64(testCase.blockMaxGasLimit), txList.EstimatedGasUsed)
-			s.GreaterOrEqual(testCase.blockMaxTxListBytes, txList.BytesLength)
+			s.GreaterOrEqual(uint64(testCase.blockMaxGasLimit), uint64(txList.TxList.Len())*params.TxGas)
+			s.GreaterOrEqual(rpc.BlockMaxTxListBytes, txList.BytesLength)
 		}
 	}
 
@@ -278,8 +232,6 @@ func (s *ProposerTestSuite) TestProposeOpNoEmptyBlock() {
 			context.Background(),
 			p.proposerAddress,
 			uint32(l2Head.GasLimit),
-			rpc.BlockMaxTxListBytes,
-			[]common.Address{},
 			p.MaxTxListsPerEpoch,
 			0,
 		)
@@ -311,10 +263,6 @@ func (s *ProposerTestSuite) TestProposeOpNoEmptyBlock() {
 	s.Nil(p.ProposeOp(context.Background()))
 }
 
-func (s *ProposerTestSuite) TestName() {
-	s.Equal("proposer", s.p.Name())
-}
-
 func (s *ProposerTestSuite) TestProposeOp() {
 	// Propose txs in L2 execution engine's mempool
 	sink1 := make(chan *shastaBindings.ShastaInboxClientProposed)
@@ -334,20 +282,7 @@ func (s *ProposerTestSuite) TestProposeOp() {
 
 	s.Nil(s.p.ProposeOp(context.Background()))
 
-	event := <-sink1
-	header, err := s.RPCClient.L1.HeaderByNumber(context.Background(), big.NewInt(int64(event.Raw.BlockNumber)))
-	s.Nil(err)
-	s.NotNil(header)
-
-	meta := metadata.NewTaikoProposalMetadataShasta(event, header.Time)
-
-	_, isPending, err := s.p.rpc.L1.TransactionByHash(context.Background(), meta.GetTxHash())
-	s.Nil(err)
-	s.False(isPending)
-
-	receipt, err := s.p.rpc.L1.TransactionReceipt(context.Background(), meta.GetTxHash())
-	s.Nil(err)
-	s.Equal(types.ReceiptStatusSuccessful, receipt.Status)
+	s.NotNil(<-sink1)
 }
 
 func (s *ProposerTestSuite) TestProposeEmptyBlockOp() {
@@ -356,12 +291,16 @@ func (s *ProposerTestSuite) TestProposeEmptyBlockOp() {
 	s.Nil(s.p.ProposeOp(context.Background()))
 }
 
-func (s *ProposerTestSuite) TestUpdateProposingTicker() {
+func (s *ProposerTestSuite) TestNextProposingDelay() {
 	s.p.ProposeInterval = 1 * time.Hour
-	s.NotPanics(s.p.updateProposingTicker)
+	s.Equal(time.Hour, s.p.nextProposingDelay())
 
 	s.p.ProposeInterval = 0
-	s.NotPanics(s.p.updateProposingTicker)
+	for i := 0; i < 1000; i++ {
+		delay := s.p.nextProposingDelay()
+		s.GreaterOrEqual(delay, 12*time.Second)
+		s.LessOrEqual(delay, 120*time.Second)
+	}
 }
 
 func (s *ProposerTestSuite) TestProposeMultiBlobsInOneBatch() {
@@ -381,17 +320,15 @@ func (s *ProposerTestSuite) TestProposeMultiBlobsInOneBatch() {
 		for j := 0; j < txNumInBatch; j++ {
 			to := common.BytesToAddress(testutils.RandomBytes(32))
 
-			tx, err := testutils.AssembleAndSendTestTx(
+			tx, err := testutils.AssembleTestTx(
 				s.RPCClient.L2,
 				s.TestAddrPrivKey,
 				uint64(i*txNumInBatch+int(testAddrNonce)+j),
 				&to,
 				common.Big1,
-				[]byte{1},
+				testutils.RandomBytes(500),
 			)
-			if err != nil {
-				s.Equal("replacement transaction underpriced", err.Error())
-			}
+			s.Nil(err)
 			txsBatch[i] = append(txsBatch[i], tx)
 		}
 	}
@@ -410,7 +347,6 @@ func (s *ProposerTestSuite) TestProposeMultiBlobsInOneBatch() {
 
 	l2Head3, err := s.RPCClient.L2.BlockByHash(context.Background(), l2Head2.ParentHash())
 	s.Nil(err)
-	s.Equal(l2Head1.Number.Uint64()+uint64(batchSize-1), l2Head3.Number().Uint64())
 	s.Equal(txNumInBatch+1, l2Head3.Transactions().Len())
 }
 

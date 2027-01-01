@@ -9,17 +9,16 @@ import (
 
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/metadata"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
-	proofProducer "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_producer"
 )
 
 type AssignmentExpiredEventHandler struct {
 	rpc               *rpc.Client
-	proofSubmissionCh chan<- *proofProducer.ProofRequestBody
+	proofSubmissionCh chan<- *metadata.TaikoProposalMetadataShasta
 }
 
 func NewAssignmentExpiredEventHandler(
 	rpc *rpc.Client,
-	proofSubmissionCh chan *proofProducer.ProofRequestBody,
+	proofSubmissionCh chan *metadata.TaikoProposalMetadataShasta,
 ) *AssignmentExpiredEventHandler {
 	return &AssignmentExpiredEventHandler{
 		rpc,
@@ -27,35 +26,30 @@ func NewAssignmentExpiredEventHandler(
 	}
 }
 
-// Handle implements the AssignmentExpiredHandler interface.
 func (h *AssignmentExpiredEventHandler) Handle(
 	ctx context.Context,
-	meta metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 ) error {
-	if meta.IsShasta() {
-		proposalID := meta.Shasta().GetEventData().Id
-		coreState, err := h.rpc.GetCoreState(&bind.CallOpts{Context: ctx})
-		if err != nil {
-			return fmt.Errorf("failed to get core state: %w", err)
-		}
+	proposalID := meta.GetProposalID()
+	coreState, err := h.rpc.GetCoreState(&bind.CallOpts{Context: ctx})
+	if err != nil {
+		return fmt.Errorf("failed to get core state: %w", err)
+	}
 
-		// If the proposal is already finalized, skip it.
-		if proposalID.Cmp(coreState.LastFinalizedProposalId) <= 0 {
-			log.Info(
-				"Proposal already finalized, skip proof submission",
-				"proposalID", proposalID,
-				"lastFinalizedProposalId", coreState.LastFinalizedProposalId,
-			)
-			return nil
-		}
-
+	if proposalID.Cmp(coreState.LastFinalizedProposalId) <= 0 {
 		log.Info(
-			"Proof assignment window expired",
+			"Proposal already finalized, skip proof submission",
 			"proposalID", proposalID,
-			"assignedProver", meta.GetProposer(),
+			"lastFinalizedProposalId", coreState.LastFinalizedProposalId,
 		)
-		go func() { h.proofSubmissionCh <- &proofProducer.ProofRequestBody{Meta: meta} }()
 		return nil
 	}
+
+	log.Info(
+		"Proof assignment window expired",
+		"proposalID", proposalID,
+		"assignedProver", meta.GetProposer(),
+	)
+	go func() { h.proofSubmissionCh <- meta }()
 	return nil
 }

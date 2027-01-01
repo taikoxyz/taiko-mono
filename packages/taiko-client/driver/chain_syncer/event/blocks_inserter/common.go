@@ -282,13 +282,10 @@ func isKnownCanonicalProposal(
 	ctx context.Context,
 	cli *rpc.Client,
 	anchorConstructor *anchorTxConstructor.AnchorTxConstructor,
-	metadata metadata.TaikoProposalMetaData,
+	metadata *metadata.TaikoProposalMetadataShasta,
 	sourcePayload *derivation.DerivationSourcePayload,
 	parent *types.Header,
 ) (*types.Header, bool, error) {
-	if !metadata.IsShasta() {
-		return nil, false, fmt.Errorf("metadata is not for post-Shasta fork blocks")
-	}
 	var (
 		headers = make([]*types.Header, len(sourcePayload.BlockPayloads))
 		g       = new(errgroup.Group)
@@ -529,17 +526,16 @@ func assembleCreateExecutionPayloadMeta(
 	ctx context.Context,
 	cli *rpc.Client,
 	anchorConstructor *anchorTxConstructor.AnchorTxConstructor,
-	metadata metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	sourcePayload *derivation.DerivationSourcePayload,
 	parent *types.Header,
 	blockIndex int,
 ) (*createExecutionPayloadsMetaData, *types.Transaction, error) {
-	plan, err := assembleShastaBlockPlan(metadata, sourcePayload, parent, blockIndex)
+	plan, err := assembleShastaBlockPlan(meta, sourcePayload, parent, blockIndex)
 	if err != nil {
 		return nil, nil, err
 	}
 	var (
-		meta          = metadata.Shasta()
 		blockID       = plan.payload.BlockID
 		anchorBlockID = plan.anchorBlockID
 	)
@@ -593,19 +589,15 @@ type shastaBlockPlan struct {
 
 // assembleShastaBlockPlan selects block fields before the RPC and anchor-signing boundary.
 func assembleShastaBlockPlan(
-	metadata metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	sourcePayload *derivation.DerivationSourcePayload,
 	parent *types.Header,
 	blockIndex int,
 ) (*shastaBlockPlan, error) {
-	if !metadata.IsShasta() {
-		return nil, fmt.Errorf("metadata is not for post-Shasta fork blocks")
-	}
 	if blockIndex >= len(sourcePayload.BlockPayloads) {
 		return nil, fmt.Errorf("block index %d out of bounds (%d)", blockIndex, len(sourcePayload.BlockPayloads))
 	}
 	var (
-		meta          = metadata.Shasta()
 		blockID       = new(big.Int).Add(parent.Number, common.Big1)
 		blockInfo     = sourcePayload.BlockPayloads[blockIndex]
 		anchorBlockID = new(big.Int).SetUint64(blockInfo.AnchorBlockNumber)
@@ -719,14 +711,9 @@ func updateL1OriginForProposal(
 	ctx context.Context,
 	cli *rpc.Client,
 	parentHeader *types.Header,
-	metadata metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	sourcePayload *derivation.DerivationSourcePayload,
 ) error {
-	if !metadata.IsShasta() {
-		return fmt.Errorf("metadata is not for post-Shasta fork blocks")
-	}
-
-	meta := metadata.Shasta()
 	blockCount := len(sourcePayload.BlockPayloads)
 	lastBlockID := parentHeader.Number.Uint64() + uint64(blockCount)
 

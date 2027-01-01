@@ -148,7 +148,7 @@ func (s *Syncer) processL1Blocks(ctx context.Context) error {
 // inserting proposal blocks one by one into the L2 execution engine.
 func (s *Syncer) onProposal(
 	ctx context.Context,
-	meta metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	endIter eventIterator.EndProposalEventIterFunc,
 ) error {
 	return s.processProposal(ctx, meta, endIter)
@@ -158,11 +158,9 @@ func (s *Syncer) onProposal(
 // the proposal's blocks into the L2 execution engine.
 func (s *Syncer) processProposal(
 	ctx context.Context,
-	metadata metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	endIter eventIterator.EndProposalEventIterFunc,
 ) error {
-	meta := metadata.Shasta()
-
 	// We simply ignore the genesis L2 block's `Proposed` event.
 	if meta.GetEventData().Id.Cmp(common.Big0) == 0 {
 		// Reset the lastInsertedProposalID when processing the genesis proposal.
@@ -242,7 +240,7 @@ func (s *Syncer) processProposal(
 				s.rpc.GetAnchorState, s.rpc.GetSyncedL1SnippetFromAnchor)
 		},
 		func(_ int, payload *derivation.DerivationSourcePayload) (*types.Block, error) {
-			lastID, err := s.blocksInserter.InsertBlocksWithManifest(ctx, metadata, payload, endIter)
+			lastID, err := s.blocksInserter.InsertBlocksWithManifest(ctx, meta, payload, endIter)
 			if err != nil {
 				return nil, fmt.Errorf("failed to insert proposal blocks: %w", err)
 			}

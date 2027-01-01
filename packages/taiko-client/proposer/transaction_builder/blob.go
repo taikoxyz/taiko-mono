@@ -2,9 +2,9 @@ package builder
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"math"
-	"math/big"
 
 	"github.com/ethereum-optimism/optimism/op-service/eth"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
@@ -21,7 +21,6 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
-// BlobTransactionBuilder is responsible for building an inbox propose transaction with txList bytes saved in blobs.
 type BlobTransactionBuilder struct {
 	rpc                     *rpc.Client
 	inboxAddress            common.Address
@@ -29,7 +28,6 @@ type BlobTransactionBuilder struct {
 	gasLimit                uint64
 }
 
-// NewBlobTransactionBuilder creates a new BlobTransactionBuilder instance.
 func NewBlobTransactionBuilder(
 	rpc *rpc.Client,
 	inboxAddress common.Address,
@@ -93,18 +91,15 @@ func (b *BlobTransactionBuilder) Build(
 		})
 	}
 
-	// Encode the derivation source manifest.
 	sourceManifestBytes, err := EncodeSourceManifest(derivationSourceManifest)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode derivation source manifest: %w", err)
 	}
 
-	// Split the derivation source manifest bytes into multiple blobs.
 	if blobs, err = SplitToBlobs(sourceManifestBytes); err != nil {
 		return nil, err
 	}
 
-	// ABI encode the inbox propose parameters.
 	inputData, err := b.rpc.EncodeProposeInput(
 		&bind.CallOpts{Context: ctx},
 		&shastaBindings.IInboxProposeInput{
@@ -114,7 +109,7 @@ func (b *BlobTransactionBuilder) Build(
 				NumBlobs:       uint16(len(blobs)),
 				Offset:         common.Big0,
 			},
-			// We try to include all the forced inclusions in the source manifest.
+			// Consume as many pending forced inclusions as the inbox allows in one proposal.
 			NumForcedInclusions: math.MaxUint16,
 		},
 	)
@@ -134,7 +129,6 @@ func (b *BlobTransactionBuilder) Build(
 	}, nil
 }
 
-// SplitToBlobs splits the txListBytes into multiple blobs.
 func SplitToBlobs(txListBytes []byte) ([]*eth.Blob, error) {
 	var blobs []*eth.Blob
 	for start := 0; start < len(txListBytes); start += eth.MaxBlobDataSize {
@@ -159,18 +153,9 @@ func EncodeSourceManifest(sourceManifest *manifest.DerivationSourceManifest) ([]
 		return nil, err
 	}
 
-	// Prepend the version and length bytes to the manifest bytes, then split
-	// the resulting bytes into multiple blobs.
-	versionBytes := make([]byte, 32)
-	versionBytes[31] = byte(manifest.ShastaPayloadVersion)
-
-	lenBytes := make([]byte, 32)
-	lenBig := new(big.Int).SetUint64(uint64(len(sourceManifestBytes)))
-	lenBig.FillBytes(lenBytes)
-
-	blobBytesPrefix := make([]byte, 0, 64)
-	blobBytesPrefix = append(blobBytesPrefix, versionBytes...)
-	blobBytesPrefix = append(blobBytesPrefix, lenBytes...)
-
-	return append(blobBytesPrefix, sourceManifestBytes...), nil
+	// A 32-byte version and the 32-byte length of the compressed manifest come first, both big-endian.
+	var prefix [64]byte
+	prefix[31] = manifest.ShastaPayloadVersion
+	binary.BigEndian.PutUint64(prefix[56:], uint64(len(sourceManifestBytes)))
+	return append(prefix[:], sourceManifestBytes...), nil
 }

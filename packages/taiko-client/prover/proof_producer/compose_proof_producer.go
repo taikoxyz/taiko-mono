@@ -52,7 +52,7 @@ func (s *ComposeProofProducer) RequestProof(
 	ctx context.Context,
 	opts *ProposalProofRequestOptions,
 	proposalID *big.Int,
-	meta metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	requestAt time.Time,
 ) (*ProofResponse, error) {
 	requestProofType := opts.ProofType
@@ -67,7 +67,7 @@ func (s *ComposeProofProducer) RequestProof(
 
 	var (
 		optsList       = []*ProposalProofRequestOptions{opts}
-		metas          = []metadata.TaikoProposalMetaData{meta}
+		metas          = []*metadata.TaikoProposalMetadataShasta{meta}
 		g              = new(errgroup.Group)
 		rethProofError error
 	)
@@ -132,7 +132,7 @@ func (s *ComposeProofProducer) Aggregate(
 		batchProofs         []byte
 		batchIDs            = make([]*big.Int, 0, len(items))
 		opts                = make([]*ProposalProofRequestOptions, 0, len(items))
-		metas               = make([]metadata.TaikoProposalMetaData, 0, len(items))
+		metas               = make([]*metadata.TaikoProposalMetadataShasta, 0, len(items))
 		g                   = new(errgroup.Group)
 	)
 	for _, item := range items {
@@ -193,7 +193,7 @@ func (s *ComposeProofProducer) Aggregate(
 func (s *ComposeProofProducer) requestBatchProof(
 	ctx context.Context,
 	opts []*ProposalProofRequestOptions,
-	metas []metadata.TaikoProposalMetaData,
+	metas []*metadata.TaikoProposalMetadataShasta,
 	isAggregation bool,
 	proofType ProofType,
 	requestAt time.Time,

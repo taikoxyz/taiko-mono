@@ -17,7 +17,7 @@ import (
 type Inserter interface {
 	InsertBlocksWithManifest(
 		ctx context.Context,
-		metadata metadata.TaikoProposalMetaData,
+		metadata *metadata.TaikoProposalMetadataShasta,
 		sourcePayload *derivation.DerivationSourcePayload,
 		endIter eventIterator.EndProposalEventIterFunc,
 	) (*big.Int, error)

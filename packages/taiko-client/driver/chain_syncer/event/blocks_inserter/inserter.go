@@ -2,7 +2,6 @@ package blocksinserter
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/big"
 	"sync"
@@ -113,22 +112,17 @@ func NewBlocksInserter(
 // source payload.
 func (i *Shasta) InsertBlocksWithManifest(
 	ctx context.Context,
-	metadata metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	sourcePayload *derivation.DerivationSourcePayload,
 	endIter eventIterator.EndProposalEventIterFunc,
 ) (*big.Int, error) {
-	if !metadata.IsShasta() {
-		return nil, errors.New("metadata is not for Shasta / Unzen fork blocks")
-	}
-
 	i.mutex.Lock()
 	defer i.mutex.Unlock()
 
 	var (
 		// We assume the proposal won't cause a reorg, if so, we will resend a new proposal
 		// to the channel.
-		latestSeenProposal = &encoding.LastSeenProposal{TaikoProposalMetaData: metadata}
-		meta               = metadata.Shasta()
+		latestSeenProposal = &encoding.LastSeenProposal{TaikoProposalMetadataShasta: meta}
 	)
 
 	log.Debug(
@@ -142,7 +136,7 @@ func (i *Shasta) InsertBlocksWithManifest(
 		ctx,
 		meta.GetEventData().Id,
 		func(opts *bind.CallOpts) (*shastaBindings.IInboxCoreState, error) {
-			opts.BlockHash = metadata.GetRawBlockHash()
+			opts.BlockHash = meta.GetRawBlockHash()
 			return i.rpc.GetCoreState(opts)
 		},
 		i.rpc.L2Engine.LastBlockIDByBatchID,
@@ -183,7 +177,7 @@ func (i *Shasta) InsertBlocksWithManifest(
 				ctx,
 				i.rpc,
 				i.anchorConstructor,
-				metadata,
+				meta,
 				sourcePayload,
 				parent,
 			)
@@ -205,13 +199,13 @@ func (i *Shasta) InsertBlocksWithManifest(
 				)
 
 				go i.sendLatestSeenProposal(&encoding.LastSeenProposal{
-					TaikoProposalMetaData: metadata,
-					PreconfChainReorged:   false,
-					LastBlockID:           lastBlockHeader.Number.Uint64(),
+					TaikoProposalMetadataShasta: meta,
+					PreconfChainReorged:         false,
+					LastBlockID:                 lastBlockHeader.Number.Uint64(),
 				})
 
 				// Update the L1 origin for each block in the proposal.
-				if err := updateL1OriginForProposal(ctx, i.rpc, parent, metadata, sourcePayload); err != nil {
+				if err := updateL1OriginForProposal(ctx, i.rpc, parent, meta, sourcePayload); err != nil {
 					return nil, fmt.Errorf(
 						"failed to update L1 origin for Shasta / Unzen proposal (%d): %w",
 						meta.GetEventData().Id,
@@ -228,7 +222,7 @@ func (i *Shasta) InsertBlocksWithManifest(
 			ctx,
 			i.rpc,
 			i.anchorConstructor,
-			metadata,
+			meta,
 			sourcePayload,
 			parent,
 			j,
@@ -349,7 +343,7 @@ func (i *Shasta) sendLatestSeenProposal(proposal *encoding.LastSeenProposal) {
 	if i.latestSeenProposalCh != nil {
 		log.Debug(
 			"Sending latest seen proposal from blocksInserter",
-			"proposalID", proposal.TaikoProposalMetaData.Shasta().GetEventData().Id,
+			"proposalID", proposal.GetEventData().Id,
 			"preconfChainReorged", proposal.PreconfChainReorged,
 		)
 

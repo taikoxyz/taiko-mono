@@ -11,7 +11,7 @@ type SubProofShasta struct {
 }
 
 type LastSeenProposal struct {
-	metadata.TaikoProposalMetaData
+	*metadata.TaikoProposalMetadataShasta
 	PreconfChainReorged bool
 	LastBlockID         uint64
 }

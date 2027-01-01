@@ -94,7 +94,7 @@ func useStatusTestEL(t *testing.T, s *PreconfBlockAPIServer, headL1Origin uint64
 
 func seenProposal(lastBlockID uint64, reorged bool) *encoding.LastSeenProposal {
 	return &encoding.LastSeenProposal{
-		TaikoProposalMetaData: metadata.NewTaikoProposalMetadataShasta(
+		TaikoProposalMetadataShasta: metadata.NewTaikoProposalMetadataShasta(
 			&shastaBindings.ShastaInboxClientProposed{Id: big.NewInt(1)}, uint64(time.Now().Unix()),
 		),
 		PreconfChainReorged: reorged,

@@ -28,7 +28,7 @@ type ProofSubmitter struct {
 	zkvmProofProducer             proofProducer.ProofProducer
 	batchResultCh                 chan *proofProducer.BatchProofs
 	batchAggregationNotify        chan proofProducer.ProofType
-	proofSubmissionCh             chan *proofProducer.ProofRequestBody
+	proofSubmissionCh             chan *metadata.TaikoProposalMetadataShasta
 	flushCacheNotify              chan proofProducer.ProofType
 	txBuilder                     *transaction.ProveBatchesTxBuilder
 	sender                        *transaction.Sender
@@ -56,7 +56,7 @@ func NewProofSubmitter(
 	zkvmProofProducer *proofProducer.ComposeProofProducer,
 	batchResultCh chan *proofProducer.BatchProofs,
 	batchAggregationNotify chan proofProducer.ProofType,
-	proofSubmissionCh chan *proofProducer.ProofRequestBody,
+	proofSubmissionCh chan *metadata.TaikoProposalMetadataShasta,
 	rpc *rpc.Client,
 	sender *transaction.Sender,
 	proverAddress common.Address,
@@ -114,7 +114,7 @@ func (s *ProofSubmitter) startBackgroundWorkers(ctx context.Context) {
 }
 
 // RequestProof requests a proof for the given proposal.
-func (s *ProofSubmitter) RequestProof(ctx context.Context, meta metadata.TaikoProposalMetaData) error {
+func (s *ProofSubmitter) RequestProof(ctx context.Context, meta *metadata.TaikoProposalMetadataShasta) error {
 	proposalID := meta.GetProposalID()
 
 	// Wait for the last block to be inserted at first.
@@ -221,7 +221,7 @@ func (s *ProofSubmitter) isProposalOutOfRange(
 func (s *ProofSubmitter) requestProposalProof(
 	ctx context.Context,
 	opts *proofProducer.ProposalProofRequestOptions,
-	meta metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	startAt time.Time,
 	lastFinalizedProposalID *big.Int,
 ) (*proofProducer.ProofResponse, error) {
@@ -365,7 +365,7 @@ func (s *ProofSubmitter) ClearProofBuffers(batchProof *proofProducer.BatchProofs
 	s.proofBuffers[batchProof.ProofType].ClearItems(batchIDs...)
 	if resend {
 		for _, proofResp := range batchProof.ProofResponses {
-			s.proofSubmissionCh <- &proofProducer.ProofRequestBody{Meta: proofResp.Meta}
+			s.proofSubmissionCh <- proofResp.Meta
 		}
 	}
 	return nil

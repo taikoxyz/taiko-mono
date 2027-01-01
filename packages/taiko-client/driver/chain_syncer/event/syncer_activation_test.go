@@ -177,7 +177,7 @@ func (c *reorgedChain) LastBlockIDByBatchID(id string) string { return id }
 
 func (c *reorgedChain) InsertBlocksWithManifest(
 	_ context.Context,
-	meta metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 	_ *derivation.DerivationSourcePayload,
 	_ eventIterator.EndProposalEventIterFunc,
 ) (*big.Int, error) {

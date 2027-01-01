@@ -87,7 +87,7 @@ func TestFlushCacheSkipsEmptyCache(t *testing.T) {
 	})
 }
 
-func newShastaMetaForTest(id int64) metadata.TaikoProposalMetaData {
+func newShastaMetaForTest(id int64) *metadata.TaikoProposalMetadataShasta {
 	return metadata.NewTaikoProposalMetadataShasta(
 		&shastaBindings.ShastaInboxClientProposed{
 			Id:       big.NewInt(id),

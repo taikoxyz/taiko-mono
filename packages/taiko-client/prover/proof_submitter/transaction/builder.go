@@ -43,7 +43,7 @@ func (a *ProveBatchesTxBuilder) BuildProveBatchesShasta(
 		)
 
 		for i, proofResponse := range batchProof.ProofResponses {
-			proposals[i] = proofResponse.Meta.Shasta().GetEventData()
+			proposals[i] = proofResponse.Meta.GetEventData()
 			lastHeader := proofResponse.Opts.LastHeader
 
 			proposalHash, err := a.rpc.GetProposalHash(nil, proposals[i].Id)
@@ -72,7 +72,7 @@ func (a *ProveBatchesTxBuilder) BuildProveBatchesShasta(
 
 			input.Commitment.Transitions = append(input.Commitment.Transitions, shastaBindings.IInboxTransition{
 				Proposer:  proposals[i].Proposer,
-				Timestamp: new(big.Int).SetUint64(proofResponse.Meta.Shasta().GetTimestamp()),
+				Timestamp: new(big.Int).SetUint64(proofResponse.Meta.GetTimestamp()),
 				BlockHash: lastHeader.Hash(),
 			})
 

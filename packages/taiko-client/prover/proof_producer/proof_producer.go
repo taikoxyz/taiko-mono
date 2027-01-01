@@ -20,14 +20,9 @@ var (
 	StatusCancelled    = "cancelled"
 )
 
-// ProofRequestBody represents a request body to generate a proof.
-type ProofRequestBody struct {
-	Meta metadata.TaikoProposalMetaData
-}
-
 type ProofResponse struct {
 	BatchID   *big.Int
-	Meta      metadata.TaikoProposalMetaData
+	Meta      *metadata.TaikoProposalMetadataShasta
 	Opts      *ProposalProofRequestOptions
 	ProofType ProofType
 }
@@ -49,7 +44,7 @@ type ProofProducer interface {
 		ctx context.Context,
 		opts *ProposalProofRequestOptions,
 		batchID *big.Int,
-		meta metadata.TaikoProposalMetaData,
+		meta *metadata.TaikoProposalMetadataShasta,
 		requestAt time.Time,
 	) (*ProofResponse, error)
 	Aggregate(ctx context.Context, items []*ProofResponse, requestAt time.Time) (*BatchProofs, error)

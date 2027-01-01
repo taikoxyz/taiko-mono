@@ -378,8 +378,6 @@ func (c *Client) GetPoolContent(
 	ctx context.Context,
 	beneficiary common.Address,
 	blockMaxGasLimit uint32,
-	maxBytesPerTxList uint64,
-	locals []common.Address,
 	maxTransactionsLists uint64,
 	minTip uint64,
 ) ([]*miner.PreBuiltTxList, error) {
@@ -396,18 +394,12 @@ func (c *Client) GetPoolContent(
 		return nil, err
 	}
 
-	var localsArg []string
-	for _, local := range locals {
-		localsArg = append(localsArg, local.Hex())
-	}
-
 	return c.L2Engine.TxPoolContentWithMinTip(
 		ctxWithTimeout,
 		beneficiary,
 		baseFee,
 		uint64(blockMaxGasLimit),
-		maxBytesPerTxList,
-		localsArg,
+		BlockMaxTxListBytes,
 		maxTransactionsLists,
 		minTip,
 	)

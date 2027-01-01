@@ -1341,7 +1341,7 @@ func (s *PreconfBlockAPIServer) handleProposalReorg(ctx context.Context, latestS
 	}
 
 	s.recordLatestSeenProposal(&encoding.LastSeenProposal{
-		TaikoProposalMetaData: metadata.NewTaikoProposalMetadataShasta(
+		TaikoProposalMetadataShasta: metadata.NewTaikoProposalMetadataShasta(
 			&shastaBindings.ShastaInboxClientProposed{
 				Id:                             recordedProposal.Id,
 				Proposer:                       recordedProposal.Proposer,
@@ -1366,7 +1366,7 @@ func (s *PreconfBlockAPIServer) recordLatestSeenProposal(proposal *encoding.Last
 
 	log.Info(
 		"Received latest proposal seen in event",
-		"proposalId", proposal.Shasta().GetEventData().Id,
+		"proposalId", proposal.GetEventData().Id,
 		"lastBlockId", proposal.LastBlockID,
 	)
 
@@ -1381,7 +1381,7 @@ func (s *PreconfBlockAPIServer) recordLatestSeenProposal(proposal *encoding.Last
 		s.setUnsafeHead(proposal.LastBlockID)
 		log.Info(
 			"Latest block ID seen in event is reorged, reset the highest unsafe L2 payload block ID",
-			"proposalId", proposal.Shasta().GetEventData().Id,
+			"proposalId", proposal.GetEventData().Id,
 			"highestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
 		)
 
@@ -1390,7 +1390,7 @@ func (s *PreconfBlockAPIServer) recordLatestSeenProposal(proposal *encoding.Last
 		// Always keep highestUnsafeL2PayloadBlockID in sync with the canonical chain tip.
 		log.Info(
 			"Advancing highest unsafe L2 payload block ID to canonical tip",
-			"proposalId", proposal.Shasta().GetEventData().Id,
+			"proposalId", proposal.GetEventData().Id,
 			"previousHighestUnsafeL2PayloadBlockID", s.highestUnsafeL2PayloadBlockID,
 			"newHighestUnsafeL2PayloadBlockID", proposal.LastBlockID,
 		)

@@ -1,7 +1,6 @@
 package prover
 
 import (
-	"crypto/ecdsa"
 	"fmt"
 	"math/big"
 	"strings"
@@ -16,24 +15,16 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/cmd/flags"
 	pkgFlags "github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/flags"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/jwt"
+	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/rpc"
 	proofSubmitter "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/proof_submitter"
 )
 
-// Config contains the configurations to initialize a Taiko prover.
 type Config struct {
-	L1WsEndpoint                  string
-	L1BeaconEndpoint              string
-	L2WsEndpoint                  string
-	L2EngineEndpoint              string
-	JwtSecret                     string
-	InboxAddress                  common.Address
-	TaikoAnchorAddress            common.Address
-	L1ProverPrivKey               *ecdsa.PrivateKey
+	*rpc.ClientConfig
 	StartingProposalID            *big.Int
 	BackOffMaxRetries             uint64
 	BackOffRetryInterval          time.Duration
 	ProveUnassignedProposals      bool
-	RPCTimeout                    time.Duration
 	ProveBatchesGasLimit          uint64
 	RaikoHostEndpoint             string
 	RaikoApiKey                   string
@@ -54,7 +45,6 @@ type Config struct {
 	SGXRethCompanionProof         bool
 }
 
-// NewConfigFromCliContext creates a new config instance from command line flags.
 func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	var (
 		raikoApiKey []byte
@@ -121,14 +111,16 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 	log.Info("Local proposer addresses", "addresses", localProposerAddresses)
 
 	return &Config{
-		L1WsEndpoint:             c.String(flags.L1WSEndpoint.Name),
-		L1BeaconEndpoint:         c.String(flags.L1BeaconEndpoint.Name),
-		L2WsEndpoint:             c.String(flags.L2WSEndpoint.Name),
-		L2EngineEndpoint:         c.String(flags.L2AuthEndpoint.Name),
-		JwtSecret:                string(jwtSecret),
-		InboxAddress:             common.HexToAddress(c.String(flags.InboxAddress.Name)),
-		TaikoAnchorAddress:       common.HexToAddress(c.String(flags.TaikoAnchorAddress.Name)),
-		L1ProverPrivKey:          l1ProverPrivKey,
+		ClientConfig: &rpc.ClientConfig{
+			L1Endpoint:         c.String(flags.L1WSEndpoint.Name),
+			L1BeaconEndpoint:   c.String(flags.L1BeaconEndpoint.Name),
+			L2Endpoint:         c.String(flags.L2WSEndpoint.Name),
+			L2EngineEndpoint:   c.String(flags.L2AuthEndpoint.Name),
+			JwtSecret:          string(jwtSecret),
+			InboxAddress:       common.HexToAddress(c.String(flags.InboxAddress.Name)),
+			TaikoAnchorAddress: common.HexToAddress(c.String(flags.TaikoAnchorAddress.Name)),
+			Timeout:            c.Duration(flags.RPCTimeout.Name),
+		},
 		RaikoHostEndpoint:        raikoHostEndpoint,
 		RaikoApiKey:              strings.TrimSpace(string(raikoApiKey)),
 		RaikoRequestTimeout:      c.Duration(flags.RaikoRequestTimeout.Name),
@@ -145,7 +137,6 @@ func NewConfigFromCliContext(c *cli.Context) (*Config, error) {
 		SP1ProofPercentage:     sp1ProofPercentage,
 		ForceSGXProof:          c.Bool(flags.ForceSGXProof.Name),
 		SGXRethCompanionProof:  sgxRethCompanionProof,
-		RPCTimeout:             c.Duration(flags.RPCTimeout.Name),
 		ProveBatchesGasLimit:   c.Uint64(flags.TxGasLimit.Name),
 		LocalProposerAddresses: localProposerAddresses,
 		BlockConfirmations:     c.Uint64(flags.BlockConfirmations.Name),

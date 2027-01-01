@@ -11,7 +11,6 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	"github.com/ethereum-optimism/optimism/op-service/txmgr"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/log"
@@ -31,43 +30,29 @@ import (
 	state "github.com/taikoxyz/taiko-mono/packages/taiko-client/prover/shared_state"
 )
 
-// eventHandlers contains all event handlers which will be used by the prover.
 type eventHandlers struct {
-	proposalHandler          handler.ProposalHandler
-	proofsReceivedHandler    handler.ProofsReceivedHandler
-	assignmentExpiredHandler handler.AssignmentExpiredHandler
+	proposalHandler          *handler.ProposalEventHandler
+	proofsReceivedHandler    *handler.ProofsReceivedEventHandler
+	assignmentExpiredHandler *handler.AssignmentExpiredEventHandler
 }
 
 // Prover keeps trying to prove newly proposed inbox proposals.
 type Prover struct {
-	// Configurations
-	cfg *Config
-
-	// Clients
-	rpc *rpc.Client
-
-	// Contract configurations
+	cfg             *Config
+	rpc             *rpc.Client
 	protocolConfigs *shastaBindings.IInboxConfig
+	sharedState     *state.SharedState
+	eventHandlers   *eventHandlers
+	proofSubmitter  *proofSubmitter.ProofSubmitter
 
-	// States
-	sharedState *state.SharedState
-
-	// Event handlers
-	eventHandlers *eventHandlers
-
-	// Proof submitters
-	proofSubmitter proofSubmitter.Submitter
-
-	assignmentExpiredCh      chan metadata.TaikoProposalMetaData
+	assignmentExpiredCh      chan *metadata.TaikoProposalMetadataShasta
 	proveNotify              chan struct{}
 	batchesAggregationNotify chan proofProducer.ProofType
 	flushCacheNotify         chan proofProducer.ProofType
 
-	// Proof related channels
-	proofSubmissionCh      chan *proofProducer.ProofRequestBody
+	proofSubmissionCh      chan *metadata.TaikoProposalMetadataShasta
 	batchProofGenerationCh chan *proofProducer.BatchProofs
 
-	// Transactions manager
 	txmgr        txmgr.TxManager
 	privateTxmgr txmgr.TxManager
 
@@ -75,43 +60,24 @@ type Prover struct {
 	wg  sync.WaitGroup
 }
 
-// InitFromCli initializes the given prover instance based on the command line flags.
 func (p *Prover) InitFromCli(ctx context.Context, c *cli.Context) error {
 	cfg, err := NewConfigFromCliContext(c)
 	if err != nil {
 		return err
 	}
 
-	return InitFromConfig(ctx, p, cfg, nil, nil)
+	return InitFromConfig(ctx, p, cfg)
 }
 
-// InitFromConfig initializes the prover instance based on the given configurations.
-func InitFromConfig(
-	ctx context.Context,
-	p *Prover, cfg *Config,
-	txMgr *txmgr.SimpleTxManager,
-	privateTxMgr *txmgr.SimpleTxManager,
-) (err error) {
+func InitFromConfig(ctx context.Context, p *Prover, cfg *Config) (err error) {
 	p.cfg = cfg
 	p.ctx = ctx
-	// Initialize state which will be shared by event handlers.
 	p.sharedState = state.New()
 
-	// Clients
-	if p.rpc, err = rpc.NewClient(p.ctx, &rpc.ClientConfig{
-		L1Endpoint:         cfg.L1WsEndpoint,
-		L1BeaconEndpoint:   cfg.L1BeaconEndpoint,
-		L2Endpoint:         cfg.L2WsEndpoint,
-		L2EngineEndpoint:   cfg.L2EngineEndpoint,
-		JwtSecret:          cfg.JwtSecret,
-		InboxAddress:       cfg.InboxAddress,
-		TaikoAnchorAddress: cfg.TaikoAnchorAddress,
-		Timeout:            cfg.RPCTimeout,
-	}); err != nil {
+	if p.rpc, err = rpc.NewClient(p.ctx, cfg.ClientConfig); err != nil {
 		return err
 	}
 
-	// Configs
 	p.protocolConfigs, err = p.rpc.GetProtocolConfigs(&bind.CallOpts{Context: p.ctx})
 	if err != nil {
 		return fmt.Errorf("failed to get protocol configs: %w", err)
@@ -120,8 +86,8 @@ func InitFromConfig(
 
 	chBufferSize := p.protocolConfigs.RingBufferSize.Uint64() - 1
 	p.batchProofGenerationCh = make(chan *proofProducer.BatchProofs, chBufferSize)
-	p.assignmentExpiredCh = make(chan metadata.TaikoProposalMetaData, chBufferSize)
-	p.proofSubmissionCh = make(chan *proofProducer.ProofRequestBody, chBufferSize)
+	p.assignmentExpiredCh = make(chan *metadata.TaikoProposalMetadataShasta, chBufferSize)
+	p.proofSubmissionCh = make(chan *metadata.TaikoProposalMetadataShasta, chBufferSize)
 	p.proveNotify = make(chan struct{}, 1)
 	p.batchesAggregationNotify = make(chan proofProducer.ProofType, proofSubmitter.MaxNumSupportedProofTypes)
 	p.flushCacheNotify = make(chan proofProducer.ProofType, proofSubmitter.MaxNumSupportedProofTypes)
@@ -130,13 +96,7 @@ func InitFromConfig(
 		return fmt.Errorf("initialize L1 current cursor error: %w", err)
 	}
 
-	txBuilder := transaction.NewProveBatchesTxBuilder(
-		p.rpc,
-		p.cfg.InboxAddress,
-	)
-	if txMgr != nil {
-		p.txmgr = txMgr
-	} else if p.txmgr, err = remotesigner.NewTxManager(
+	if p.txmgr, err = remotesigner.NewTxManager(
 		"prover",
 		log.Root(),
 		&metrics.TxMgrMetrics,
@@ -145,10 +105,7 @@ func InitFromConfig(
 		return err
 	}
 
-	switch {
-	case privateTxMgr != nil:
-		p.privateTxmgr = privateTxMgr
-	case cfg.PrivateTxmgrConfigs != nil && len(cfg.PrivateTxmgrConfigs.L1RPCURL) > 0:
+	if cfg.PrivateTxmgrConfigs != nil && len(cfg.PrivateTxmgrConfigs.L1RPCURL) > 0 {
 		if p.privateTxmgr, err = remotesigner.NewTxManager(
 			"privateMempoolProver",
 			log.Root(),
@@ -159,18 +116,12 @@ func InitFromConfig(
 		}
 	}
 
-	// Proof submitter
-	p.initProofSubmitter(ctx, txBuilder)
-
-	// Initialize event handlers.
-	if err := p.initEventHandlers(); err != nil {
-		return err
-	}
+	p.initProofSubmitter()
+	p.initEventHandlers()
 
 	return nil
 }
 
-// Start starts the main loop of the L2 block prover.
 func (p *Prover) Start() {
 	// Keep proposal iteration separate from the main event loop so a stuck
 	// iterator does not block proof request processing.
@@ -179,7 +130,6 @@ func (p *Prover) Start() {
 	go p.eventLoop()
 }
 
-// proveLoop starts the proving trigger loop of Taiko prover.
 func (p *Prover) proveLoop() {
 	defer p.wg.Done()
 
@@ -195,7 +145,6 @@ func (p *Prover) proveLoop() {
 	}
 }
 
-// eventLoop starts the main loop of Taiko prover.
 func (p *Prover) eventLoop() {
 	defer p.wg.Done()
 
@@ -216,7 +165,6 @@ func (p *Prover) eventLoop() {
 	forceProvingTicker := time.NewTicker(15 * time.Second)
 	defer forceProvingTicker.Stop()
 
-	// Channels
 	chBufferSize := p.protocolConfigs.RingBufferSize.Uint64() - 1
 	proposedCh := make(chan *shastaBindings.ShastaInboxClientProposed, chBufferSize)
 	provedCh := make(chan *shastaBindings.ShastaInboxClientProved, chBufferSize)
@@ -238,12 +186,12 @@ func (p *Prover) eventLoop() {
 		case batchProof := <-p.batchProofGenerationCh:
 			p.withRetry(
 				func() error { return p.submitProofAggregationOp(batchProof) },
-				func() error { return p.clearProofBuffer(batchProof, true) },
+				func() error { return p.proofSubmitter.ClearProofBuffers(batchProof, true) },
 			)
-		case req := <-p.proofSubmissionCh:
+		case meta := <-p.proofSubmissionCh:
 			p.withRetry(
-				func() error { return p.requestProofOp(req.Meta) },
-				p.rollbackProposalCursorOnRetryExhaustion(req.Meta),
+				func() error { return p.proofSubmitter.RequestProof(p.ctx, meta) },
+				p.rollbackProposalCursorOnRetryExhaustion(meta),
 			)
 		case proofType := <-p.batchesAggregationNotify:
 			p.withRetry(func() error { return p.aggregateOp(proofType) }, nil)
@@ -264,12 +212,10 @@ func (p *Prover) eventLoop() {
 	}
 }
 
-// Close closes the prover instance.
 func (p *Prover) Close(_ context.Context) {
 	p.wg.Wait()
 }
 
-// proveOp iterates through Proposed events.
 func (p *Prover) proveOp() error {
 	return p.sharedState.WithProposalCursor(func() error {
 		iter, err := eventIterator.NewProposalIterator(p.ctx, &eventIterator.ProposalIteratorConfig{
@@ -287,7 +233,6 @@ func (p *Prover) proveOp() error {
 	})
 }
 
-// aggregateOp aggregates all proofs in buffer.
 func (p *Prover) aggregateOp(proofType proofProducer.ProofType) error {
 	err := p.proofSubmitter.AggregateProofsByType(p.ctx, proofType)
 	if err != nil {
@@ -297,18 +242,8 @@ func (p *Prover) aggregateOp(proofType proofProducer.ProofType) error {
 	return nil
 }
 
-// requestProofOp requests a new proof generation operation.
-func (p *Prover) requestProofOp(meta metadata.TaikoProposalMetaData) error {
-	return p.proofSubmitter.RequestProof(p.ctx, meta)
-}
-
-// submitProofAggregationOp performs a batch proof submission operation.
 func (p *Prover) submitProofAggregationOp(batchProof *proofProducer.BatchProofs) error {
-	submitter, err := p.getSubmitter(batchProof)
-	if err != nil {
-		return err
-	}
-	if err := submitter.BatchSubmitProofs(p.ctx, batchProof); err != nil {
+	if err := p.proofSubmitter.BatchSubmitProofs(p.ctx, batchProof); err != nil {
 		if strings.Contains(err.Error(), proofSubmitter.ErrInvalidProof.Error()) {
 			return nil
 		} else if strings.Contains(err.Error(), vm.ErrExecutionReverted.Error()) ||
@@ -319,11 +254,7 @@ func (p *Prover) submitProofAggregationOp(batchProof *proofProducer.BatchProofs)
 				"proofType", batchProof.ProofType,
 				"error", err,
 			)
-			if err := submitter.ClearProofBuffers(batchProof, true); err != nil {
-				// If clearing the proof buffer fails, return the error and retry in the next attempt.
-				return err
-			}
-			return nil
+			return p.proofSubmitter.ClearProofBuffers(batchProof, true)
 		}
 		log.Error(
 			"Submit proof error",
@@ -333,41 +264,7 @@ func (p *Prover) submitProofAggregationOp(batchProof *proofProducer.BatchProofs)
 		)
 		return err
 	}
-	if err := submitter.ClearProofBuffers(batchProof, false); err != nil {
-		return fmt.Errorf("failed to clear proof buffers after successful submission: %w", err)
-	}
-
-	return nil
-}
-
-// clearProofBuffer clears the buffered proof items for the proposal aggregation from the matching submitter.
-func (p *Prover) clearProofBuffer(batchProof *proofProducer.BatchProofs, resend bool) error {
-	submitter, err := p.getSubmitter(batchProof)
-	if err != nil {
-		return err
-	}
-	return submitter.ClearProofBuffers(batchProof, resend)
-}
-
-// getSubmitter returns the proof submitter, or an error for an empty batch.
-func (p *Prover) getSubmitter(batchProof *proofProducer.BatchProofs) (proofSubmitter.Submitter, error) {
-	if batchProof == nil || len(batchProof.ProofResponses) == 0 {
-		return nil, fmt.Errorf("empty batch proof")
-	}
-	if p.proofSubmitter == nil {
-		return nil, fmt.Errorf("submitter not found: %s", batchProof.ProofType)
-	}
-	return p.proofSubmitter, nil
-}
-
-// Name returns the application name.
-func (p *Prover) Name() string {
-	return "prover"
-}
-
-// ProverAddress returns the current prover account address.
-func (p *Prover) ProverAddress() common.Address {
-	return p.txmgr.From()
+	return p.proofSubmitter.ClearProofBuffers(batchProof, false)
 }
 
 // withRetry retries the given function with prover backoff policy and runs callback if retries are exhausted.
@@ -396,43 +293,32 @@ func (p *Prover) withRetry(f func() error, callback func() error) {
 }
 
 func (p *Prover) rollbackProposalCursorOnRetryExhaustion(
-	meta metadata.TaikoProposalMetaData,
+	meta *metadata.TaikoProposalMetadataShasta,
 ) func() error {
 	return func() error {
-		if p.ctx == nil {
-			return fmt.Errorf("missing prover context")
-		}
 		if p.ctx.Err() != nil {
 			return nil
 		}
 
-		shastaMeta, ok := meta.(*metadata.TaikoProposalMetadataShasta)
-		if !ok || shastaMeta == nil || shastaMeta.GetEventData() == nil {
-			return fmt.Errorf("invalid proposal metadata")
-		}
-
-		proposalID := shastaMeta.GetProposalID()
+		proposalID, l1Height := meta.GetProposalID(), meta.GetRawBlockHeight()
 		if proposalID == nil || proposalID.Sign() <= 0 || !proposalID.IsUint64() {
 			return fmt.Errorf("invalid proposal ID")
 		}
-
-		l1Height := shastaMeta.GetRawBlockHeight()
-		if l1Height == nil || l1Height.Sign() <= 0 || !l1Height.IsUint64() {
+		if l1Height.Sign() <= 0 {
 			return fmt.Errorf("invalid proposal L1 block height")
 		}
 
-		rollbackHeight := new(big.Int).Set(l1Height)
 		if !p.sharedState.RollbackProposalCursor(
 			p.ctx,
 			proposalID.Uint64()-1,
-			&types.Header{Number: rollbackHeight},
+			&types.Header{Number: l1Height},
 		) {
 			return nil
 		}
 		log.Warn(
 			"Rolled back proposal cursor after retry exhaustion",
 			"proposalID", proposalID,
-			"l1Height", rollbackHeight,
+			"l1Height", l1Height,
 		)
 		return nil
 	}

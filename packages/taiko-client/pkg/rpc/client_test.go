@@ -3,7 +3,6 @@ package rpc
 import (
 	"context"
 	"os"
-	"reflect"
 	"testing"
 	"time"
 
@@ -32,11 +31,6 @@ func newTestClient(t *testing.T) *Client {
 	t.Cleanup(func() { closeTestClient(client) })
 
 	return client
-}
-
-func TestNewClientShastaOnlyConfig(t *testing.T) {
-	_, ok := reflect.TypeOf(ClientConfig{}).FieldByName("InboxAddress")
-	require.True(t, ok)
 }
 
 func newTestClientWithTimeout(t *testing.T) *Client {

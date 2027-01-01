@@ -42,18 +42,7 @@ func (s *ClientTestSuite) SetupTest() {
 	s.TestAddrPrivKey = s.KeyFromEnv("TEST_ACCOUNT_PRIVATE_KEY")
 	s.TestAddr = crypto.PubkeyToAddress(s.TestAddrPrivKey.PublicKey)
 
-	jwtSecret, err := jwt.ParseSecretFromFile(os.Getenv("JWT_SECRET"))
-	s.Nil(err)
-	s.NotEmpty(jwtSecret)
-
-	rpcCli, err := rpc.NewClient(context.Background(), &rpc.ClientConfig{
-		L1Endpoint:         os.Getenv("L1_WS"),
-		L2Endpoint:         os.Getenv("L2_WS"),
-		InboxAddress:       common.HexToAddress(os.Getenv("INBOX")),
-		TaikoAnchorAddress: common.HexToAddress(os.Getenv("TAIKO_ANCHOR")),
-		L2EngineEndpoint:   os.Getenv("L2_AUTH"),
-		JwtSecret:          string(jwtSecret),
-	})
+	rpcCli, err := rpc.NewClient(context.Background(), s.ClientConfig())
 	s.Nil(err)
 	s.RPCClient = rpcCli
 
@@ -67,26 +56,35 @@ func (s *ClientTestSuite) SetupTest() {
 	})
 }
 
+func (s *ClientTestSuite) ClientConfig() *rpc.ClientConfig {
+	jwtSecret, err := jwt.ParseSecretFromFile(os.Getenv("JWT_SECRET"))
+	s.Nil(err)
+	s.NotEmpty(jwtSecret)
+
+	return &rpc.ClientConfig{
+		L1Endpoint:         os.Getenv("L1_WS"),
+		L2Endpoint:         os.Getenv("L2_WS"),
+		InboxAddress:       common.HexToAddress(os.Getenv("INBOX")),
+		TaikoAnchorAddress: common.HexToAddress(os.Getenv("TAIKO_ANCHOR")),
+		L2EngineEndpoint:   os.Getenv("L2_AUTH"),
+		JwtSecret:          string(jwtSecret),
+	}
+}
+
+func (s *ClientTestSuite) TxMgrConfig(key *ecdsa.PrivateKey) *txmgr.CLIConfig {
+	cfg := txmgr.NewCLIConfig(os.Getenv("L1_WS"), txmgr.DefaultBatcherFlagValues)
+	cfg.NumConfirmations = 0
+	cfg.PrivateKey = common.Bytes2Hex(crypto.FromECDSA(key))
+	cfg.ReceiptQueryInterval = time.Second
+	return &cfg
+}
+
 func (s *ClientTestSuite) TxMgr(name string, key *ecdsa.PrivateKey) txmgr.TxManager {
 	txmgr, err := txmgr.NewSimpleTxManager(
 		name,
 		log.Root(),
 		new(metrics.NoopTxMetrics),
-		txmgr.CLIConfig{
-			L1RPCURL:                  os.Getenv("L1_WS"),
-			NumConfirmations:          0,
-			SafeAbortNonceTooLowCount: txmgr.DefaultBatcherFlagValues.SafeAbortNonceTooLowCount,
-			PrivateKey:                common.Bytes2Hex(crypto.FromECDSA(key)),
-			FeeLimitMultiplier:        txmgr.DefaultBatcherFlagValues.FeeLimitMultiplier,
-			FeeLimitThresholdGwei:     txmgr.DefaultBatcherFlagValues.FeeLimitThresholdGwei,
-			MinBaseFeeGwei:            txmgr.DefaultBatcherFlagValues.MinBaseFeeGwei,
-			MinTipCapGwei:             txmgr.DefaultBatcherFlagValues.MinTipCapGwei,
-			ResubmissionTimeout:       txmgr.DefaultBatcherFlagValues.ResubmissionTimeout,
-			ReceiptQueryInterval:      1 * time.Second,
-			NetworkTimeout:            txmgr.DefaultBatcherFlagValues.NetworkTimeout,
-			TxSendTimeout:             txmgr.DefaultBatcherFlagValues.TxSendTimeout,
-			TxNotInMempoolTimeout:     txmgr.DefaultBatcherFlagValues.TxNotInMempoolTimeout,
-		},
+		*s.TxMgrConfig(key),
 	)
 	s.Nil(err)
 	return txmgr

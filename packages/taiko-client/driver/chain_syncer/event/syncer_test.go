@@ -56,8 +56,7 @@ func (s *EventSyncerTestSuite) TestEventSyncRobustness() {
 	ctx := context.Background()
 
 	meta := s.ProposeAndInsertValidBlock(s.p, s.s)
-	s.True(meta.IsShasta())
-	s.NotNil(meta.Shasta())
+	s.NotNil(meta)
 
 	block, err := s.RPCClient.L2.BlockByNumber(ctx, nil)
 	s.Nil(err)
@@ -272,7 +271,6 @@ func (s *EventSyncerTestSuite) initProposer() {
 			InboxAddress:       common.HexToAddress(os.Getenv("INBOX")),
 			TaikoAnchorAddress: common.HexToAddress(os.Getenv("TAIKO_ANCHOR")),
 		},
-		L1ProposerPrivKey:       l1ProposerPrivKey,
 		L2SuggestedFeeRecipient: common.HexToAddress(os.Getenv("L2_SUGGESTED_FEE_RECIPIENT")),
 		MinProposingInternal:    0,
 		ProposeInterval:         1024 * time.Hour,
@@ -293,7 +291,7 @@ func (s *EventSyncerTestSuite) initProposer() {
 			TxSendTimeout:             txmgr.DefaultBatcherFlagValues.TxSendTimeout,
 			TxNotInMempoolTimeout:     txmgr.DefaultBatcherFlagValues.TxNotInMempoolTimeout,
 		},
-	}, nil, nil))
+	}))
 
 	s.p = p
 }
