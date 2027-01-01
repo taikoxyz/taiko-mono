@@ -210,9 +210,7 @@ contract DeployProtocolOnL1 is DeployCapability {
             new DevnetVerifier(verifiers.sgxGeth, verifiers.sgx, verifiers.risc0, verifiers.sp1)
         );
 
-        console2.log(
-            useDummyVerifiers ? "DevnetVerifier (DUMMY MODE):" : "DevnetVerifier:", proofVerifier
-        );
+        console2.log("DevnetVerifier:", proofVerifier);
     }
 
     function _deployRollupContracts(

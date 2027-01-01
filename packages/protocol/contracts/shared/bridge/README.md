@@ -19,41 +19,7 @@ The bridge distinguishes 4 different token types: `Ether`, `ERC20`, `ERC1155`, `
 
 #### Bridging Ether
 
-If user wants to bridge ether, he/she will initiate a bridge transaction with `sendMessage` on the source chain which includes:
-
-```
-    struct Message {
-        // Message ID whose value is automatically assigned.
-        uint64 id;
-        // The max processing fee for the relayer. This fee has 3 parts:
-        // - the fee for message calldata.
-        // - the minimal fee reserve for general processing, excluding function call.
-        // - the invocation fee for the function call.
-        // Any unpaid fee will be refunded to the destOwner on the destination chain.
-        // Note that fee must be 0 if gasLimit is 0, or large enough to make the invocation fee
-        // non-zero.
-        uint64 fee;
-        // gasLimit that the processMessage call must have.
-        uint32 gasLimit;
-        // The address, EOA or contract, that interacts with this bridge.
-        // The value is automatically assigned.
-        address from;
-        // Source chain ID whose value is automatically assigned.
-        uint64 srcChainId;
-        // The owner of the message on the source chain.
-        address srcOwner;
-        // Destination chain ID where the `to` address lives.
-        uint64 destChainId;
-        // The owner of the message on the destination chain.
-        address destOwner;
-        // The destination address on the destination chain.
-        address to;
-        // value to invoke on the destination chain.
-        uint256 value;
-        // callData to invoke on the destination chain.
-        bytes data;
-    }
-```
+If user wants to bridge ether, he/she will initiate a bridge transaction with `sendMessage` on the source chain with an [`IBridge.Message`](./IBridge.sol):
 
 - `value` and `fee` must sum to `msg.value`.
 - The destination chain's ID (must be enabled via setting `addressResolver` for `${chainID}.bridge`).
@@ -64,34 +30,9 @@ Inside the `sendMessage` call, the `msg.value` amount of Ether is kept in the Br
 
 If user wants to bridge other tokens (`ERC20`, `ERC1155` or `ERC721`.) he/she will just indirectly initiate a bridge transaction (`sendMessage`) by interacting with the corresponding token vault contracts.
 
-In case of ERC20 the transaction can be initiated by initializing a struct (below) and calling `sendToken`:
+In case of ERC20 the transaction can be initiated by initializing [`ERC20Vault.BridgeTransferOp`](../vault/ERC20Vault.sol) and calling `sendToken`.
 
-```
-  struct BridgeTransferOp {
-        uint64 destChainId;
-        address destOwner;
-        address to;
-        uint64 fee;
-        address token;
-        uint32 gasLimit;
-        uint256 amount;
-    }
-```
-
-In case of `ERC1155` or `ERC721`, the mechanism is the same but struct looks like this:
-
-```
-    struct BridgeTransferOp {
-        uint64 destChainId;
-        address destOwner;
-        address to;
-        uint64 fee;
-        address token;
-        uint32 gasLimit;
-        uint256[] tokenIds;
-        uint256[] amounts;
-    }
-```
+In case of `ERC1155` or `ERC721`, the mechanism is the same but the struct is [`BaseNFTVault.BridgeTransferOp`](../vault/BaseNFTVault.sol).
 
 ### Process message
 

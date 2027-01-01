@@ -45,8 +45,6 @@ error-placement contracts/shared/common/EssentialContract.sol:EssentialContract:
 error-placement contracts/shared/common/EssentialContract.sol:EssentialContract:ZERO_ADDRESS
 error-placement contracts/shared/common/EssentialContract.sol:EssentialContract:ZERO_VALUE
 error-placement contracts/shared/common/IResolver.sol:IResolver:RESOLVED_TO_ZERO_ADDRESS
-error-placement contracts/shared/fork-router/ForkRouter.sol:ForkRouter:InvalidParams
-error-placement contracts/shared/fork-router/ForkRouter.sol:ForkRouter:ZeroForkAddress
 error-placement contracts/shared/governance/Controller.sol:Controller:DryrunSucceeded
 error-placement contracts/shared/libs/LibAddress.sol:LibAddress:ETH_TRANSFER_FAILED
 error-placement contracts/shared/libs/LibBytes.sol:LibBytes:INNER_ERROR

@@ -8,7 +8,6 @@ import { VmSafe } from "forge-std/src/Vm.sol";
 import { console2 } from "forge-std/src/console2.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
-import { ForkRouter } from "src/shared/fork-router/ForkRouter.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { ISignalService } from "src/shared/signal/ISignalService.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
@@ -44,31 +43,6 @@ contract SignalService_AcceptingEverything is SignalService {
     { }
 }
 
-/// @dev The real `ForkRouter` with the one decision it leaves to its subclasses filled in: calls
-/// to a single selector go to the old fork, everything else goes to the new fork.
-contract ForkRouter_RoutingOneSelectorToOldFork is ForkRouter {
-    bytes4 private immutable _oldForkSelector;
-
-    /// @notice Creates the router.
-    /// @param _oldFork The fork that serves `_selector`.
-    /// @param _newFork The fork that serves every other call.
-    /// @param _selector The selector routed to the old fork.
-    constructor(
-        address _oldFork,
-        address _newFork,
-        bytes4 _selector
-    )
-        ForkRouter(_oldFork, _newFork)
-    {
-        _oldForkSelector = _selector;
-    }
-
-    /// @inheritdoc ForkRouter
-    function shouldRouteToOldFork(bytes4 _selector) public view override returns (bool) {
-        return _selector == _oldForkSelector;
-    }
-}
-
 /// @dev `verifySignalReceived` returns nothing, so a call that executes no code looks the same as
 /// a successful verification. The bridge therefore follows every verification that passes with a
 /// control: the same signal, claimed to come from the zero address, without a proof. A signal
@@ -100,7 +74,7 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
     Bridge private taikoBridge;
     RecipientRejectingEther private rejectingRecipient;
 
-    /// @dev An address without code, for a proxy, a fork router or a bridge to point at.
+    /// @dev An address without code, for a proxy or a bridge to point at.
     address private noCode;
 
     /// @dev The remote block the next checkpoint is saved for.
@@ -165,36 +139,6 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.NEW);
         assertEq(address(eBridge).balance, bridgeBalance);
         assertEq(Bob.balance, 0);
-    }
-
-    /// @notice The production topology, proxy -> fork router -> fork, with the fork that serves
-    /// `verifySignalReceived` at an address without code. The router's constructor does not check
-    /// its forks for code and the proxy's upgrade check passes, so this state is one upgrade away.
-    /// The bridge delivers nothing against it.
-    function test_processMessage_RevertWhen_ForkRouterRoutesVerificationToForkWithoutCode() public {
-        (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
-        bytes memory proof = _checkpointAndProveMessageSignal(hash);
-        address implementation = _implementationOf(tSignalService);
-
-        _routeVerificationToForkWithoutCode(tSignalService);
-        _assertNothingProcessable(sent, proof);
-
-        // The router is upgradeable by the same owner, which repairs the signal service.
-        vm.prank(deployer);
-        tSignalService.upgradeTo(implementation);
-        _assertOnlyGenuineMessageProcessable(sent, proof);
-    }
-
-    /// @notice Behind the same router `isSignalSent` still runs the real signal service, so a
-    /// recall reaches the signal check, and stops there: Bob does not get a message refunded that
-    /// did not fail on Taiko.
-    function test_recallMessage_RevertWhen_ForkRouterRoutesVerificationToForkWithoutCode() public {
-        (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
-
-        _routeVerificationToForkWithoutCode(eSignalService);
-        assertTrue(eSignalService.isSignalSent(address(eBridge), hash));
-
-        _assertNotRecallable(sent, hash);
     }
 
     // ---------------------------------------------------------------
@@ -490,22 +434,6 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
     function _pointAtAddressWithoutCode(SignalService _signalService) private {
         assertEq(noCode.code.length, 0);
         _setImplementation(_signalService, noCode);
-    }
-
-    /// @dev Upgrades the proxy of `_signalService` to a fork router that sends
-    /// `verifySignalReceived` to an address without code and every other call to the
-    /// implementation the proxy ran until now.
-    function _routeVerificationToForkWithoutCode(SignalService _signalService) private {
-        assertEq(noCode.code.length, 0);
-        address router = address(
-            new ForkRouter_RoutingOneSelectorToOldFork({
-                _oldFork: noCode,
-                _newFork: _implementationOf(_signalService),
-                _selector: ISignalService.verifySignalReceived.selector
-            })
-        );
-        vm.prank(deployer);
-        _signalService.upgradeTo(router);
     }
 
     /// @dev Upgrades the proxy of `_signalService` to an implementation that accepts every signal.
