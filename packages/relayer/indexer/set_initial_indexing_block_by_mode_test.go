@@ -2,7 +2,7 @@ package indexer
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"maps"
 	"math"
 	"math/big"
@@ -199,104 +199,86 @@ func TestSyncResumesAtTheNewestBlockThatTheChainStillHas(t *testing.T) {
 	}
 }
 
-func TestSaveEventToDBMovesAMessageToTheBlockThatHoldsItNow(t *testing.T) {
-	for _, event := range []string{relayer.EventNameMessageSent, relayer.EventNameMessageProcessed} {
-		t.Run(event, func(t *testing.T) {
-			old, regrown := &chain{head: 1000, fork: "old"}, &chain{head: 1000, fork: "new"}
-			repo := mock.NewEventRepository()
-
-			svc, _ := newTestService(Sync, FilterAndSubscribe)
-			svc.eventRepo = repo
-			svc.eventName = event
-
-			// save handles the log of a block of the chain `from` while the node has the chain `now`.
-			save := func(now, from *chain, block uint64) int {
-				t.Helper()
-
-				header, err := from.HeaderByNumber(t.Context(), new(big.Int).SetUint64(block))
-				assert.NoError(t, err)
-
-				svc.srcEthClient = now
-				raw := &types.Log{BlockNumber: block, BlockHash: header.Hash()}
-				data, err := json.Marshal(map[string]any{"Raw": map[string]any{"blockHash": raw.BlockHash}})
-				assert.NoError(t, err)
-
-				id, err := svc.saveEventToDB(
-					t.Context(), data, "0x1", svc.srcChainId, relayer.EventStatusNew, "", nil, big.NewInt(1), raw,
-				)
-				assert.NoError(t, err)
-
-				return id
-			}
-
-			check := func(block uint64, on *chain) {
-				t.Helper()
-
-				header, err := on.HeaderByNumber(t.Context(), new(big.Int).SetUint64(block))
-				assert.NoError(t, err)
-
-				rows := repo.SavedEvents()
-				assert.Len(t, rows, 1)
-				assert.Equal(t, block, rows[0].EmittedBlockID)
-				assert.Equal(t, header.Hash(), storedBlockHash(rows[0]))
-			}
-
-			id := save(old, old, 150)
-			check(150, old)
-
-			assert.Equal(t, id, save(regrown, regrown, 110))
-			check(110, regrown)
-
-			// Logs of replaced blocks arrive late, also from above the head.
-			assert.Equal(t, id, save(regrown, old, 150))
-			assert.Equal(t, id, save(&chain{head: 140, fork: "new"}, old, 150))
-			check(110, regrown)
-
-			// The same height on another fork.
-			assert.Equal(t, id, save(old, old, 110))
-			check(110, old)
-		})
-	}
-}
-
-// deletesFirst is an event repository whose row goes away right before it is moved.
-type deletesFirst struct {
-	*mock.EventRepository
-	deleted bool
-}
-
-func (r *deletesFirst) UpdateEmittedBlock(context.Context, int, uint64, string) (bool, error) {
-	r.deleted = true
-
-	return false, nil
-}
-
-func TestSaveEventToDBSavesAMessageThatWasDeletedMeanwhile(t *testing.T) {
-	repo := &deletesFirst{EventRepository: mock.NewEventRepository()}
+// newEventSaver returns a function that handles the log of a message in a block, and the rows that it writes.
+func newEventSaver(t *testing.T, event string, repo relayer.EventRepository) func(block uint64) int {
+	t.Helper()
 
 	svc, _ := newTestService(Sync, FilterAndSubscribe)
 	svc.eventRepo = repo
-	svc.srcEthClient = &chain{head: 1000, fork: "new"}
+	svc.eventName = event
 
-	save := func(block uint64) int {
+	return func(block uint64) int {
 		t.Helper()
 
-		header, err := svc.srcEthClient.HeaderByNumber(t.Context(), new(big.Int).SetUint64(block))
-		assert.NoError(t, err)
-
 		id, err := svc.saveEventToDB(
-			t.Context(), []byte("{}"), "0x1", svc.srcChainId, relayer.EventStatusNew, "", nil, big.NewInt(1),
-			&types.Log{BlockNumber: block, BlockHash: header.Hash()},
+			t.Context(), fmt.Appendf(nil, `{"block":%d}`, block), "0x1", svc.srcChainId, relayer.EventStatusNew, "", nil,
+			big.NewInt(1), &types.Log{BlockNumber: block},
 		)
 		assert.NoError(t, err)
 
 		return id
 	}
+}
 
-	first := save(150)
+func TestSaveEventToDBKeepsTheLowestBlockOfAMessage(t *testing.T) {
+	for _, event := range []string{relayer.EventNameMessageSent, relayer.EventNameMessageProcessed} {
+		t.Run(event, func(t *testing.T) {
+			repo := mock.NewEventRepository()
+			save := newEventSaver(t, event, repo)
 
-	assert.False(t, repo.deleted)
-	assert.NotEqual(t, first, save(110))
-	assert.True(t, repo.deleted)
-	assert.Equal(t, uint64(110), repo.SavedEvents()[1].EmittedBlockID)
+			id := save(150)
+
+			for _, tt := range []struct{ block, want uint64 }{{110, 110}, {110, 110}, {150, 110}, {90, 90}} {
+				assert.Equal(t, id, save(tt.block))
+
+				rows := repo.SavedEvents()
+				assert.Len(t, rows, 1)
+				assert.Equal(t, tt.want, rows[0].EmittedBlockID)
+				assert.JSONEq(t, fmt.Sprintf(`{"block":%d}`, tt.want), string(rows[0].Data))
+			}
+		})
+	}
+}
+
+// cleanedUp is an event repository in which another indexer deletes a row right before its block is lowered.
+// That indexer can have saved the event again by then.
+type cleanedUp struct {
+	*mock.EventRepository
+	savedAgain bool
+}
+
+func (r *cleanedUp) LowerEmittedBlock(ctx context.Context, id int, block uint64, data string) (bool, error) {
+	old := r.SavedEvents()[0]
+
+	if err := r.Delete(ctx, id); err != nil {
+		return false, err
+	}
+
+	if r.savedAgain {
+		if _, err := r.Save(ctx, &relayer.SaveEventOpts{
+			Event: old.Event, MsgHash: old.MsgHash, EmittedBlockID: block, Data: data,
+			ChainID: big.NewInt(old.ChainID), DestChainID: big.NewInt(old.DestChainID),
+		}); err != nil {
+			return false, err
+		}
+	}
+
+	return r.EventRepository.LowerEmittedBlock(ctx, id, block, data)
+}
+
+func TestSaveEventToDBSavesAMessageThatWasDeletedMeanwhile(t *testing.T) {
+	for _, savedAgain := range []bool{false, true} {
+		t.Run(fmt.Sprintf("saved again: %t", savedAgain), func(t *testing.T) {
+			repo := &cleanedUp{EventRepository: mock.NewEventRepository(), savedAgain: savedAgain}
+			save := newEventSaver(t, relayer.EventNameMessageSent, repo)
+
+			old, id := save(150), save(110)
+			rows := repo.SavedEvents()
+
+			assert.NotEqual(t, old, id)
+			assert.Len(t, rows, 1)
+			assert.Equal(t, id, rows[0].ID)
+			assert.Equal(t, uint64(110), rows[0].EmittedBlockID)
+		})
+	}
 }

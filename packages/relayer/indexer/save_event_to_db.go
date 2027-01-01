@@ -43,15 +43,19 @@ func (i *Indexer) saveEventToDB(
 		return 0, errors.Wrap(err, "i.findMessageEvent")
 	}
 
-	if existingEvent != nil && i.movedTo(existingEvent, raw) {
-		found, err := i.eventRepo.UpdateEmittedBlock(ctx, existingEvent.ID, raw.BlockNumber, string(marshalledEvent))
+	// After a reorg or a recovery, a lower block can hold the message. Record it, so that the next start does
+	// not resume above it. A higher block needs no change, and its log may even be of a replaced block.
+	if existingEvent != nil && raw.BlockNumber < existingEvent.EmittedBlockID {
+		found, err := i.eventRepo.LowerEmittedBlock(ctx, existingEvent.ID, raw.BlockNumber, string(marshalledEvent))
 		if err != nil {
-			return 0, errors.Wrap(err, "i.eventRepo.UpdateEmittedBlock")
+			return 0, errors.Wrap(err, "i.eventRepo.LowerEmittedBlock")
 		}
 
-		// The start of another indexer can delete the events of the old block meanwhile.
+		// The start of another indexer can delete the event meanwhile.
 		if !found {
-			existingEvent = nil
+			if existingEvent, err = i.findMessageEvent(ctx, msgHash, raw); err != nil {
+				return 0, errors.Wrap(err, "i.findMessageEvent")
+			}
 		}
 	}
 
@@ -112,36 +116,6 @@ func (i *Indexer) saveEventToDB(
 	}
 
 	return id, nil
-}
-
-// movedTo returns whether the source chain holds the log of a stored event in another block now,
-// as after a reorg or a recovery. A log can also arrive late, from a block that was replaced.
-func (i *Indexer) movedTo(event *relayer.Event, raw *types.Log) bool {
-	if event.EmittedBlockID == raw.BlockNumber && storedBlockHash(event) == raw.BlockHash {
-		return false
-	}
-
-	header, err := i.sourceHeader(new(big.Int).SetUint64(raw.BlockNumber))
-	if err != nil {
-		slog.Warn("could not check the block of a stored event", "id", event.ID, "block", raw.BlockNumber, "error", err)
-
-		return false
-	}
-
-	return header.Hash() == raw.BlockHash
-}
-
-// storedBlockHash returns the block hash that an event was stored with, or the zero hash.
-func storedBlockHash(event *relayer.Event) common.Hash {
-	var saved struct {
-		Raw struct{ BlockHash common.Hash }
-	}
-
-	if err := json.Unmarshal(event.Data, &saved); err != nil {
-		return common.Hash{}
-	}
-
-	return saved.Raw.BlockHash
 }
 
 func (i *Indexer) findMessageEvent(ctx context.Context, msgHash string, raw *types.Log) (*relayer.Event, error) {

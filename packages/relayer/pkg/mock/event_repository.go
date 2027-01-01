@@ -302,7 +302,7 @@ func (r *EventRepository) HasEventInBlock(
 	return true, nil
 }
 
-func (r *EventRepository) UpdateEmittedBlock(
+func (r *EventRepository) LowerEmittedBlock(
 	ctx context.Context,
 	id int,
 	emittedBlockID uint64,
@@ -310,8 +310,10 @@ func (r *EventRepository) UpdateEmittedBlock(
 ) (bool, error) {
 	for _, e := range r.events {
 		if e.ID == id {
-			e.EmittedBlockID = emittedBlockID
-			e.Data = datatypes.JSON(data)
+			if emittedBlockID < e.EmittedBlockID {
+				e.EmittedBlockID = emittedBlockID
+				e.Data = datatypes.JSON(data)
+			}
 
 			return true, nil
 		}

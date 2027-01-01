@@ -368,8 +368,9 @@ func (r *EventRepository) HasEventInBlock(
 	return count > 0, err
 }
 
-// UpdateEmittedBlock moves a stored event to the block that holds it now. It returns false if the event is gone.
-func (r *EventRepository) UpdateEmittedBlock(
+// LowerEmittedBlock records that a lower block holds a stored event. It never raises the block, and it returns
+// false if the event is gone.
+func (r *EventRepository) LowerEmittedBlock(
 	ctx context.Context,
 	id int,
 	emittedBlockID uint64,
@@ -377,12 +378,12 @@ func (r *EventRepository) UpdateEmittedBlock(
 ) (bool, error) {
 	db := r.db.GormDB().WithContext(ctx).Model(&relayer.Event{}).Where("id = ?", id).Session(&gorm.Session{})
 
-	res := db.Updates(map[string]any{"emitted_block_id": emittedBlockID, "data": datatypes.JSON(data)})
+	res := db.Where("emitted_block_id > ?", emittedBlockID).
+		Updates(map[string]any{"emitted_block_id": emittedBlockID, "data": datatypes.JSON(data)})
 	if res.Error != nil || res.RowsAffected > 0 {
 		return res.RowsAffected > 0, res.Error
 	}
 
-	// MySQL does not count a row that had these values already.
 	var count int64
 
 	err := db.Count(&count).Error

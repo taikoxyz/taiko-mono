@@ -702,17 +702,16 @@ func TestIntegration_Event_DeleteOrphanedEvents(t *testing.T) {
 	save(processed, 1, 2, height, 0, orphan)
 	checkReplay()
 
-	// Another indexer moves the rows between the lookup and the deletion.
-	higher, same := save(processed, 1, 2, height, 0, orphan), save(processed, 1, 2, height, 0, orphan)
-	keep = append(keep, higher, same)
-	data := fmt.Sprintf(`{"Raw":{"blockHash":"%s"}}`, canonical.Hex())
+	// Another indexer lowers the block between the lookup and the deletion.
+	moved := save(processed, 1, 2, height, 0, orphan)
+	keep = append(keep, moved)
 
 	require.NoError(t, db.GormDB().Callback().Delete().Before("gorm:delete").Register("move", func(tx *gorm.DB) {
-		for id, block := range map[int]uint64{higher: height + 10, same: height} {
-			found, err := r.UpdateEmittedBlock(t.Context(), id, block, data)
-			require.NoError(t, err)
-			require.True(t, found)
-		}
+		found, err := r.LowerEmittedBlock(
+			t.Context(), moved, height-10, fmt.Sprintf(`{"Raw":{"blockHash":"%s"}}`, common.HexToHash("0x03").Hex()),
+		)
+		require.NoError(t, err)
+		require.True(t, found)
 	}))
 	checkReplay()
 }
@@ -767,14 +766,14 @@ func TestIntegration_Event_EmittedBlock(t *testing.T) {
 		require.Equal(t, want, has, "block %d", block)
 	}
 
-	// The second call changes nothing, but the event is there.
-	for range 2 {
-		found, err := r.UpdateEmittedBlock(t.Context(), moved, 110, data(canonical.Hex()))
+	// Only the first call changes the event, but it is there each time.
+	for _, block := range []uint64{110, 110, 150} {
+		found, err := r.LowerEmittedBlock(t.Context(), moved, block, data(canonical.Hex()))
 		require.NoError(t, err)
 		require.True(t, found)
 	}
 
-	found, err := r.UpdateEmittedBlock(t.Context(), moved+1000, 110, data(canonical.Hex()))
+	found, err := r.LowerEmittedBlock(t.Context(), moved+1000, 110, data(canonical.Hex()))
 	require.NoError(t, err)
 	require.False(t, found)
 
