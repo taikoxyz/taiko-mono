@@ -237,8 +237,7 @@ func (s *ClientTestSuite) insertBaseShastaBlock(
 	baseFee, err := s.RPCClient.CalculateBaseFee(ctx, parent)
 	s.Nil(err)
 
-	anchorConstructor, err := anchortxconstructor.New(s.RPCClient)
-	s.Nil(err)
+	anchorConstructor := anchortxconstructor.New(s.RPCClient)
 
 	blockID := proposed.Id
 	anchorTx, err := anchorConstructor.AssembleAnchorV4Tx(
@@ -247,8 +246,6 @@ func (s *ClientTestSuite) insertBaseShastaBlock(
 		anchorBlock.Number,
 		anchorBlock.Hash(),
 		anchorBlock.Root,
-		proposed.EndOfSubmissionWindowTimestamp,
-		blockID,
 		baseFee,
 	)
 	s.Nil(err)

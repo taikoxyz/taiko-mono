@@ -106,16 +106,14 @@ func (d *Driver) InitFromConfig(ctx context.Context, cfg *Config) (err error) {
 	}
 
 	latestSeenProposalCh := make(chan *encoding.LastSeenProposal, 1024)
-	if d.l2ChainSyncer, err = chainSyncer.New(
+	d.l2ChainSyncer = chainSyncer.New(
 		d.ctx,
 		d.rpc,
 		d.state,
 		cfg.P2PSync,
 		cfg.BlobServerEndpoint,
 		latestSeenProposalCh,
-	); err != nil {
-		return fmt.Errorf("failed to create L2 chain syncer: %w", err)
-	}
+	)
 
 	d.l1HeadSub = d.state.SubL1HeadsFeed(d.l1HeadCh)
 	configs, err := d.rpc.GetProtocolConfigs(&bind.CallOpts{Context: d.ctx})

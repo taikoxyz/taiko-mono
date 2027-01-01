@@ -40,7 +40,7 @@ func (s *ProposerTestSuite) SetupTest() {
 	state2, err := state.New(context.Background(), s.RPCClient)
 	s.Nil(err)
 
-	syncer, err := event.NewSyncer(
+	s.s = event.NewSyncer(
 		context.Background(),
 		s.RPCClient,
 		state2,
@@ -48,8 +48,6 @@ func (s *ProposerTestSuite) SetupTest() {
 		s.ParseL1HttpURLFromEnv(),
 		nil,
 	)
-	s.Nil(err)
-	s.s = syncer
 
 	var (
 		l1ProposerPrivKey = s.KeyFromEnv("L1_PROPOSER_PRIVATE_KEY")

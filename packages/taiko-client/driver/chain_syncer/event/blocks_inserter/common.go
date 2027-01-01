@@ -535,17 +535,12 @@ func assembleCreateExecutionPayloadMeta(
 	if err != nil {
 		return nil, nil, err
 	}
-	var (
-		blockID       = plan.payload.BlockID
-		anchorBlockID = plan.anchorBlockID
-	)
+	anchorBlockID := plan.anchorBlockID
 
 	baseFee, err := cli.CalculateBaseFee(ctx, parent)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to calculate base fee: %w", err)
 	}
-
-	log.Info("L2 baseFee", "blockID", blockID, "basefee", utils.WeiToGWei(baseFee))
 
 	anchorBlockHeader, err := cli.L1.HeaderByNumber(ctx, anchorBlockID)
 	if err != nil {
@@ -569,8 +564,6 @@ func assembleCreateExecutionPayloadMeta(
 		anchorBlockID,
 		anchorBlockHeaderHash,
 		anchorBlockHeaderRoot,
-		meta.GetEventData().EndOfSubmissionWindowTimestamp,
-		blockID,
 		baseFee,
 	)
 	if err != nil {

@@ -34,17 +34,15 @@ type Syncer struct {
 	ctx             context.Context
 	rpc             *rpc.Client
 	state           *state.State
-	progressTracker *beaconsync.SyncProgressTracker // Sync progress tracker
-	blocksInserter  blocksInserter.Inserter         // Blocks inserter
+	progressTracker *beaconsync.SyncProgressTracker
+	blocksInserter  blocksInserter.Inserter
 
 	lastInsertedProposalID *big.Int
 	reorgDetectedFlag      bool
 
-	// Derivation source fetcher
 	derivationSourceFetcher *derivation.DerivationSourceFetcher
 }
 
-// NewSyncer creates a new syncer instance.
 func NewSyncer(
 	ctx context.Context,
 	client *rpc.Client,
@@ -52,12 +50,7 @@ func NewSyncer(
 	progressTracker *beaconsync.SyncProgressTracker,
 	blobServerEndpoint *url.URL,
 	latestSeenProposalCh chan *encoding.LastSeenProposal,
-) (*Syncer, error) {
-	constructor, err := anchorTxConstructor.New(client)
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize anchor constructor: %w", err)
-	}
-
+) *Syncer {
 	blobDataSource := rpc.NewBlobDataSource(ctx, client, blobServerEndpoint)
 
 	return &Syncer{
@@ -68,15 +61,14 @@ func NewSyncer(
 		blocksInserter: blocksInserter.NewBlocksInserter(
 			client,
 			progressTracker,
-			constructor,
+			anchorTxConstructor.New(client),
 			latestSeenProposalCh,
 		),
 		derivationSourceFetcher: derivation.NewDerivationSourceFetcher(client, blobDataSource),
-	}, nil
+	}
 }
 
-// ProcessL1Blocks fetches all `Inbox.Proposed` events between given L1 block heights,
-// and then tries inserting them into L2 execution engine's blockchain.
+// ProcessL1Blocks handles the proposals from the L1Current cursor to the L1 head, and starts again after an L1 reorg.
 func (s *Syncer) ProcessL1Blocks(ctx context.Context) error {
 	for {
 		if err := s.processL1Blocks(ctx); err != nil {
@@ -94,8 +86,6 @@ func (s *Syncer) ProcessL1Blocks(ctx context.Context) error {
 	}
 }
 
-// processL1Blocks is the inner method which responsible for processing
-// all new L1 blocks.
 func (s *Syncer) processL1Blocks(ctx context.Context) error {
 	var (
 		l1End          = s.state.GetL1Head()
@@ -144,8 +134,6 @@ func (s *Syncer) processL1Blocks(ctx context.Context) error {
 	return nil
 }
 
-// onProposal is the proposal-event callback which is responsible for
-// inserting proposal blocks one by one into the L2 execution engine.
 func (s *Syncer) onProposal(
 	ctx context.Context,
 	meta *metadata.TaikoProposalMetadataShasta,
@@ -154,16 +142,12 @@ func (s *Syncer) onProposal(
 	return s.processProposal(ctx, meta, endIter)
 }
 
-// processProposal processes a proposal event, and tries inserting
-// the proposal's blocks into the L2 execution engine.
 func (s *Syncer) processProposal(
 	ctx context.Context,
 	meta *metadata.TaikoProposalMetadataShasta,
 	endIter eventIterator.EndProposalEventIterFunc,
 ) error {
-	// We simply ignore the genesis L2 block's `Proposed` event.
 	if meta.GetEventData().Id.Cmp(common.Big0) == 0 {
-		// Reset the lastInsertedProposalID when processing the genesis proposal.
 		s.lastInsertedProposalID = common.Big0
 		log.Debug("Ignore genesis proposal event", "proposalID", meta.GetEventData().Id)
 		return nil
@@ -196,7 +180,6 @@ func (s *Syncer) processProposal(
 		}
 	}
 
-	// Ignore those already inserted proposals.
 	if s.lastInsertedProposalID != nil && meta.GetEventData().Id.Cmp(s.lastInsertedProposalID) <= 0 {
 		log.Debug(
 			"Skip already inserted proposal",
@@ -321,7 +304,6 @@ func (s *Syncer) checkReorg(
 	return reorgCheckResult, nil
 }
 
-// BlocksInserter returns the blocks inserter.
 func (s *Syncer) BlocksInserter() *blocksInserter.Shasta {
 	return s.blocksInserter.(*blocksInserter.Shasta)
 }

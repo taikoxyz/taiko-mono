@@ -26,43 +26,22 @@ type AnchorTxConstructor struct {
 	signer *signer.FixedKSigner
 }
 
-// New creates a new AnchorTxConstructor instance.
-func New(rpc *rpc.Client) (*AnchorTxConstructor, error) {
-	signer, err := signer.NewFixedKSigner("0x" + encoding.GoldenTouchPrivKey)
-	if err != nil {
-		return nil, fmt.Errorf("invalid golden touch private key %s", encoding.GoldenTouchPrivKey)
-	}
-
-	return &AnchorTxConstructor{rpc, signer}, nil
+func New(rpc *rpc.Client) *AnchorTxConstructor {
+	return &AnchorTxConstructor{rpc, signer.NewFixedKSigner("0x" + encoding.GoldenTouchPrivKey)}
 }
 
-// AssembleAnchorV4Tx assembles a signed Anchor.anchorV4 transaction.
 func (c *AnchorTxConstructor) AssembleAnchorV4Tx(
 	ctx context.Context,
-	// Parameters of the Anchor.anchorV4 transaction.
 	parent *types.Header,
 	anchorBlockNumber *big.Int,
 	anchorBlockHash common.Hash,
 	anchorStateRoot common.Hash,
-	endOfSubmissionWindowTimestamp *big.Int,
-	// Height of the L2 block which including the Anchor.anchorV4 transaction.
-	l2Height *big.Int,
 	baseFee *big.Int,
 ) (*types.Transaction, error) {
-	opts, err := c.transactOpts(ctx, l2Height, baseFee, parent.Hash())
+	opts, err := c.transactOpts(ctx, parent, baseFee)
 	if err != nil {
 		return nil, err
 	}
-
-	log.Info(
-		"AnchorV4 arguments",
-		"l2Height", l2Height,
-		"anchorBlockId", anchorBlockNumber,
-		"anchorStateRoot", anchorStateRoot,
-		"parentGasUsed", parent.GasUsed,
-		"parentHash", parent.Hash(),
-		"endOfSubmissionWindowTimestamp", endOfSubmissionWindowTimestamp,
-	)
 
 	return c.rpc.ShastaClients.Anchor.AnchorV4(
 		opts,
@@ -74,18 +53,14 @@ func (c *AnchorTxConstructor) AssembleAnchorV4Tx(
 	)
 }
 
-// transactOpts is a utility method to create transact options for an anchor
-// transaction in the given L2 block with the golden touch account's private key.
 func (c *AnchorTxConstructor) transactOpts(
 	ctx context.Context,
-	l2Height *big.Int,
+	parent *types.Header,
 	baseFee *big.Int,
-	parentHash common.Hash,
 ) (*bind.TransactOpts, error) {
 	signer := types.LatestSignerForChainID(c.rpc.L2.ChainID)
 
-	// Get the nonce of golden touch account at the specified parentHeight.
-	nonce, err := c.rpc.L2AccountNonce(ctx, consensus.GoldenTouchAccount, parentHash)
+	nonce, err := c.rpc.L2AccountNonce(ctx, consensus.GoldenTouchAccount, parent.Hash())
 	if err != nil {
 		return nil, fmt.Errorf("failed to get account nonce: %w", err)
 	}
@@ -94,21 +69,14 @@ func (c *AnchorTxConstructor) transactOpts(
 		"Golden touch account nonce",
 		"address", consensus.GoldenTouchAccount,
 		"nonce", nonce,
-		"parent", new(big.Int).Sub(l2Height, common.Big1),
-		"parentHash", parentHash,
+		"parent", parent.Number,
+		"parentHash", parent.Hash(),
 	)
 
 	return &bind.TransactOpts{
 		From: consensus.GoldenTouchAccount,
-		Signer: func(address common.Address, tx *types.Transaction) (*types.Transaction, error) {
-			if address != consensus.GoldenTouchAccount {
-				return nil, bind.ErrNotAuthorized
-			}
-			signature, err := c.signTxPayload(signer.Hash(tx).Bytes())
-			if err != nil {
-				return nil, fmt.Errorf("failed to sign transaction payload: %w", err)
-			}
-			return tx.WithSignature(signer, signature)
+		Signer: func(_ common.Address, tx *types.Transaction) (*types.Transaction, error) {
+			return tx.WithSignature(signer, c.signTxPayload(signer.Hash(tx).Bytes()))
 		},
 		Nonce:     new(big.Int).SetUint64(nonce),
 		Context:   ctx,
@@ -119,21 +87,13 @@ func (c *AnchorTxConstructor) transactOpts(
 	}, nil
 }
 
-// signTxPayload calculates an ECDSA signature for an anchor transaction.
-func (c *AnchorTxConstructor) signTxPayload(hash []byte) ([]byte, error) {
-	if len(hash) != 32 {
-		return nil, fmt.Errorf("hash is required to be exactly 32 bytes (%d)", len(hash))
-	}
-
-	// Try k = 1.
-	sig, ok := c.signer.SignWithK(new(secp256k1.ModNScalar).SetInt(1))(hash)
-	if !ok {
-		// Try k = 2.
-		sig, ok = c.signer.SignWithK(new(secp256k1.ModNScalar).SetInt(2))(hash)
-		if !ok {
-			log.Crit("Failed to sign Anchor.anchorV4 transaction using K = 1 and K = 2")
+func (c *AnchorTxConstructor) signTxPayload(hash []byte) []byte {
+	for _, k := range []uint32{1, 2} {
+		if sig, ok := c.signer.SignWithK(new(secp256k1.ModNScalar).SetInt(k), hash); ok {
+			return sig
 		}
 	}
 
-	return sig[:], nil
+	log.Crit("Failed to sign Anchor.anchorV4 transaction using K = 1 and K = 2")
+	return nil
 }

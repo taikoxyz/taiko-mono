@@ -30,22 +30,18 @@ const (
 	l2HeadPollInterval = 500 * time.Millisecond
 )
 
-// State contains all states which will be used by driver.
 type State struct {
-	// Feeds
-	l1HeadsFeed event.Feed // L1 new heads notification feed
+	l1HeadsFeed event.Feed
 
-	l1Head    atomic.Value // Latest known L1 head
-	l2Head    atomic.Value // Current L2 execution engine's local chain head
+	l1Head    atomic.Value
+	l2Head    atomic.Value
 	l1Current atomic.Value // Current L1 block sync cursor
 
-	// RPC clients
 	rpc *rpc.Client
 
 	wg sync.WaitGroup
 }
 
-// New creates a new driver state instance.
 func New(ctx context.Context, rpc *rpc.Client) (*State, error) {
 	s := &State{rpc: rpc}
 
@@ -58,21 +54,17 @@ func New(ctx context.Context, rpc *rpc.Client) (*State, error) {
 	return s, nil
 }
 
-// Close closes all inner subscriptions.
 func (s *State) Close() {
 	s.wg.Wait()
 }
 
-// init fetches the latest status and initializes the state instance.
 func (s *State) init(ctx context.Context) error {
-	// L1 head
 	l1Head, err := s.rpc.L1.HeaderByNumber(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get L1 head: %w", err)
 	}
 	s.setL1Head(l1Head)
 
-	// L2 head
 	l2Head, err := s.rpc.L2.HeaderByNumber(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("failed to get L2 head: %w", err)
@@ -125,13 +117,11 @@ func (s *State) initL1Current(ctx context.Context, l2Head *types.Header) error {
 	return nil
 }
 
-// eventLoop initializes and starts all subscriptions and callbacks in the given state instance.
 func (s *State) eventLoop(ctx context.Context) {
 	s.wg.Add(1)
 	defer s.wg.Done()
 
 	var (
-		// Channels for subscriptions.
 		l1HeadCh = make(chan *types.Header, 10)
 		l2HeadCh = make(chan *types.Header, 10)
 		provedCh = make(chan *shastaBindings.ShastaInboxClientProved, 10)
@@ -180,7 +170,6 @@ func (s *State) eventLoop(ctx context.Context) {
 	}
 }
 
-// setL1Head sets the L1 head concurrent safely.
 func (s *State) setL1Head(l1Head *types.Header) {
 	if l1Head == nil {
 		log.Warn("Empty new L1 head")
@@ -193,7 +182,6 @@ func (s *State) setL1Head(l1Head *types.Header) {
 	s.l1Head.Store(l1Head)
 }
 
-// GetL1Head reads the L1 head concurrent safely.
 func (s *State) GetL1Head() *types.Header {
 	return s.l1Head.Load().(*types.Header)
 }
@@ -205,7 +193,6 @@ func (s *State) SetL2Head(l2Head *types.Header) {
 	s.setL2Head(l2Head)
 }
 
-// setL2Head sets the L2 head concurrent safely.
 func (s *State) setL2Head(l2Head *types.Header) {
 	if l2Head == nil {
 		log.Warn("Empty new L2 head")
@@ -217,12 +204,10 @@ func (s *State) setL2Head(l2Head *types.Header) {
 	s.l2Head.Store(l2Head)
 }
 
-// GetL2Head reads the L2 head concurrent safely.
 func (s *State) GetL2Head() *types.Header {
 	return s.l2Head.Load().(*types.Header)
 }
 
-// SubL1HeadsFeed registers a subscription of new L1 heads.
 func (s *State) SubL1HeadsFeed(ch chan *types.Header) event.Subscription {
 	return s.l1HeadsFeed.Subscribe(ch)
 }

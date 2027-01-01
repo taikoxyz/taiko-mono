@@ -19,25 +19,21 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/pkg/utils"
 )
 
-// BlockPayload represents a L2 block payload with additional metadata.
 type BlockPayload struct {
 	manifest.BlockManifest
 }
 
-// DerivationSourcePayload wraps L2 blocks alongside proposal metadata.
 type DerivationSourcePayload struct {
 	BlockPayloads []*BlockPayload
 	Default       bool
 	ParentBlock   *types.Block
 }
 
-// DerivationSourceFetcher is responsible for fetching the blob source from the L1 block sidecar.
 type DerivationSourceFetcher struct {
 	cli        *rpc.Client
 	dataSource *rpc.BlobDataSource
 }
 
-// NewDerivationSourceFetcher creates a new derivation source fetcher based on the given RPC client.
 func NewDerivationSourceFetcher(cli *rpc.Client, dataSource *rpc.BlobDataSource) *DerivationSourceFetcher {
 	return &DerivationSourceFetcher{
 		cli:        cli,
@@ -45,13 +41,11 @@ func NewDerivationSourceFetcher(cli *rpc.Client, dataSource *rpc.BlobDataSource)
 	}
 }
 
-// Fetch builds a derivation source payload for the given proposal source index.
 func (f *DerivationSourceFetcher) Fetch(
 	ctx context.Context,
 	meta *metadata.TaikoProposalMetadataShasta,
 	derivationIdx int,
 ) (*DerivationSourcePayload, error) {
-	// If there is no blob hash, or its offset is invalid, return the default payload.
 	if len(meta.GetBlobHashes(derivationIdx)) == 0 ||
 		meta.GetEventData().Sources[derivationIdx].BlobSlice.Offset.Uint64() >
 			uint64(manifest.BlobBytes-64) {
@@ -73,7 +67,6 @@ func (f *DerivationSourceFetcher) Fetch(
 	)
 }
 
-// manifestFromBlobBytes constructs the derivation payload from the given blob bytes.
 func (f *DerivationSourceFetcher) manifestFromBlobBytes(
 	b []byte,
 	meta *metadata.TaikoProposalMetadataShasta,
@@ -122,7 +115,6 @@ func (f *DerivationSourceFetcher) manifestFromBlobBytes(
 		return defaultPayload, nil
 	}
 
-	// Try to RLP decode the manifest bytes.
 	if err = rlp.DecodeBytes(encoded, derivationSourceManifest); err != nil {
 		log.Warn("Failed to decode derivation source manifest bytes, use default payload instead", "error", err)
 		return defaultPayload, nil
@@ -145,7 +137,6 @@ func (f *DerivationSourceFetcher) manifestFromBlobBytes(
 		return defaultPayload, nil
 	}
 
-	// If there are too many blocks in the manifest, return the default payload.
 	maxBlocks := rpc.DerivationSourceMaxBlocks(f.cli.L2.ChainID, meta.GetTimestamp())
 	if len(derivationSourceManifest.Blocks) > maxBlocks {
 		log.Warn(
@@ -156,7 +147,6 @@ func (f *DerivationSourceFetcher) manifestFromBlobBytes(
 		return defaultPayload, nil
 	}
 
-	// Convert protocol derivation manifest to DerivationSourcePayload.
 	payload := &DerivationSourcePayload{
 		BlockPayloads: make([]*BlockPayload, len(derivationSourceManifest.Blocks)),
 	}
@@ -189,7 +179,6 @@ func (f *DerivationSourceFetcher) fetchBlobs(
 }
 
 // ExtractVersionAndSize extracts both version and size from the data
-// Returns version, size, and an error if extraction fails
 func ExtractVersionAndSize(data []byte, offset int) (uint32, uint64, error) {
 	version, err := ExtractVersion(data, offset)
 	if err != nil {
@@ -205,13 +194,11 @@ func ExtractVersionAndSize(data []byte, offset int) (uint32, uint64, error) {
 }
 
 // ExtractVersion extracts the version number from bytes [offset, offset+32)
-// Returns the version number and an error if extraction fails
 func ExtractVersion(data []byte, offset int) (uint32, error) {
 	if len(data) < offset+32 {
 		return 0, fmt.Errorf("insufficient data: need at least %d bytes, got %d", offset+32, len(data))
 	}
 
-	// Extract 32 bytes for version
 	version := new(big.Int).SetBytes(data[offset : offset+32])
 
 	// Check if version fits in uint32
@@ -223,13 +210,11 @@ func ExtractVersion(data []byte, offset int) (uint32, error) {
 }
 
 // ExtractSize extracts the data size from bytes [offset+32, offset+64)
-// Returns the size and an error if extraction fails
 func ExtractSize(data []byte, offset int) (uint64, error) {
 	if len(data) < offset+64 {
 		return 0, fmt.Errorf("insufficient data: need at least %d bytes, got %d", offset+64, len(data))
 	}
 
-	// Extract 32 bytes for size
 	size := new(big.Int).SetBytes(data[offset+32 : offset+64])
 
 	return size.Uint64(), nil
@@ -280,7 +265,6 @@ func ValidateMetadata(
 	return true
 }
 
-// validateMetadataTimestamp ensures each block's timestamp is within valid bounds.
 func validateMetadataTimestamp(
 	sourcePayload *DerivationSourcePayload,
 	event *shastaBindings.ShastaInboxClientProposed,
@@ -343,7 +327,6 @@ func ComputeTimestampLowerBound(parentTimestamp, proposalTimestamp uint64, chain
 	return max(lowerBound, manifest.ShastaForkTimeByChainID(chainID))
 }
 
-// validateAnchorBlockNumber checks if each block's anchor block number is valid.
 func validateAnchorBlockNumber(
 	sourcePayload *DerivationSourcePayload,
 	originBlockNumber uint64,
@@ -418,7 +401,6 @@ func validateAnchorBlockNumber(
 	return true
 }
 
-// validateGasLimit ensures each block's gas limit is within valid bounds.
 func validateGasLimit(
 	sourcePayload *DerivationSourcePayload,
 	parentBlockNumber *big.Int,

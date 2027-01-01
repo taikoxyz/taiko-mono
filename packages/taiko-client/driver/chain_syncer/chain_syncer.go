@@ -23,17 +23,14 @@ import (
 // in TaikoInbox contract.
 type L2ChainSyncer struct {
 	ctx   context.Context
-	state *state.State // Driver's state
-	rpc   *rpc.Client  // L1/L2 RPC clients
+	state *state.State
+	rpc   *rpc.Client
 
-	// Syncers
 	beaconSyncer *beaconsync.Syncer
 	eventSyncer  *event.Syncer
 
-	// Preconfirmation server
 	preconfBlockServer *preconfBlocks.PreconfBlockAPIServer
 
-	// Monitors
 	progressTracker *beaconsync.SyncProgressTracker
 
 	// If this flag is activated, will try P2P beacon sync if current node is behind of the protocol's
@@ -48,7 +45,6 @@ type L2ChainSyncer struct {
 	preconfImportsPending bool
 }
 
-// New creates a new chain syncer instance.
 func New(
 	ctx context.Context,
 	rpc *rpc.Client,
@@ -56,15 +52,12 @@ func New(
 	p2pSync bool,
 	blobServerEndpoint *url.URL,
 	latestSeenProposalCh chan *encoding.LastSeenProposal,
-) (*L2ChainSyncer, error) {
+) *L2ChainSyncer {
 	tracker := beaconsync.NewSyncProgressTracker(rpc.L2)
 	go tracker.Track(ctx)
 
 	beaconSyncer := beaconsync.NewSyncer(ctx, rpc, state, tracker)
-	eventSyncer, err := event.NewSyncer(ctx, rpc, state, tracker, blobServerEndpoint, latestSeenProposalCh)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create event syncer: %w", err)
-	}
+	eventSyncer := event.NewSyncer(ctx, rpc, state, tracker, blobServerEndpoint, latestSeenProposalCh)
 
 	return &L2ChainSyncer{
 		ctx:                   ctx,
@@ -75,10 +68,9 @@ func New(
 		progressTracker:       tracker,
 		p2pSync:               p2pSync,
 		preconfImportsPending: true,
-	}, nil
+	}
 }
 
-// Sync performs a sync operation to L2 execution engine's local chain.
 func (s *L2ChainSyncer) Sync() error {
 	blockIDToSync, needNewBeaconSyncTriggered, err := s.needNewBeaconSyncTriggered()
 	if err != nil {
@@ -89,7 +81,6 @@ func (s *L2ChainSyncer) Sync() error {
 	// `P2PSync` flag is set, try triggering a beacon sync in L2 execution engine to catch up the
 	// head.
 	if needNewBeaconSyncTriggered {
-		// Mark the preconfirmation block server as not ready to insert blocks.
 		if s.preconfBlockServer != nil {
 			log.Info("Mark preconfirmation block server as not ready to insert blocks")
 			s.preconfBlockServer.SetSyncReady(false)
@@ -136,16 +127,11 @@ func (s *L2ChainSyncer) Sync() error {
 		}
 	}
 
-	// Insert the proposed proposals one by one.
 	if err := s.eventSyncer.ProcessL1Blocks(s.ctx); err != nil {
 		return err
 	}
 
-	// Enable preconf imports once event sync has established a safe base: either head
-	// L1 origin has been written, or no proposal has been created yet. This avoids
-	// importing cached forks before the L1 origin base exists for non-genesis chains.
-	// The gate holds from process start and from each beacon sync trigger, so it is
-	// checked here, after event synchronization, rather than enabling unconditionally.
+	// Cached preconf blocks can belong to a fork until a safe base exists, see preconfImportsPending.
 	if s.preconfBlockServer != nil && s.preconfImportsPending {
 		headL1Origin, err := s.rpc.L2.HeadL1Origin(s.ctx)
 		if err != nil && err.Error() != ethereum.NotFound.Error() {
@@ -185,9 +171,6 @@ func shouldEnablePreconfImports(headL1OriginWritten bool, nextProposalID *big.In
 // `eth_syncing` also stays non-nil during the post-sync transaction / state index backfill
 // (`SyncProgress.Done` requires both indexes to finish), but chain data is already complete
 // then and event synchronization is safe to start, so index-only progress does not count.
-// The legacy fast-sync fields (`PulledStates` / `KnownStates`) are deliberately ignored:
-// they have been dead since go-ethereum v1.10 and taiko-geth's `eth_syncing` response
-// never populates them.
 func chainDataStillSyncing(progress *ethereum.SyncProgress) bool {
 	if progress == nil {
 		return false
@@ -222,16 +205,13 @@ func (s *L2ChainSyncer) SetUpEventSync(blockIDToSync uint64) error {
 		"number", l2Head.Number,
 		"hash", l2Head.Hash(),
 		"lastSyncedBlockID", s.progressTracker.LastSyncedBlockID(),
-		"lastSyncedBlockHash", s.progressTracker.LastSyncedBlockHash(),
 	)
 
-	// Reset the L1Current cursor.
 	if err := s.state.ResetL1Current(s.ctx, l2Head.Number); err != nil {
 		return fmt.Errorf("failed to reset L1 current cursor: %w", err)
 	}
 
-	// Reset to the latest L2 execution engine's chain status.
-	s.progressTracker.UpdateMeta(l2Head.Number, l2Head.Hash())
+	s.progressTracker.UpdateMeta(l2Head.Number)
 
 	return nil
 }
@@ -251,8 +231,6 @@ func (s *L2ChainSyncer) AheadOfHeadToSync(heightToSync uint64) bool {
 		heightToSync--
 	}
 
-	// If the L2 execution engine's chain is behind of the block head to sync,
-	// we should keep the beacon sync.
 	if s.state.GetL2Head().Number.Uint64() < heightToSync {
 		log.Info(
 			"L2 execution engine is behind of the head to sync",
@@ -262,8 +240,6 @@ func (s *L2ChainSyncer) AheadOfHeadToSync(heightToSync uint64) bool {
 		return false
 	}
 
-	// If the L2 execution engine's chain is ahead of the block head to sync,
-	// we can mark the beacon sync progress as finished.
 	if s.progressTracker.LastSyncedBlockID() != nil {
 		log.Info(
 			"L2 execution engine is ahead of the head to sync",
@@ -283,7 +259,6 @@ func (s *L2ChainSyncer) AheadOfHeadToSync(heightToSync uint64) bool {
 // 2. The protocol's (last verified) block head is not zero.
 // 3. The L2 execution engine's chain is behind of the protocol's (latest verified) block head.
 func (s *L2ChainSyncer) needNewBeaconSyncTriggered() (uint64, bool, error) {
-	// If the flag is not set or there was a finished beacon sync, we simply return false.
 	if !s.p2pSync || s.progressTracker.Finished() {
 		return 0, false, nil
 	}
@@ -305,7 +280,6 @@ func (s *L2ChainSyncer) needNewBeaconSyncTriggered() (uint64, bool, error) {
 		return 0, false, fmt.Errorf("failed to get L2 checkpoint head L1 origin: %w", err)
 	}
 
-	// If the protocol's block head is zero, we simply return false.
 	if head.BlockID.Cmp(common.Big0) == 0 {
 		return 0, false, nil
 	}
@@ -313,17 +287,14 @@ func (s *L2ChainSyncer) needNewBeaconSyncTriggered() (uint64, bool, error) {
 	return head.BlockID.Uint64(), !s.AheadOfHeadToSync(head.BlockID.Uint64()), nil
 }
 
-// BeaconSyncer returns the inner beacon syncer.
 func (s *L2ChainSyncer) BeaconSyncer() *beaconsync.Syncer {
 	return s.beaconSyncer
 }
 
-// EventSyncer returns the inner event syncer.
 func (s *L2ChainSyncer) EventSyncer() *event.Syncer {
 	return s.eventSyncer
 }
 
-// SetPreconfBlockServer sets the preconfirmation block server.
 func (s *L2ChainSyncer) SetPreconfBlockServer(server *preconfBlocks.PreconfBlockAPIServer) {
 	s.preconfBlockServer = server
 }

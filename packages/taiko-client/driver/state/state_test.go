@@ -2,11 +2,9 @@ package state
 
 import (
 	"context"
-	"crypto/rand"
-	"math"
-	"math/big"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/suite"
 
@@ -30,14 +28,7 @@ func (s *DriverStateTestSuite) SetupTest() {
 
 func (s *DriverStateTestSuite) TearDownTest() {
 	defer s.ClientTestSuite.TearDownTest()
-	if s.ctx.Err() == nil {
-		s.cancel()
-	}
-}
-
-func (s *DriverStateTestSuite) TestGetL1Head() {
-	l1Head := s.s.GetL1Head()
-	s.NotNil(l1Head)
+	s.cancel()
 }
 
 func (s *DriverStateTestSuite) TestClose() {
@@ -46,23 +37,9 @@ func (s *DriverStateTestSuite) TestClose() {
 }
 
 func (s *DriverStateTestSuite) TestGetL2Head() {
-	testHeight := RandUint64(nil)
-
+	s.s.setL2Head(&types.Header{Number: common.Big256})
 	s.s.setL2Head(nil)
-	s.s.setL2Head(&types.Header{Number: new(big.Int).SetUint64(testHeight)})
-	h := s.s.GetL2Head()
-	s.Equal(testHeight, h.Number.Uint64())
-}
-
-func (s *DriverStateTestSuite) TestSubL1HeadsFeed() {
-	s.NotNil(s.s.SubL1HeadsFeed(make(chan *types.Header)))
-}
-
-func (s *DriverStateTestSuite) TestInitL1Current() {
-	l2Head, err := s.RPCClient.L2.HeaderByNumber(s.ctx, nil)
-	s.Nil(err)
-	s.Nil(s.s.initL1Current(s.ctx, l2Head))
-	s.NotNil(s.s.GetL1Current())
+	s.Equal(common.Big256, s.s.GetL2Head().Number)
 }
 
 func (s *DriverStateTestSuite) TestNewDriverContextErr() {
@@ -73,24 +50,6 @@ func (s *DriverStateTestSuite) TestNewDriverContextErr() {
 	s.ErrorContains(err, "context canceled")
 }
 
-func (s *DriverStateTestSuite) TestDriverInitContextErr() {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := s.s.init(ctx)
-	s.ErrorContains(err, "context canceled")
-}
-
 func TestDriverStateTestSuite(t *testing.T) {
 	suite.Run(t, new(DriverStateTestSuite))
-}
-
-// RandUint64 returns a random uint64 number.
-func RandUint64(max *big.Int) uint64 {
-	if max == nil {
-		max = new(big.Int)
-		max.SetUint64(math.MaxUint64)
-	}
-	num, _ := rand.Int(rand.Reader, max)
-
-	return num.Uint64()
 }

@@ -3,20 +3,13 @@ package signer
 import (
 	"testing"
 
-	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSignWithK(t *testing.T) {
-	var priv btcec.PrivateKey
-	overflow := priv.Key.SetByteSlice(
-		hexutil.MustDecode("0x92954368afd3caa1f3ce3ead0069c1af414054aefe1ef9aeacc1bf426222ce38"),
-	)
-	require.False(t, overflow || priv.Key.IsZero())
-
-	signer := FixedKSigner{privKey: &priv.Key}
+	signer := NewFixedKSigner("0x92954368afd3caa1f3ce3ead0069c1af414054aefe1ef9aeacc1bf426222ce38")
 
 	// K = 2, test case 1
 	payload := hexutil.MustDecode("0x44943399d1507f3ce7525e9be2f987c3db9136dc759cb7f92f742154196868b9")
@@ -26,7 +19,7 @@ func TestSignWithK(t *testing.T) {
 		1,
 	)
 
-	signed, ok := signer.SignWithK(new(secp256k1.ModNScalar).SetInt(2))(payload)
+	signed, ok := signer.SignWithK(new(secp256k1.ModNScalar).SetInt(2), payload)
 	require.True(t, ok)
 	require.Equal(t, expected, signed)
 
@@ -38,7 +31,7 @@ func TestSignWithK(t *testing.T) {
 		0,
 	)
 
-	signed, ok = signer.SignWithK(new(secp256k1.ModNScalar).SetInt(2))(payload)
+	signed, ok = signer.SignWithK(new(secp256k1.ModNScalar).SetInt(2), payload)
 	require.True(t, ok)
 	require.Equal(t, expected, signed)
 }

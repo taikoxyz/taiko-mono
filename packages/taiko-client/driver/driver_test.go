@@ -207,7 +207,6 @@ func (s *DriverTestSuite) TestCheckL1ReorgToLowerFork() {
 
 	// Propose two L2 blocks
 	s.ProposeAndInsertValidBlock(s.p, s.d.ChainSyncer().EventSyncer())
-	time.Sleep(3 * time.Second)
 	m := s.ProposeAndInsertValidBlock(s.p, s.d.ChainSyncer().EventSyncer())
 
 	l1Head2, err := s.d.rpc.L1.HeaderByNumber(context.Background(), nil)
@@ -322,7 +321,6 @@ func (s *DriverTestSuite) TestCheckL1ReorgToSameHeightFork() {
 
 	// Propose two L2 blocks
 	s.ProposeAndInsertValidBlock(s.p, s.d.ChainSyncer().EventSyncer())
-	time.Sleep(3 * time.Second)
 	m := s.ProposeAndInsertValidBlock(s.p, s.d.ChainSyncer().EventSyncer())
 
 	l1Head2, err := s.d.rpc.L1.HeaderByNumber(context.Background(), nil)
@@ -353,7 +351,6 @@ func (s *DriverTestSuite) TestCheckL1ReorgToSameHeightFork() {
 
 	// Propose two blocks on another fork
 	s.ProposeValidBlock(s.p)
-	time.Sleep(3 * time.Second)
 	s.ProposeValidBlock(s.p)
 
 	l1Head4, err := s.d.rpc.L1.HeaderByNumber(context.Background(), nil)
@@ -522,8 +519,7 @@ func (s *DriverTestSuite) TestOnUnsafeL2Payload() {
 	l1Head, err := s.d.rpc.L1.HeaderByNumber(context.Background(), nil)
 	s.Nil(err)
 
-	anchorConstructor, err := anchortxconstructor.New(s.d.rpc)
-	s.Nil(err)
+	anchorConstructor := anchortxconstructor.New(s.d.rpc)
 
 	baseFee, err := s.RPCClient.CalculateBaseFee(context.Background(), l2Head1)
 	s.Nil(err)
@@ -534,8 +530,6 @@ func (s *DriverTestSuite) TestOnUnsafeL2Payload() {
 		l1Head.Number,
 		l1Head.Hash(),
 		l1Head.Root,
-		common.Big0,
-		new(big.Int).Add(l2Head1.Number, common.Big1),
 		baseFee,
 	)
 	s.Nil(err)
@@ -588,8 +582,7 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
 	l1Head, err := s.d.rpc.L1.HeaderByNumber(context.Background(), nil)
 	s.Nil(err)
 
-	anchorConstructor, err := anchortxconstructor.New(s.d.rpc)
-	s.Nil(err)
+	anchorConstructor := anchortxconstructor.New(s.d.rpc)
 
 	baseFee, err := s.RPCClient.CalculateBaseFee(context.Background(), l2Head1)
 	s.Nil(err)
@@ -600,8 +593,6 @@ func (s *DriverTestSuite) TestOnUnsafeL2PayloadWithMismatchedBlockHash() {
 		l1Head.Number,
 		l1Head.Hash(),
 		l1Head.Root,
-		common.Big0,
-		new(big.Int).Add(l2Head1.Number, common.Big1),
 		baseFee,
 	)
 	s.Nil(err)
@@ -1291,8 +1282,7 @@ func (s *DriverTestSuite) insertPreconfBlock(
 	extraData, err := encoding.EncodeShastaExtraData(inboxConfig.BasefeeSharingPctg, coreState.NextProposalId)
 	s.Nil(err)
 
-	anchortxConstructor, err := anchortxconstructor.New(s.d.rpc)
-	s.Nil(err)
+	anchortxConstructor := anchortxconstructor.New(s.d.rpc)
 
 	anchorTx, err := anchortxConstructor.AssembleAnchorV4Tx(
 		context.Background(),
@@ -1300,8 +1290,6 @@ func (s *DriverTestSuite) insertPreconfBlock(
 		anchoredL1Block.Number,
 		anchoredL1Block.Hash(),
 		anchoredL1Block.Root,
-		common.Big0,
-		new(big.Int).Add(parent.Number, common.Big1),
 		baseFee,
 	)
 	s.Nil(err)

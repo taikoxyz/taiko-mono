@@ -38,7 +38,7 @@ func (s *EventSyncerTestSuite) SetupTest() {
 	state2, err := state.New(context.Background(), s.RPCClient)
 	s.Nil(err)
 
-	syncer, err := NewSyncer(
+	s.s = NewSyncer(
 		context.Background(),
 		s.RPCClient,
 		state2,
@@ -46,8 +46,6 @@ func (s *EventSyncerTestSuite) SetupTest() {
 		s.ParseL1HttpURLFromEnv(),
 		nil,
 	)
-	s.Nil(err)
-	s.s = syncer
 
 	s.initProposer()
 }
