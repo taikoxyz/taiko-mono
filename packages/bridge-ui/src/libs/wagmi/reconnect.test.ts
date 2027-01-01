@@ -76,6 +76,15 @@ it('reconnects the last wallet although another one never answers', async () => 
   expect(getAccount(config)).toMatchObject({ address: ALICE, status: 'connected' });
 });
 
+it('gives up on a wallet that refuses three requests', async () => {
+  addWallet('alice', ALICE, (request) => (request <= 3 ? Promise.reject(new Error('locked')) : undefined));
+
+  const { config, reconnectionPromise } = await loadPage('alice');
+  await reconnectionPromise;
+
+  expect(getAccount(config).status).toBe('disconnected');
+});
+
 it('keeps the wallet that the user picked when the last one answers late', async () => {
   let answer!: () => void;
   const late = new Promise<void>((resolve) => (answer = resolve));
