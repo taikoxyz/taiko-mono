@@ -746,10 +746,11 @@ CONS-3.4.
 
 ### Execution layer state history
 
-- **Staking reads.** `FinalizeBlock` reads `EtnaStaking` storage through `--l2.http`, pinned to a
-  block hash, so the EL must serve the state of its head and of the block below it. An EL error or an
-  unknown block is a liveness pause (`el_state_unavailable`); a malformed reply is a safety halt. A
-  staking address that holds no account reads as zero words, so the fallback keys sign.
+- **Staking reads.** `FinalizeBlock` reads `EtnaStaking` storage through `--l2.http` with
+  `eth_getStorageValues`, pinned to a block hash, so the EL must serve the state of its head and of
+  the block below it. An EL error or an unknown block is a liveness pause (`el_state_unavailable`); a
+  malformed reply is a safety halt. A staking address that holds no account reads as zero words, so
+  the fallback keys sign.
 - Keep the state needed for replay. Leave `--engine.allow-unwind-canonical-header` disabled to
   protect the canonical head.
 
