@@ -20,6 +20,21 @@ explicitly retries the same request. It stops at 132 without signing 133.
 The example tests [the bound and anchor adoption](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L443-L454)
 with a small parameter. It makes no prediction about how long a production pause lasts.
 
+**Does a signature mean the validator has applied the block?**
+[Follow one live validator](TLA.md#can-a-precommit-before-it-can-apply-the-block)
+whose L1 still reports checkpoint 4. At block 9, A can prevote nil
+and then precommit the block after three other validators prevote for it.
+CometBFT stores block 9 while A's app and execution client stay at 8.
+The other three validators can reach 10 before A finishes 9.
+If A restarts here, ABCI reports 8. CometBFT replays its saved block
+9 and must still wait for A's L1 view to advance.
+
+**What if two validators lag while a landing disappears?**
+[Follow the L1 branch and all four peers](TLA.md#what-if-the-first-landing-disappears-while-a-is-waiting).
+The latest Inbox goes from checkpoint 5 to 6, back to 5 and then to 6.
+The finalized Inbox stays at 5 until the retry settles. Letting just B
+see 5 is enough for B, C and D to decide block 9.
+
 **Does retrying a proof let the next block through?**
 In [one small example](TLA.md#what-releases-the-height-limit-after-a-proof-retry),
 the prover is busy, then a transaction reverts. The lander resends the
@@ -314,6 +329,12 @@ In the [L2 delivery comparison](TLA.md#can-a-governance-message-arrive-before-or
 a retry and a withdrawal share one block. The order decides what the
 owner receives. A message can remain `RETRIABLE` even after the action
 it carries has ceased to be executable.
+
+**Can the same bond ID refer to a different key after recovery?**
+In the [registration comparison](TLA.md#which-bond-id-survives-recovery)
+the answer depends on whether the registration survives at the
+restored checkpoint. The comparison assumes that an authorization
+for a discarded registration has already expired.
 
 ## Walk through the evidence
 

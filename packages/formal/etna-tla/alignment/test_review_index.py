@@ -5,6 +5,7 @@ import runpy
 import unittest
 
 from check import HERE, REVISION
+from sensitivity import SUITES
 
 
 ROOT = HERE.parent
@@ -53,6 +54,13 @@ class ReviewIndexTest(unittest.TestCase):
             n = len(scores)
             self.assertEqual(rows, [[label, f"{sum(scores)}/{3*n}",
                                      f"{sum(x >= 2 for x in scores)}/{n}", f"{scores.count(3)}/{n}"]])
+
+    def test_rule_table_names_each_projection_and_its_expected_invariant(self):
+        summary = (ROOT / "COVERAGE.md").read_text()
+        rows = re.findall(r"^\|\s*(\w+Trace)\s*\|\s*(\d+)\s*\|[^|]+\|\s*`(\w+)`\s*\|$",
+                          summary, re.MULTILINE)
+        self.assertCountEqual(rows, [(name, str(len(changes)), invariant)
+                                    for name, (_, invariant, changes) in SUITES.items()])
 
     def test_review_links_use_the_comparison_revision(self):
         for document in ("README.md", "COVERAGE.md", "TLA.md"):

@@ -32,10 +32,22 @@ last column and [the other measures](#what-to-track-alongside-the-two-columns)
 separately. The scores cannot establish implementation equivalence,
 coverage of untested combinations or unbounded liveness.
 
+Use the last column to decide what to run next. For example, the
+[live finality comparison](#when-live-validators-see-different-finalized-checkpoints)
+crosses the consensus, app and execution boundaries with an older
+finalized view. The [replacement comparison](TLA.md#what-if-the-first-landing-disappears-while-a-is-waiting)
+also replaces a landing before finality. Neither comparison varies
+voting power or changes a finalized L1 block.
+
 For forfeiture, the model checks which call takes effect when the retry
 and withdrawal share the maturity block. The comparison follows the
 message from the L2 Bridge through the controller to staking. L1
-authorization and signal verification are assumed.
+authorization and signal verification are assumed. A separate
+[pause control](TLA.md#what-still-runs-when-staking-is-paused)
+compares each history with staking paused before registration.
+The [registration comparison](TLA.md#which-bond-id-survives-recovery)
+restores the staking and token state at a checkpoint, including
+the case where a new key receives a discarded bond ID.
 
 The code score for reconstruction uses [HTTP retrieval and EL replay](alignment/remote_archive.py).
 A fresh EL waits through a missing publication and a stale response before it
@@ -90,21 +102,21 @@ domain. Both builds support only ruleset 0. The comparison covers a pause
 or continued operation after cancellation. It cannot establish execution
 under a future ruleset.
 
-| SPEC and behavior                                   | Model | Code | Example evidence                                                                                                              | Next gap                                                       |
-| --------------------------------------------------- | ----: | ---: | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [Late prevotes](alignment/recovery_rounds.py) and [successor commits](alignment/recovery_confirm.py)                          | Replay the second round change through the full reactor        |
-| §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization via HTTP](alignment/anchor_rpc.py) and [checkpoint checks](alignment/client.py)                            | Delay the L1 backend during live consensus with a real EL      |
-| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Delayed validator return](alignment/handover_delay.py) and [late votes](alignment/delivery.py)                               | Change power during a multi-round handover                     |
-| §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)               | Repeat with delivery delays across successive full stores      |
-| §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py) and [message delivery through withdrawal](alignment/withdrawal.py)                  | Reconcile after a generation change discards the execution     |
-| §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)                 | Exercise Beacon retrieval and multiple blobs per publication   |
-| §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [3 submitters](alignment/three_landers.py), [one L1 block](alignment/same_block.py) and [two L1 pools](alignment/resubmit.py) | Follow a landing across a real L1 network                      |
-| §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Refusals](alignment/proof_service.py), [worker](alignment/proof_success.py) and [host restarts](alignment/host_restart.py)   | Restart with SGX and SP1 pending once the host accepts both    |
-| §8 Halt, recovery authority and generation switch   |     3 |    3 | [Retirement](alignment/retired.py), [interruptions](alignment/interrupted.py) and [cutover](alignment/cutover.py)             | Change the authority during installation                       |
-| §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Pruned peer](alignment/pruned_join.py), [pool gap](alignment/peer_gap.py) and [G1 return](alignment/recovery_catchup.py)     | Observe the full reactor handoff while sources lack a body     |
-| §9.1 Consensus history, WAL and app restart         |     3 |    3 | [Store and block pool](alignment/pruned_peer.py), [CommitStorage](alignment/storage.py) and [WAL](alignment/restart.py)       | Exercise an evidence request while the retained range advances |
-| §10 Initial startup                                 |     3 |    3 | [Fresh start](alignment/startup.py), [signing gate](alignment/unzen_start.py) and [first landing](alignment/live_switch.py)   | Switch a quorum after an Unzen proof and L2 upgrade            |
-| §10.1 Protocol upgrade                              |     3 |    3 | [Inbox schedule and ABCI](alignment/upgrade.py) and [two binaries on one home](alignment/rollout.py)                          | Cross a supported ruleset change under a mixed-version quorum  |
+| SPEC and behavior                                   | Model | Code | Example evidence                                                                                                                             | Next gap                                                       |
+| --------------------------------------------------- | ----: | ---: | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [Late prevotes](alignment/recovery_rounds.py) and [successor commits](alignment/recovery_confirm.py)                                         | Replay the second round change through the full reactor        |
+| §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization](alignment/anchor_rpc.py), [live validators](alignment/recovery_views.py) and [replacement](alignment/recovery_branch.py) | Repeat the L1 replacement with unequal voting power            |
+| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Delayed validator return](alignment/handover_delay.py) and [late votes](alignment/delivery.py)                                              | Change power during a multi-round handover                     |
+| §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)                              | Repeat with delivery delays across successive full stores      |
+| §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py), [delivery](alignment/withdrawal.py) and [state restoration](alignment/registration.py)            | Check L1 authorization and Bridge replay across recovery       |
+| §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)                                | Exercise Beacon retrieval and multiple blobs per publication   |
+| §§6.1, 6.3 Landing and overlapping batches          |     3 |    3 | [3 submitters](alignment/three_landers.py), [one L1 block](alignment/same_block.py) and [two L1 pools](alignment/resubmit.py)                | Follow a landing across a real L1 network                      |
+| §§6.2, 6.4 Proof availability and backpressure      |     3 |    3 | [Refusals](alignment/proof_service.py), [worker](alignment/proof_success.py) and [host restarts](alignment/host_restart.py)                  | Restart with SGX and SP1 pending once the host accepts both    |
+| §8 Halt, recovery authority and generation switch   |     3 |    3 | [Retirement](alignment/retired.py), [interruptions](alignment/interrupted.py) and [cutover](alignment/cutover.py)                            | Change the authority during installation                       |
+| §§5.4, 9 Join, catch-up and rejoin                  |     3 |    3 | [Pruned peer](alignment/pruned_join.py), [pool gap](alignment/peer_gap.py) and [G1 return](alignment/recovery_catchup.py)                    | Observe the full reactor handoff while sources lack a body     |
+| §9.1 Consensus history, WAL and app restart         |     3 |    3 | [Store and block pool](alignment/pruned_peer.py), [CommitStorage](alignment/storage.py) and [WAL](alignment/restart.py)                      | Exercise an evidence request while the retained range advances |
+| §10 Initial startup                                 |     3 |    3 | [Fresh start](alignment/startup.py), [signing gate](alignment/unzen_start.py) and [first landing](alignment/live_switch.py)                  | Switch a quorum after an Unzen proof and L2 upgrade            |
+| §10.1 Protocol upgrade                              |     3 |    3 | [Inbox schedule and ABCI](alignment/upgrade.py) and [two binaries on one home](alignment/rollout.py)                                         | Cross a supported ruleset change under a mixed-version quorum  |
 
 Use the [scenario index](TLA.md#scenario-index) for individual configurations, witness names and
 runners. [ResumeChainTrace](alignment/ResumeChainTrace.tla) exercises
@@ -125,6 +137,50 @@ The two direction columns give the number of histories and observations recorded
 at that revision. The last column counts distinct altered histories rejected
 within each reverse run. A returning validator can sign at different heights
 on different runs.
+
+### Which rules changed since the pin?
+
+The [change from the default to `02cb586939`](https://github.com/taikoxyz/taiko-mono/compare/7de6b358ee250178aa9e867efa6304ca6768b9a6...02cb5869395ff6c5ea7b65e2642b9f3832749383)
+takes `packages/protocol/docs/etna/rules/INDEX.md` from 538 to 539
+binding rules. The later index also lists 36 limitations and 10 assumptions.
+[Statement digests](https://github.com/taikoxyz/taiko-mono/blob/02cb5869395ff6c5ea7b65e2642b9f3832749383/packages/formal/etna/scripts/check.py#L125-L152)
+changed for 19 existing rules. One rule was added. The [next comparison
+through `b37ac70235`](https://github.com/taikoxyz/taiko-mono/compare/02cb5869395ff6c5ea7b65e2642b9f3832749383...b37ac70235fff34831ef2c4d5a7269c0fc69fab7)
+changes the client lockfile but leaves these statements and the Etna contracts
+unchanged. The table separates observations from prerequisites. A single rule
+can span the app, contracts and operator actions. The 13 scores cannot measure
+how much of each of the 539 rules is covered.
+
+| Changed rules                                                              | Evidence and limits                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MODEL-1-2`, `CONS-3.1-11`, new `CONS-3.1-18`                              | Gas pricing, proof input size and proving work require separate measurements. The landing fixture uses a test verifier.                                                                                                                                                                            |
+| `MODEL-1-3`, `RECOV-8-25`                                                  | [Bond](alignment/bond.py) and [withdrawal](alignment/withdrawal.py) repeat the same schedules with staking paused and unpaused. Their 79 and 19 observations agree per direction. The [lander](alignment/lander_reorg.py) pauses L1 proxies separately. The L2 Bridge and SignalService stay live. |
+| `STAKE-4.1-13a`, `FORF-4.4-2`, `FORF-4.4-16`, `RECOV-8-34`, `RECOV-8.1-11` | [Registration](alignment/registration.py) checks which key holds a reused ID after restoration. Expiry of an authorization for the discarded registration is an input. The comparison cannot establish that the DAO waits for it.                                                                  |
+| `STAKE-4.1-32`                                                             | [Signed votes](alignment/recovery_views.py) use small heights and rounds. They do not exercise the evidence bounds or the generation before the first successful `onBlockStart`.                                                                                                                   |
+| `BACKP-6.4-9`, `START-10-14`                                               | The unsettled limit stays fixed. An upgrade changing the limit must also update the configuration hash and satisfy the withdrawal delay at resumption.                                                                                                                                             |
+| `RECOV-8-21`, `RECOV-8.1-7`                                                | The fixtures supply recovery inputs. They do not choose a fresh full store or enumerate outstanding authorizations to change fallback keys or the stake threshold.                                                                                                                                 |
+| `START-10-1`, `START-10-5d`, `START-10-11`                                 | Local deployment supplies addresses and an initial L1 height. Production ownership, CREATE2 preflight and the lower and upper bounds on that height need separate checks.                                                                                                                          |
+| `STOR-B-9`, `STOR-B-13`                                                    | The [branch fixture](alignment/recovery_view_branch.rs) verifies storage proofs for landing 6 and generation 1 at both the latest and finalized headers. It compares the decoded records with the batch and recovery inputs.                                                                       |
+
+Use [the drift check](alignment/drift.py) before transferring results.
+For a contract comparison, install the frozen dependencies in a checkout
+whose protocol package manifest matches the requested revision.
+
+For the staking checks at both revisions, run these comparisons with
+the same jar and the matching contract and client sources. The two
+direction columns count histories and observations per revision.
+
+| Comparison                                                  | TLC to code | Code to TLC | Rejected |
+| ----------------------------------------------------------- | ----------: | ----------: | -------: |
+| [Misses and release](alignment/bond.py)                     |      8 / 79 |      8 / 79 |      112 |
+| [Seat competition](alignment/seat_race.py)                  |      4 / 36 |      4 / 36 |      112 |
+| [Forfeiture and membership](alignment/forfeit.py)           |   8 / 1,064 |   8 / 1,064 |       80 |
+| [Message and withdrawal](alignment/withdrawal.py)           |      4 / 19 |      4 / 19 |      323 |
+| [Registration after restoration](alignment/registration.py) |      2 / 12 |      2 / 12 |      204 |
+
+The pause controls repeat the bond and withdrawal schedules. The
+other three rows use the ordinary staking path. A change to the DAO
+waiting rule requires an additional check outside these L2 calls.
 
 ### Restarting at a generation boundary
 
@@ -816,6 +872,74 @@ L1 view to settle. It covers one replacement at depth one, a stable
 finalized prefix and a test verifier. It leaves automatic retries,
 different RPC views and changes to finalized history open.
 
+### When live validators see different finalized checkpoints
+
+The [walkthrough](TLA.md#can-a-precommit-before-it-can-apply-the-block)
+follows a decision at 9 while A still trusts checkpoint 4. The
+[driver](alignment/recovery_views.py) crosses three choices. One or
+two validators lag, A reads 5 or skips straight to 6, and A either
+stays online or restarts with the decision still pending.
+
+| Boundary           | Evidence checked outside the 20 model columns                                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| A and B lag        | A and B prevote nil in a round where C and D prevote the same block. The stopped WALs supply the signed votes.                            |
+| Only A lags        | A's stored block matches C's. A's five app files and Reth hashes still match the window saved at 8.                                       |
+| A reopens          | ABCI returns the saved app hash. The last WAL marker is 9. Comet reports heights 8, 9 and 8 for the app, block store and consensus state. |
+| A catches up       | A replay finishes with the hash at 9. The execution tags reach 10, 10 and 6. B stops before the next landing.                             |
+| The quorum changes | Block 12 confirms A, C and D signed 11. Compare the block ID and round with C's earlier decision.                                         |
+
+Run `python3 alignment/recovery_views.py "$TLA2TOOLS_JAR" --traces`
+with the default client `7de6b358ee`, then repeat with
+`--revision b37ac70235fff34831ef2c4d5a7269c0fc69fab7` (Reth `9b4694e763`).
+Each revision uses eight fresh networks per direction. The fixture
+swaps A and B between directions and uses the same eight input
+combinations. Each direction has 64 observations. For the reverse
+comparison TLC must reject 1,152 histories with one observation
+missing or one of its 17 non-input fields changed.
+
+Each signer in either commit must have a matching WAL vote for the full block ID,
+including the part set header. When two validators lag, a split must occur
+strictly inside all four observed round intervals at height 9.
+The observer derives `stalled` from the measured tip and checkpoint heights
+and checks that all four consensus processes are still trying to decide 9.
+Earlier comparisons at `dbe3764a74` (Reth `f15ab2f7fb`) and `02cb586939`
+(Reth `9b4694e763`) checked the signed split but took this column from
+the scenario phase.
+
+These runs use four validators with equal voting power, an unsettled
+limit of four, one local Anvil chain, a test verifier and real Reth
+instances. Every delayed read selects a block already seen as finalized
+on that chain. Progress depends on releasing the delayed reads. The
+fixture checks actual votes at 9 separately because the quorum seen by
+one validator can differ from the signatures included in block 10.
+
+### Replacing a landing during a pending decision
+
+The [walkthrough](TLA.md#what-if-the-first-landing-disappears-while-a-is-waiting)
+compares one or two delayed validators, retention or replacement of
+the first landing, and live execution or a restart of A. Each of the
+eight runs per direction has its own four-validator network.
+
+Run `python3 alignment/recovery_branch.py "$TLA2TOOLS_JAR" --traces`.
+For the second client build add
+`--revision b37ac70235fff34831ef2c4d5a7269c0fc69fab7`.
+The [combined model](alignment/RecoveryBranchTrace.tla) uses one
+journal. Each direction has 64 peer samples and 40 joint L1 and
+peer samples. The [driver](alignment/recovery_branch.py) preserves
+the peer step on either side of B's release. In the reverse direction
+TLC must reject all 2,704 histories with a missing row or one altered
+non-input field. These observations reuse the eight peer schedules
+above. Do not add them as independent peer scenarios.
+
+The [observer](alignment/recovery_view_branch.rs) reads the receipt
+and both Inbox checkpoints at each joint sample. It checks the
+generation and landing records against the L1 state root on each
+side of the two-block gap. WAL checks use a round strictly inside all
+four validators' observation intervals on the surviving branch.
+The comparison replaces at most one unfinalized block and resubmits
+the same batch. It keeps voting power, generation and the finalized
+prefix fixed.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -930,8 +1054,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 58 exports exercise 2,677 history deletions, 25,905 row deletions and
-17,862 renumbered deletions. These checks reuse the same TLC output.
+The 64 exports exercise 2,715 history deletions, 27,264 row deletions and
+18,024 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -940,73 +1064,79 @@ without constraining the search to observed client histories. It requires
 TLC to report the named invariant violation. A syntax error, a timeout
 or a different violation fails the check.
 
-| Module                | Changes | Example                                      | Expected invariant |
-| --------------------- | ------: | -------------------------------------------- | ------------------ |
-| AnchorRpcTrace        |       4 | Save the new height in FinalizeBlock         | `Durable`          |
-| ResumeChainTrace      |       4 | Release finality before the replay completes | `ResumeOrder`      |
-| SnapshotArchiveTrace  |       6 | Execute the repeated prefix again            | `ProbeOrder`       |
-| RejoinTrace           |       6 | Start the signer before a successful open    | `HistorySafe`      |
-| PersistenceTrace      |       7 | Commit twice on saved response replay        | `PersistenceOrder` |
-| PromotionTrace        |       7 | Treat the key signal as an immediate restart | `PromotionOrder`   |
-| WalTrace              |       7 | Drop the saved precommit before enqueueing   | `RequestOrder`     |
-| KeyRetryTrace         |       8 | Reuse an extension after restart             | `RetryOrder`       |
-| CutoverTrace          |       6 | Confirm the vote without a successor         | `HistorySafe`      |
-| RolloutTrace          |       5 | Apply the stop to the candidate's timestamp  | `Preserved`        |
-| HandoverDelayTrace    |       4 | Charge a key outside the signing set         | `DelaySafety`      |
-| PrunedPeerTrace       |       6 | Apply a block before its successor           | `Safety`           |
-| PrunedJoinTrace       |       5 | Report the peer's retention floor locally    | `JoinOrder`        |
-| InterruptedTrace      |       4 | Count votes before replay                    | `ResumeOrder`      |
-| ProofServiceTrace     |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`    |
-| ProofPairTrace        |      10 | Classify a cancellation as a size limit      | `PairOrder`        |
-| ReorgTrace            |      11 | Restore a different fee bid                  | `ReorgOrder`       |
-| LanderReorgTrace      |      15 | Charge B for a transaction lost with A       | `LanderOrder`      |
-| SnapshotReorgTrace    |      10 | Keep a checkpoint from an interrupted read   | `ScanOrder`        |
-| FinalReorgTrace       |      10 | Confirm a delayed landing at B1              | `ViewOrder`        |
-| RecoveryReorgTrace    |      18 | Reverse recovery and a same-block key update | `ForkOrder`        |
-| RecoveryNodeTrace     |      14 | Delay a retry while catching up              | `NodeOrder`        |
-| RecoveryLagTrace      |      10 | Refuse a home before reaching its recovery   | `LagOrder`         |
-| RecoveryVoteTrace     |      14 | Confuse a nil prevote with a block prevote   | `VoteOrder`        |
-| RecoveryQuorumTrace   |      24 | Save every signature after reaching quorum   | `QuorumOrder`      |
-| RecoveryRoundsTrace   |      29 | Lose the lock at the change of round         | `RoundOrder`       |
-| RecoveryFreshTrace    |      34 | Discard an earlier decision on a new round   | `FreshOrder`       |
-| RecoveryConfirmTrace  |      18 | Substitute a later prevote for the precommit | `ConfirmOrder`     |
-| RecoveryRolloverTrace |      40 | Acknowledge Commit before pruning            | `RolloverOrder`    |
-| RecoveryFinalityTrace |      30 | Skip a mixed prevote timeout                 | `FinalityOrder`    |
-| RecoveryEngineTrace   |      23 | Clear the safe tag on an unknown hash        | `EngineOrder`      |
-| RecoveryJointTrace    |      20 | Promote safe during peer sync                | `JointOrder`       |
-| RecoveryCatchupTrace  |      32 | Count current peers for the preceding commit | `CatchupOrder`     |
-| RecoveryReturnTrace   |      22 | Retain the receipt from the replaced block   | `ReturnOrder`      |
-| RecoveryStoreTrace    |      44 | Reuse a saved response before the app save   | `StoreOrder`       |
-| PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`        |
-| PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`  |
-| ResubmitTrace         |      19 | Always confirm the latest broadcast          | `ResubmitOrder`    |
-| ThreeLanderTrace      |      19 | Emit the original parent after an overlap    | `ThreeOrder`       |
-| ReferenceTrace        |      17 | Rebuild a usable job after a gas failure     | `ReferenceOrder`   |
-| CollectionTrace       |      14 | Carry the wait into a new generation         | `CollectionOrder`  |
-| RunnerLoopTrace       |      12 | Start the retry delay before the timeout     | `LoopOrder`        |
-| RemoteArchiveTrace    |       6 | Decode the stale HTTP success                | `RemoteOrder`      |
-| ChargeTrace           |       6 | Count a held vote in the successor           | `ChargeOrder`      |
-| DeliveryTrace         |       6 | Keep the departing key's consecutive miss    | `DeliveryOrder`    |
-| ProposerTrace         |       6 | Count a rejection as a signed prevote        | `OfferOrder`       |
-| PeerGapTrace          |       5 | Keep the departed peer's block               | `GapSafety`        |
-| RetiredTrace          |       5 | Initialize the skipped signing domain        | `RetiredOrder`     |
-| WithdrawalTrace       |       7 | Advance the execution ID on a failed retry   | `WithdrawalOrder`  |
-| OverlapTrustTrace     |      15 | Lose the first failed receipt on retry       | `OverlapOrder`     |
-| ProofSuccessTrace     |      13 | Reuse the expired host task                  | `SuccessOrder`     |
-| HostRestartTrace      |      10 | Keep a task across an in-memory restart      | `HostOrder`        |
-| SameBlockTrace        |      17 | Advance the L1 pin inside one block          | `BlockOrder`       |
-| PendingTrace          |      11 | Keep an obsolete job through the next poll   | `PendingOrder`     |
-| LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`     |
-| UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`      |
+| Module                | Changes | Example                                      | Expected invariant  |
+| --------------------- | ------: | -------------------------------------------- | ------------------- |
+| AnchorRpcTrace        |       4 | Save the new height in FinalizeBlock         | `Durable`           |
+| ResumeChainTrace      |       4 | Release finality before the replay completes | `ResumeOrder`       |
+| SnapshotArchiveTrace  |       6 | Execute the repeated prefix again            | `ProbeOrder`        |
+| RejoinTrace           |       6 | Start the signer before a successful open    | `HistorySafe`       |
+| PersistenceTrace      |       7 | Commit twice on saved response replay        | `PersistenceOrder`  |
+| PromotionTrace        |       7 | Treat the key signal as an immediate restart | `PromotionOrder`    |
+| WalTrace              |       7 | Drop the saved precommit before enqueueing   | `RequestOrder`      |
+| KeyRetryTrace         |       8 | Reuse an extension after restart             | `RetryOrder`        |
+| CutoverTrace          |       6 | Confirm the vote without a successor         | `HistorySafe`       |
+| RolloutTrace          |       5 | Apply the stop to the candidate's timestamp  | `Preserved`         |
+| HandoverDelayTrace    |       4 | Charge a key outside the signing set         | `DelaySafety`       |
+| PrunedPeerTrace       |       6 | Apply a block before its successor           | `Safety`            |
+| PrunedJoinTrace       |       5 | Report the peer's retention floor locally    | `JoinOrder`         |
+| InterruptedTrace      |       4 | Count votes before replay                    | `ResumeOrder`       |
+| ProofServiceTrace     |       6 | Reuse a runner after its terminal exit       | `CapacityOrder`     |
+| ProofPairTrace        |      10 | Classify a cancellation as a size limit      | `PairOrder`         |
+| ReorgTrace            |      11 | Restore a different fee bid                  | `ReorgOrder`        |
+| LanderReorgTrace      |      15 | Charge B for a transaction lost with A       | `LanderOrder`       |
+| SnapshotReorgTrace    |      10 | Keep a checkpoint from an interrupted read   | `ScanOrder`         |
+| FinalReorgTrace       |      10 | Confirm a delayed landing at B1              | `ViewOrder`         |
+| RecoveryReorgTrace    |      18 | Reverse recovery and a same-block key update | `ForkOrder`         |
+| RecoveryNodeTrace     |      14 | Delay a retry while catching up              | `NodeOrder`         |
+| RecoveryLagTrace      |      10 | Refuse a home before reaching its recovery   | `LagOrder`          |
+| RecoveryVoteTrace     |      14 | Confuse a nil prevote with a block prevote   | `VoteOrder`         |
+| RecoveryQuorumTrace   |      24 | Save every signature after reaching quorum   | `QuorumOrder`       |
+| RecoveryRoundsTrace   |      29 | Lose the lock at the change of round         | `RoundOrder`        |
+| RecoveryFreshTrace    |      34 | Discard an earlier decision on a new round   | `FreshOrder`        |
+| RecoveryConfirmTrace  |      18 | Substitute a later prevote for the precommit | `ConfirmOrder`      |
+| RecoveryRolloverTrace |      40 | Acknowledge Commit before pruning            | `RolloverOrder`     |
+| RecoveryFinalityTrace |      30 | Skip a mixed prevote timeout                 | `FinalityOrder`     |
+| RecoveryEngineTrace   |      23 | Clear the safe tag on an unknown hash        | `EngineOrder`       |
+| RecoveryJointTrace    |      20 | Promote safe during peer sync                | `JointOrder`        |
+| RecoveryCatchupTrace  |      32 | Count current peers for the preceding commit | `CatchupOrder`      |
+| RecoveryReturnTrace   |      22 | Retain the receipt from the replaced block   | `ReturnOrder`       |
+| RecoveryViewsTrace    |      23 | Execute the saved decision before release    | `ViewsOrder`        |
+| RecoveryBranchTrace   |      10 | Omit the receipt at finality                 | `BranchOrder`       |
+| RecoveryStoreTrace    |      44 | Reuse a saved response before the app save   | `StoreOrder`        |
+| PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`         |
+| PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`   |
+| ResubmitTrace         |      19 | Always confirm the latest broadcast          | `ResubmitOrder`     |
+| ThreeLanderTrace      |      19 | Emit the original parent after an overlap    | `ThreeOrder`        |
+| ReferenceTrace        |      17 | Rebuild a usable job after a gas failure     | `ReferenceOrder`    |
+| CollectionTrace       |      14 | Carry the wait into a new generation         | `CollectionOrder`   |
+| RunnerLoopTrace       |      12 | Start the retry delay before the timeout     | `LoopOrder`         |
+| RemoteArchiveTrace    |       6 | Decode the stale HTTP success                | `RemoteOrder`       |
+| ChargeTrace           |       6 | Count a held vote in the successor           | `ChargeOrder`       |
+| BondTrace             |       6 | Ignore the long run of misses                | `Accounting`        |
+| SeatRaceTrace         |       4 | Fund a failed claim                          | `Accounting`        |
+| ForfeitTrace          |       5 | Activate one block early                     | `Accounting`        |
+| RegistrationTrace     |       6 | Retain the sink balance after restoration    | `RegistrationOrder` |
+| DeliveryTrace         |       6 | Keep the departing key's consecutive miss    | `DeliveryOrder`     |
+| ProposerTrace         |       6 | Count a rejection as a signed prevote        | `OfferOrder`        |
+| PeerGapTrace          |       5 | Keep the departed peer's block               | `GapSafety`         |
+| RetiredTrace          |       5 | Initialize the skipped signing domain        | `RetiredOrder`      |
+| WithdrawalTrace       |       7 | Advance the execution ID on a failed retry   | `WithdrawalOrder`   |
+| OverlapTrustTrace     |      15 | Lose the first failed receipt on retry       | `OverlapOrder`      |
+| ProofSuccessTrace     |      13 | Reuse the expired host task                  | `SuccessOrder`      |
+| HostRestartTrace      |      10 | Keep a task across an in-memory restart      | `HostOrder`         |
+| SameBlockTrace        |      17 | Advance the L1 pin inside one block          | `BlockOrder`        |
+| PendingTrace          |      11 | Keep an obsolete job through the next poll   | `PendingOrder`      |
+| LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`      |
+| UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`       |
 
-These 729 changes exercise 56 projections. The 58 baseline runs include
+These 783 changes exercise 62 projections. The 64 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 200 additional progress checks. Thirty-five remove weak fairness
-across 33 trace modules, including both replay policies. The other 165 keep
+There are 224 additional progress checks. Thirty-seven remove weak fairness
+across 35 trace modules, including both replay policies. The other 187 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -1068,6 +1198,12 @@ application or progress with B offline.
 Ten return probes block mining, replacement, launch, B's departure,
 finality of the next landing, a trust refresh, a three-vote decision,
 keyless catch-up, promotion or progress after a receipt disappears.
+Sixteen live finality probes cover movement between observations,
+the stalled round, a three-vote decision, local storage and WAL order,
+reopening and launching A, release of either validator, replay and
+the final app commit.
+Six combined probes withhold replacement, resubmission, finality,
+the release of B, the validators' next step or A's intermediate pin.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

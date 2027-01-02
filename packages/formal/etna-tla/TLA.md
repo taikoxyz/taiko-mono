@@ -1459,8 +1459,8 @@ Both flags must stay at 1. At each observation the
 canonical block hash. It checks the stored root for every landing and
 requires the checkpoint to be absent at every skipped height. The
 positive heights in `signals` must match `records` below. This control
-compares the same model histories. It covers neither an L2 staking
-pause nor a change of pause status during a landing.
+compares the same model histories with constant pause flags. See the
+[separate staking check](#what-still-runs-when-staking-is-paused) for L2.
 
 Rows contain `timing path event poll p h proofs attempts estimates missing
 sends receipt outcome tip records parent nonce paid`. Events 1–4 mark
@@ -2988,6 +2988,173 @@ skip any of 5, 6 and 7, which all show checkpoint 9. The
 jumps from 6 to 8. Each must violate `ReturnOrder`. A model that forces
 a poll at every block would miss both changes.
 
+#### Can A precommit before it can apply the block?
+
+Yes. Start all four G1 validators at block 8 with an unsettled limit of
+four. The Inbox checkpoint is 4. Use the same prerequisites as the
+[return test](#who-signs-block-13-after-an-l1-reorg).
+
+```sh
+python3 alignment/recovery_views.py "$TLA2TOOLS_JAR" --traces
+```
+
+Read the [model](alignment/RecoveryViewsTrace.tla) beside the
+[network fixture](alignment/recovery_views.rs). Choose whether A alone
+or both A and B initially lag, whether A sees 5 on the way to 6 and
+whether A restarts with a saved decision.
+Only the local [finalized tag](alignment/recovery_view_rpc.rs) is held
+back. Each reply comes from a numbered block already observed as final
+on the same Anvil chain. Read each checkpoint by its canonical L1 hash.
+
+Check the L1 clock before interpreting a wait. Anvil can give blocks
+mined together the same timestamp. The [app](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L494-L521)
+requires at least one second per height above the local finalized header.
+The [fixture](alignment/recovery_return.rs) sets a one-second interval
+and mines two successors before taking the first pin. It checks parent
+hashes and increasing timestamps back to that pin. On replacement it
+also checks the original block while it is still canonical.
+
+| Observation                 | Finalized checkpoint at A / B / C / D | Network tip | A's Comet store | A's app | A's latest / safe / finalized |
+| --------------------------- | ------------------------------------- | ----------: | --------------: | ------: | ----------------------------- |
+| Start                       | 4 / 4 / 4 / 4                         |           8 |               8 |       8 | 8 / 8 / 4                     |
+| A and B lag, if selected    | 4 / 4 / 5 / 5                         |           8 |               8 |       8 | 8 / 8 / 4                     |
+| Only A lags                 | 4 / 5 / 5 / 5                         |           9 |               9 |       8 | 8 / 8 / 4                     |
+| A still waits               | 4 / 6 / 6 / 6                         |          10 |               9 |       8 | 8 / 8 / 4                     |
+| Reopen A's app, if selected | 4 / 6 / 6 / 6                         |          10 |               9 |       8 | 8 / 8 / 4                     |
+| Replay on A, if selected    | 4 / 6 / 6 / 6                         |          10 |               9 |       8 | 8 / 8 / 4                     |
+| A reads 5, if selected      | 5 / 6 / 6 / 6                         |          10 |              10 |       9 | 9 / 9 / 5                     |
+| A reads 6                   | 6 / 6 / 6 / 6                         |          10 |              10 |      10 | 10 / 10 / 6                   |
+| B is offline                | 7 / off / 7 / 7                       |          11 |              11 |      11 | 11 / 11 / 7                   |
+| Confirm the new quorum      | 8 / off / 8 / 8                       |          12 |              12 |      12 | 12 / 12 / 8                   |
+
+Pause at the third row. Three separate checks explain the numbers.
+
+1. [Proposal processing](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/process.rs#L153-L175)
+   rejects an anchor that A cannot yet confirm. CometBFT can
+   [prevote nil](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1407-L1434)
+   and later [precommit a proposal it has](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1558-L1576)
+   after more than two thirds prevote for it. B, C and D suffice.
+2. CometBFT [stores its decision](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L1766-L1806)
+   before applying the block. Without a cached verdict, the app
+   [checks the anchor again](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L429-L463).
+   The fixture reads A's actual block store, waits for two more header
+   probes, then compares its durable files and Reth tags to the
+   corresponding window saved on C. A's app can stay one behind its
+   own Comet store and two behind the network.
+3. At tip 8, a finalized checkpoint of 5 allows the next block.
+   If A and B both still see 4, they are at their own limits.
+   The [observer](alignment/recovery_views.rs) sets `stalled` from
+   those heights and checks all four consensus processes are at 9.
+   Read their rounds after C and D see 5 and again before releasing B. The split must
+   occur strictly after the largest initial round and before the
+   smallest final round. C and D prevote for the same
+   [block ID](https://github.com/cometbft/cometbft/blob/v0.40.1/types/block.go#L1473-L1494),
+   including the part count and part set hash. A and B both sign nil.
+   A timeout fails the run. The
+   [WAL reader](alignment/testdata/view_votes.go) verifies local votes
+   only after stopping each node. A missing record cannot stand in for
+   a signed nil. A vote can enter the internal queue before the height
+   ends and reach the WAL after the end marker. The reader checks
+   the signature and the marker for the preceding height in both cases.
+
+The two extra rows split the restart into observable steps. Stop A's
+Comet process abruptly, stop its app and retain the execution client.
+The last WAL end marker is 9. Reopen only the app and ask for ABCI
+`Info`. The height and hash still identify block 8. In this row
+`phase = 1` and `info = 8`. All other rows have `info = 0`.
+
+Now start Comet. Its [handshaker](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L402-L451)
+sees app height 8, block store height 9 and consensus state height 8.
+The [log check](alignment/recovery_view_replay.rs) requires a replay
+using the real app. At `phase = 2` the handshake is still waiting
+after repeated L1 reads. The WAL prefix and signing state must remain
+intact. The two restart rows use the WAL end height in the store
+column while Comet RPC is unavailable. After release the handshake
+must finish with the hash of block 9, even if A sees 6 immediately.
+Ordinary live observations use `phase = 0`.
+
+The [driver](alignment/recovery_views.py) prints six values per
+decision. They give the round, block prevotes, nil prevotes, block
+precommits, the signers C saw at the tip and the signers the next
+block carried. Masks assign A, B, C and D bits 1, 2, 4 and 8. In one
+restart run, block 9 gave `(2, 14, 1, 15, 7, 15)`. A prevoted nil. C initially
+saw A, B and C precommit. Block 10 carried all four signatures.
+Other runs can have different rounds or signer sets.
+
+TLC checks the 20 columns from `laggers` through `info` at the
+boundaries above. `confirmed` and `voters` report C's decision at 10
+or 11 only once the successor confirms its round and block ID.
+The [commit comparison](alignment/recovery_view_votes.rs) checks
+both signer sets against the signed WAL records separately. The model
+abstracts away individual votes at 9 and the timing of message delivery.
+
+#### What if the first landing disappears while A is waiting?
+
+Keep A on checkpoint 4. C and D have seen checkpoint 5. Can a
+transaction landing checkpoint 6 change who decides block 9 before
+that transaction is final?
+
+```sh
+python3 alignment/recovery_branch.py "$TLA2TOOLS_JAR" --traces
+```
+
+First let B see checkpoint 5 too. B, C and D decide 9. A stores 9
+while its app is still at 8. Now repeat with B still at checkpoint 4.
+C and D alone cannot decide 9. There are enough decided blocks to
+prepare the same one-block batch ending at 6 in both runs.
+
+The [fixture](alignment/recovery_return.rs) numbers the first finalized
+L1 block zero. The latest block is two ahead. At offset 3 land
+checkpoint 6 in X. Either keep X or replace it with an empty sibling
+Y before finality and resubmit at offset 4. The table follows Y.
+Read each row from left to right. The last two columns compare the
+height on C in different runs of the same L1 schedule.
+
+| Latest / finalized L1 offset | Receipt at | Latest checkpoint | Finalized checkpoint | A waits | A and B wait |
+| ---------------------------- | ---------- | ----------------: | -------------------: | ------: | -----------: |
+| 2 / 0                        | None       |                 5 |                    5 |       9 |            8 |
+| 3 / 1, X                     | 3          |                 6 |                    5 |       9 |            8 |
+| 3 / 1, Y                     | None       |                 5 |                    5 |       9 |            8 |
+| 4 / 2                        | 4          |                 6 |                    5 |       9 |            8 |
+| 5 / 3                        | 4          |                 6 |                    5 |       9 |            8 |
+| 5 / 3, release B             | 4          |                 6 |                    5 |       9 |            9 |
+| 6 / 4                        | 4          |                 6 |                    6 |      10 |           10 |
+
+When A and B both wait, inspect the signed prevotes on the surviving
+branch at 3. A and B vote nil in a round where C and D vote for the
+same block. This window establishes a split on that branch. Other
+samples check heights without requiring a separate split at each one.
+Release B to the last finalized pin at checkpoint 5.
+This enables 9 even though the landing of 6 is still pending.
+With X the release occurs at 4 / 2 and 6 becomes final at 5 / 3.
+
+Once C reaches 10, either leave A online or repeat the restart above.
+In both cases let A read **the surviving block at L1 offset 3**.
+With X, A sees checkpoint 6 and catches up to 10. With Y, A sees
+checkpoint 5 and applies 9. It needs a second read at offset 4 to
+apply 10. Stop B and check the signatures of A, C and D for 11 in 12.
+
+Open [RecoveryBranchTrace](alignment/RecoveryBranchTrace.tla) at
+`BranchNext`. One TLC state contains the L1 chain and all four peers.
+The model reuses the L1 actions of
+[RecoveryReturnTrace](alignment/RecoveryReturnTrace.tla) with checkpoints
+8 and 9 mapped to 5 and 6. [RecoveryViewsTrace](alignment/RecoveryViewsTrace.tla)
+supplies the live peers. Follow `ReleaseB`, then `Ready`. The journal
+records a joint sample at each L1 boundary and a separate peer sample
+when B advances. At finality a single transition writes two rows.
+`BranchOrder` checks both, including the receipt in the first row.
+`BranchProgress` assumes the scheduled actions eventually run.
+
+The [driver](alignment/recovery_branch.py) passes only the three
+choices to the client. In the other direction it preserves the peer
+step observed with each pair of Inbox reads. The [Rust observer](alignment/recovery_view_branch.rs)
+also verifies the eight storage words under both L1 state roots.
+The generation stays fixed. The record for 6 must disappear from
+latest on Y and remain absent from finalized until the retry settles.
+These checks use real headers and storage proofs locally. The TLA+
+journal records the resulting checkpoints, receipt and peer state.
+Finality never moves back.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the
@@ -3987,11 +4154,39 @@ stored candidate. Read the stake amounts here in token base units.
   raises the gas budget only for this isolated Forge suite because all
   10,887 calls share one test transaction. It measures no per-block gas.
 
+For mode 8 read the live balance and the last full store separately.
+At 3,721, 7,321 and 10,921 the model checks the balance against
+1,800,000,000, 1,620,000,000 and 1,458,000,000 independently of the
+recurrence that computes the charge. At 10,921 the live seat is
+vacant but the store from 10,880 still records 1,620,000,000.
+The [rule checks](alignment/sensitivity.py) also try ignoring the
+misses, keeping the released balance in the next store and releasing
+one block late. All three changes must fail `Accounting`.
+
 The model supplies only interval ends, bits and deposits. It checks that
 each interval has a constant bit and no deposit before its endpoint.
 The reverse run schedules the calls in Solidity. TLC compares 79 samples
 and rejects 112 histories with an altered field or a missing or repeated
 sample at a boundary. Check the deployment separately for its configured limits.
+
+#### What still runs when staking is paused?
+
+The [revision comparison](COVERAGE.md#which-rules-changed-since-the-pin)
+tracks the change to MODEL-1-3. At `02cb586939` it explicitly includes
+`EtnaStaking`. Run the [bond](alignment/bond.py) and
+[withdrawal](alignment/withdrawal.py) comparisons as usual. For each
+direction Forge repeats the same inputs with the proxy owner calling
+`pause()` before registration. Each observation reads `staking.paused()`
+from the proxy. The driver checks that flag against the requested run
+and compares every other field in order, including failed calls.
+Both runs must produce the same histories. Count each schedule once.
+
+In the withdrawal fixture, the controller already owns the proxy.
+The fixture uses that address for the initial pause without spending a
+message ID. The L2 Bridge and SignalService start unpaused, as required
+for governance delivery under RECOV-8-25 at `02cb586939`.
+The fixture assumes L1 authorization and signal verification. The
+[L1 comparison](alignment/lander_reorg.py) pauses different proxies.
 
 #### Compete for a released seat
 
@@ -4181,6 +4376,43 @@ and token balances. The fixture uses exactly divisible stakes,
 nonzero ordered execution IDs and nonfinal retries. DAO batch and
 voting power assessments under STAKE-4.1-40a and a recovery that
 discards the execution are outside this run.
+
+#### Which bond ID survives recovery?
+
+Run the [registration comparison](alignment/registration.py) with the
+same Forge dependencies.
+
+```sh
+python3 alignment/registration.py "$TLA2TOOLS_JAR" --traces
+```
+
+Four bonds already exist. Key 5 registers for ID 4 either at checkpoint
+100 or at 101. Assume the DAO has checked the key and ID at a landing
+covering that registration. At 102 the staking owner forfeits 10% or
+100% of bond 4. The [fixture](alignment/RegistrationTrace.t.sol)
+restores the snapshot at 100, including the token balances. This
+discards the payment, exit and forfeiture flag in all four histories.
+It discards the registration only if it occurred at 101.
+
+| Registration | First block of the new generation at 101                                                                                  | Key 6 registers later in that block |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| At 100       | ID 4 still belongs to key 5. The authorization succeeds exactly at its deadline and frees the seat.                       | ID 5                                |
+| At 101       | Assume the covering landing was voided and the authorization expired before the recovery timestamp. There is no delivery. | ID 4                                |
+
+These are raw IDs. The [model](alignment/RegistrationTrace.tla) uses
+ID plus one for a key lookup and for the holder of seat 4, reserving
+zero for absence. At the final step check the identity, flag, exit,
+principal, sink balance and escrow together. A new holder of ID 4
+starts with the full stake and a clear flag. The original holder in
+the retained case keeps the flag even after a full deduction.
+
+TLC supplies modes 1 and 4. Solidity schedules modes 2 and 3. Each
+direction checks 12 observations and the reverse comparison rejects
+204 changed histories. These runs use a local snapshot and direct
+owner calls. The landing rollback, DAO eligibility and waiting rule
+under RECOV-8-34, and delivery through the Bridge remain assumptions.
+An expired authorization is sufficient for the discarded case.
+The fixture does not establish when the DAO learns it can proceed.
 
 #### Recover just before, at or after a full store
 
