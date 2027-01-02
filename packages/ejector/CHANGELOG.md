@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.8.0](https://github.com/taikoxyz/taiko-mono/compare/ejector-v0.7.0...ejector-v0.8.0) (2027-01-02)
+
+
+### Features
+
+* **ejector,relayer,taiko-client,taiko-client-rs:** sign through op-signer over mTLS ([#22572](https://github.com/taikoxyz/taiko-mono/issues/22572)) ([d76560b](https://github.com/taikoxyz/taiko-mono/commit/d76560b71d4a097ef31b474f00c88f07fe0736f7))
+
+
+### Chores
+
+* **deps:** bump the cargo-security group across 2 directories with 2 updates ([#22309](https://github.com/taikoxyz/taiko-mono/issues/22309)) ([c913e71](https://github.com/taikoxyz/taiko-mono/commit/c913e715fa3b02de4f3657113eb604e9d8f48004))
+* **deps:** bump the cargo-security group across 2 directories with 8 updates ([#22140](https://github.com/taikoxyz/taiko-mono/issues/22140)) ([aad725d](https://github.com/taikoxyz/taiko-mono/commit/aad725d0ede3fbeaef9ba4295e9d227079b6eb15))
+* **deps:** update Rust crates in taiko-client-rs and ejector ([#22657](https://github.com/taikoxyz/taiko-mono/issues/22657)) ([b37ac70](https://github.com/taikoxyz/taiko-mono/commit/b37ac70235fff34831ef2c4d5a7269c0fc69fab7))
+* **protocol:** merge taiko-alethia-protocol-v3.0.0 (v3.1.0 + hardening) back to main ([f837160](https://github.com/taikoxyz/taiko-mono/commit/f83716070331945133adc283b765083501f21e4b))
+* **protocol:** record the v3.0.0 merge ancestry (take 2) ([9646f55](https://github.com/taikoxyz/taiko-mono/commit/9646f553cd89abe95fab9745c17a46273c4d4bd0))
+* **protocol:** record the v3.0.0 merge ancestry (take 2) ([bc35381](https://github.com/taikoxyz/taiko-mono/commit/bc35381393888f6c3dfe81d24eb6193255c0c49a))
+* **protocol:** record the v3.0.0 merge ancestry lost by squashing [#21922](https://github.com/taikoxyz/taiko-mono/issues/21922) ([#21930](https://github.com/taikoxyz/taiko-mono/issues/21930)) ([ca16fba](https://github.com/taikoxyz/taiko-mono/commit/ca16fba34ca276975b4c5179489c8eec3f25a0db))
+* **repo,protocol,taiko-client-rs:** replace agent instruction text with CI checks ([#22501](https://github.com/taikoxyz/taiko-mono/issues/22501)) ([2a2daa5](https://github.com/taikoxyz/taiko-mono/commit/2a2daa5ea29b33f66bc121b24dfc61065b9586d7))
+* **repo:** remove unused Go, npm and Rust dependencies ([#22614](https://github.com/taikoxyz/taiko-mono/issues/22614)) ([86b4da4](https://github.com/taikoxyz/taiko-mono/commit/86b4da4cf9223bf231c7716ce6948a3d29b202db))
+* **taiko-client-rs,ejector:** bump event-scanner to `v1.1.1` ([#21737](https://github.com/taikoxyz/taiko-mono/issues/21737)) ([729a43e](https://github.com/taikoxyz/taiko-mono/commit/729a43e0e0e22958c295bd7fbbb30cdde6b3ce06))
+
+
+### Documentation
+
+* **ejector:** add package README ([#21872](https://github.com/taikoxyz/taiko-mono/issues/21872)) ([f18da26](https://github.com/taikoxyz/taiko-mono/commit/f18da2619fdeb333b6dfa18ace962c2b2f3887ee))
+
+
+### Code Refactoring
+
+* **ejector:** remove router and wrapper dependencies ([#21962](https://github.com/taikoxyz/taiko-mono/issues/21962)) ([43847ec](https://github.com/taikoxyz/taiko-mono/commit/43847ecc60c7e17e382525ad8f6cb165e9a87770))
+
 ## [0.7.0](https://github.com/taikoxyz/taiko-mono/compare/ejector-v0.6.1...ejector-v0.7.0) (2026-05-06)
 
 
