@@ -182,7 +182,13 @@
 </script>
 
 <div class="Status f-items-center space-x-1">
-  {#if showManualClaimEntry}
+  {#if bridgeTxStatus === MessageStatus.DONE}
+    <StatusDot type="success" />
+    <span>{$t('transactions.status.claimed.name')}</span>
+  {:else if bridgeTxStatus === MessageStatus.RECALLED}
+    <StatusDot type="error" />
+    <span>{$t('transactions.status.released.name')}</span>
+  {:else if showManualClaimEntry}
     {#if textOnly}
       <StatusDot type="pending" />
       <span>{$t('transactions.status.processing.name')}</span>
@@ -217,9 +223,6 @@
         {$t('transactions.button.retry')}
       </button>
     {/if}
-  {:else if bridgeTxStatus === MessageStatus.DONE}
-    <StatusDot type="success" />
-    <span>{$t('transactions.status.claimed.name')}</span>
   {:else if bridgeTxStatus === MessageStatus.FAILED}
     {#if recallState === 'loading'}
       <Spinner />
@@ -235,9 +238,6 @@
         {$t('transactions.button.release')}
       </button>
     {/if}
-  {:else if bridgeTxStatus === MessageStatus.RECALLED}
-    <StatusDot type="error" />
-    <span>{$t('transactions.status.released.name')}</span>
   {:else}
     <!-- TODO: look into this possible state -->
     <StatusDot type="error" />
