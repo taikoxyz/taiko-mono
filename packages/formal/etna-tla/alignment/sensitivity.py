@@ -46,6 +46,7 @@ import recovery_store
 import recovery_engine
 import recovery_views
 import recovery_branch
+import recovery_weight
 import recovery_return
 import recovery_catchup
 import recovery_joint
@@ -150,6 +151,7 @@ def reference_baseline(histories):
 BASELINES = {
     "RecoveryViewsTrace": (recovery_views.Row, recovery_views.index),
     "RecoveryBranchTrace": (recovery_branch.Row, recovery_branch.index),
+    "RecoveryWeightTrace": (recovery_weight.Row, recovery_weight.index),
     "RecoveryReturnTrace": (recovery_return.Row, recovery_return.index),
     "RecoveryCatchupTrace": (recovery_catchup.Row, recovery_catchup.grid),
     "RecoveryJointTrace": (recovery_joint.Row, recovery_joint.index),
@@ -217,6 +219,20 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryWeightTrace": ("RecoveryWeight", "WeightOrder", (
+        ("accept exactly two thirds", "3 * Sum(v) > 2", "3 * Sum(v) >= 2"),
+        ("count keys instead of power", "3 * Sum(v) > 2 * Sum(Peers)",
+         r"(A \in v \/ B \in v) /\ 3 \in v /\ 4 \in v"),
+        ("miss the extra unit", "<<1,1,2,heavy>>", "<<1,1,2,2>>"),
+        ("vote at the unsettled limit", "view[i] + 4 > Tip", "view[i] + 4 >= Tip"),
+        ("apply beyond the pin", "app[i] < view[i]+4", "TRUE"),
+        ("wake B early", "L1!Latest = 4+replace", "L1!Latest = 3+replace"),
+        ("skip the sibling", r'replace = 1 /\ L1!First = 1', "FALSE"),
+        ("keep the old receipt", "L1!Receipt,", "IF L1!First = 2 THEN 3 ELSE L1!Receipt,"),
+        ("use latest as finalized", "Checkpoint == L1!Checkpoint", "Checkpoint == L1!Pending"),
+        ("infer both stores from app heights", "stored[A],stored[B]", "app[A],app[B]"),
+        ("use all voters for the earlier decision", "L1!Mask(decisions[1])", "15"),
+    )),
     "RecoveryBranchTrace": ("RecoveryBranch", "BranchOrder", (
         ("advance from latest", "L1!Checkpoint = 9", "L1!Pending = 9"),
         ("keep the first landing", "staged = 1 /\\ L1!Latest = 3", "FALSE"),
@@ -1264,6 +1280,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryWeightTrace": "WF_vars(Next)",
     "RecoveryViewsTrace": "WF_vars(Next)",
     "RecoveryBranchTrace": "WF_branchVars(BranchNext)",
     "RecoveryReturnTrace": "WF_vars(Next)",
@@ -1304,6 +1321,13 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryWeightTrace":
+        yield "withhold B's update", "released' = TRUE", "FALSE"
+        yield "stop deciding", r'Decide \/ Observe', r'FALSE \/ Observe'
+        yield "never replace X", "ELSE L1!Replace", "ELSE FALSE"
+        yield "stop the retry", "THEN L1!Mine", r"THEN L1!Mine /\ L1!First # 2"
+        yield "hold A's app", r"\/ Apply(i)", r"\/ (Apply(i) /\ i # A)"
+        yield "hold B's store", r"\/ Store(i)", r"\/ (Store(i) /\ i # B)"
     if module == "RecoveryBranchTrace":
         yield "never replace the landing", '-> L1!Replace', '-> FALSE'
         yield "never resubmit", '-> L1!Mine', r'-> L1!Mine /\ L1!First # 2'

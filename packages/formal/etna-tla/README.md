@@ -35,6 +35,13 @@ The latest Inbox goes from checkpoint 5 to 6, back to 5 and then to 6.
 The finalized Inbox stays at 5 until the retry settles. Letting just B
 see 5 is enough for B, C and D to decide block 9.
 
+**Can just two of the four decide block 9?**
+[Change one bond](TLA.md#can-the-same-two-validators-decide-without-b).
+With four of six units of voting power, C and D need B. With five of
+seven they can decide while both A and B still see checkpoint 4.
+All four peers are honest. A delay in reading L1 can leave too little
+power to make progress.
+
 **Does retrying a proof let the next block through?**
 In [one small example](TLA.md#what-releases-the-height-limit-after-a-proof-retry),
 the prover is busy, then a transaction reverts. The lander resends the

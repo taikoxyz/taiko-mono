@@ -33,6 +33,7 @@ impl ContractConsensus {
         first: &StandaloneReth,
         params: ChainParams,
         key_dirs: Vec<PathBuf>,
+        checkpoint: u64,
     ) -> Result<Self> {
         ensure!(key_dirs.len() == 4 && self.extra_el.len() == 3, "expected four ELs");
         ensure!(self.apps.iter().all(|a| !a.is_running()), "old apps still running");
@@ -40,7 +41,7 @@ impl ContractConsensus {
         let genesis = build_genesis(&RpcL1Source::new(l1), &params).await?;
         ensure!(
             genesis.chain_id != self.chain_id &&
-                genesis.initial_height == "2" &&
+                genesis.initial_height == (checkpoint + 1).to_string() &&
                 genesis.chain_id == abci::rules::chain_id_for(&params, 1)?,
             "unexpected recovery genesis"
         );

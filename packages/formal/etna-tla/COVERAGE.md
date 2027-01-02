@@ -36,8 +36,9 @@ Use the last column to decide what to run next. For example, the
 [live finality comparison](#when-live-validators-see-different-finalized-checkpoints)
 crosses the consensus, app and execution boundaries with an older
 finalized view. The [replacement comparison](TLA.md#what-if-the-first-landing-disappears-while-a-is-waiting)
-also replaces a landing before finality. Neither comparison varies
-voting power or changes a finalized L1 block.
+also replaces a landing before finality. The [candidate comparison](#when-two-validators-have-enough-power)
+repeats that L1 schedule on each side of the quorum threshold.
+All three keep the finalized L1 prefix fixed.
 
 For forfeiture, the model checks which call takes effect when the retry
 and withdrawal share the maturity block. The comparison follows the
@@ -105,7 +106,7 @@ under a future ruleset.
 | SPEC and behavior                                   | Model | Code | Example evidence                                                                                                                             | Next gap                                                       |
 | --------------------------------------------------- | ----: | ---: | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [Late prevotes](alignment/recovery_rounds.py) and [successor commits](alignment/recovery_confirm.py)                                         | Replay the second round change through the full reactor        |
-| §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization](alignment/anchor_rpc.py), [live validators](alignment/recovery_views.py) and [replacement](alignment/recovery_branch.py) | Repeat the L1 replacement with unequal voting power            |
+| §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization](alignment/anchor_rpc.py), [live validators](alignment/recovery_views.py) and [vote weight](alignment/recovery_weight.py) | Change the committee during the L1 replacement                 |
 | §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Delayed validator return](alignment/handover_delay.py) and [late votes](alignment/delivery.py)                                              | Change power during a multi-round handover                     |
 | §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)                              | Repeat with delivery delays across successive full stores      |
 | §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py), [delivery](alignment/withdrawal.py) and [state restoration](alignment/registration.py)            | Check L1 authorization and Bridge replay across recovery       |
@@ -940,6 +941,28 @@ The comparison replaces at most one unfinalized block and resubmits
 the same batch. It keeps voting power, generation and the finalized
 prefix fixed.
 
+### When two validators have enough power
+
+The [walkthrough](TLA.md#can-the-same-two-validators-decide-without-b)
+compares four and five units of ready power. To reproduce it, run
+`python3 alignment/recovery_weight.py "$TLA2TOOLS_JAR" --traces`.
+Repeat with `--revision b37ac70235fff34831ef2c4d5a7269c0fc69fab7`.
+Each direction uses four fresh networks and 24 observations. The reverse
+comparison rejects 456 histories with one missing row or altered output.
+Both directions use the same two stake distributions and both L1 branches.
+A and B exchange physical nodes between directions.
+
+The [model](alignment/RecoveryWeightTrace.tla) starts with the candidate
+already active. The [setup](alignment/recovery_weight_setup.rs) separately
+checks registration, recovery at 3, the first full store and the two-block
+delay before activation. [The observer](alignment/recovery_weight.rs)
+reads the actual powers at 9 and records the app and block store heights
+on each delayed peer. The [vote check](alignment/recovery_views.py)
+requires strictly more than two thirds of the power in both the initial
+commit and the successor. The signed prevotes show whether B was needed.
+The comparison holds the set fixed across each replacement and does
+not cover a power change in the middle of a round.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -1054,8 +1077,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 64 exports exercise 2,715 history deletions, 27,264 row deletions and
-18,024 renumbered deletions. These checks reuse the same TLC output.
+The 65 exports exercise 2,719 history deletions, 27,288 row deletions and
+18,044 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -1102,6 +1125,7 @@ or a different violation fails the check.
 | RecoveryReturnTrace   |      22 | Retain the receipt from the replaced block   | `ReturnOrder`       |
 | RecoveryViewsTrace    |      23 | Execute the saved decision before release    | `ViewsOrder`        |
 | RecoveryBranchTrace   |      10 | Omit the receipt at finality                 | `BranchOrder`       |
+| RecoveryWeightTrace   |      11 | Accept exactly two thirds                    | `WeightOrder`       |
 | RecoveryStoreTrace    |      44 | Reuse a saved response before the app save   | `StoreOrder`        |
 | PeerHeadTrace         |       7 | Publish the checkpoint before head selection | `HeadOrder`         |
 | PeerPoolTrace         |       8 | Remove only the mined hash                   | `PeerImportOrder`   |
@@ -1129,14 +1153,14 @@ or a different violation fails the check.
 | LiveSwitchTrace       |       8 | Trust the landing before finality            | `HandoffOrder`      |
 | UnzenStartTrace       |       5 | Trust the first attempted slot read          | `SwitchOrder`       |
 
-These 783 changes exercise 62 projections. The 64 baseline runs include
+These 794 changes exercise 63 projections. The 65 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 224 additional progress checks. Thirty-seven remove weak fairness
-across 35 trace modules, including both replay policies. The other 187 keep
+There are 231 additional progress checks. Thirty-eight remove weak fairness
+across 36 trace modules, including both replay policies. The other 193 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -1204,6 +1228,8 @@ reopening and launching A, release of either validator, replay and
 the final app commit.
 Six combined probes withhold replacement, resubmission, finality,
 the release of B, the validators' next step or A's intermediate pin.
+Six candidate probes prevent a decision, B's release, replacement,
+resubmission, A's application or the write to B's block store.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

@@ -3155,6 +3155,64 @@ These checks use real headers and storage proofs locally. The TLA+
 journal records the resulting checkpoints, receipt and peer state.
 Finality never moves back.
 
+#### Can the same two validators decide without B?
+
+Repeat [the replacement](#what-if-the-first-landing-disappears-while-a-is-waiting)
+with two different staking snapshots. Hold A and B at checkpoint 4.
+C and D see checkpoint 5. At the unsettled limit of four, only C and D
+can prevote for a proposal that advances the anchor to 5.
+
+```sh
+python3 alignment/recovery_weight.py "$TLA2TOOLS_JAR" --traces
+```
+
+| Power of A, B, C, D | Ready power | Before B reads 5 | Prevotes for the decision at 9 | After B reads 5 |
+| ------------------- | ----------: | ---------------- | ------------------------------ | --------------- |
+| 1, 1, 2, 2          |         4/6 | Tip 8            | B, C, D                        | Tip 9           |
+| 1, 1, 2, 3          |         5/7 | Tip 9            | C, D                           | Tip 9           |
+
+The first line is exactly two thirds. In a round on the surviving
+branch, A and B prevote nil while C and D prevote the same block.
+Only after B advances can the network decide 9. In the second line,
+both delayed peers can store 9 while their apps and execution clients
+are still at 8. A precommit may come from a validator that prevoted
+nil. The table reports prevotes in the deciding round, not signatures
+counted at the next height.
+
+A and B are honest validators with delayed reads. The first run delays
+exactly a third of the power. It measures the decision threshold and
+keeps the assumption of strictly less than a third faulty power.
+
+**Where do the powers come from?** The
+[fixture](alignment/recovery_weight_setup.rs) approves tokens and
+registers four bonds on L2 through block 3. One unit in the table is
+the voting power of a minimum stake. The fixture checks the conversion
+for all three amounts. It sets the minimum total to the sum of all four
+stakes and recovers at checkpoint 3. The first two blocks after recovery,
+4 and 5, still have equal fallback power. The full store at 4 determines
+the candidate set for 6. Check the raw snapshot on all four execution
+clients against the actual registration seats. Compare the signing sets
+and commits around activation, including the case where the same keys
+now have different power.
+
+**What does TLC decide?** In [RecoveryWeightTrace](alignment/RecoveryWeightTrace.tla)
+follow `Poll`, `Decide`, `Store` and `Apply`. They can interleave. The model
+starts after committee activation and the landing of 5. It reuses the
+one-block replacement and retry from [RecoveryReturnTrace](alignment/RecoveryReturnTrace.tla).
+`WeightOrder` checks when each checkpoint can become final using the slot
+number, independently of the Inbox read. `WeightProgress` assumes the
+scheduled reads and L1 steps eventually run. B advances to 5 just before
+6 becomes final. Both delayed readers then see 6 and reach 10.
+
+[Compare](alignment/recovery_weight.py) the samples with the
+[four peers](alignment/recovery_weight.rs) and their signed WAL votes.
+The implementation also stops B after 10 and checks the commits through
+11 against their successors. The archive uses a two-second G0 commit
+interval to allow the registrations. G1 keeps its original interval.
+The weights stay fixed during the L1 replacement. These cases model
+delayed reads by honest validators. They assume no faulty voting power
+and make no claim about the time to reach a decision.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

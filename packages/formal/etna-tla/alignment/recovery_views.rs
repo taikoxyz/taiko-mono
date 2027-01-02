@@ -22,6 +22,15 @@ const POLL: Duration = Duration::from_millis(150);
 // Read the real Inbox at the canonical block behind a local finalized tag.
 // Validate both sides of the named checkpoint against actual Comet blocks.
 async fn checkpoint(f: &ContractFixture, nodes: &ContractConsensus, pin: Pin) -> Result<u64> {
+    checkpoint_as(f, nodes, pin, &f.fallback_keys.validator_set()).await
+}
+
+async fn checkpoint_as(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    pin: Pin,
+    expected: &[(abci::key::ConsensusKey, u64)],
+) -> Result<u64> {
     let p = &f.anvil.provider;
     let header = p.get_block_by_number(pin.0.into()).await?.context("canonical L1")?.header;
     ensure!(
@@ -37,7 +46,7 @@ async fn checkpoint(f: &ContractFixture, nodes: &ContractConsensus, pin: Pin) ->
         record.generation == 1 &&
             record.elHash == c.blockHash &&
             c.blockHash == nodes.cmt.envelope(h).await?.block.header.hash_slow() &&
-            record.cometHash == bootstrap::confirmed(f, nodes, 0, h).await?.0,
+            record.cometHash == bootstrap::confirmed_as(f, nodes, 0, h, expected).await?.0,
         "checkpoint {h}"
     );
     Ok(h)
@@ -55,6 +64,16 @@ async fn advance(
     end: u64,
     away: Option<usize>,
 ) -> Result<Pin> {
+    advance_as(f, nodes, end, away, &f.fallback_keys.validator_set()).await
+}
+
+async fn advance_as(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    end: u64,
+    away: Option<usize>,
+    expected: &[(abci::key::ConsensusKey, u64)],
+) -> Result<Pin> {
     let p = &f.anvil.provider;
     let batch = bootstrap::prepare(f, nodes, end, away).await?;
     let receipt = land(p, &batch).await?;
@@ -64,7 +83,7 @@ async fn advance(
         receipt.status() &&
             receipt.block_number == Some(pin.0) &&
             receipt.block_hash == Some(pin.1) &&
-            checkpoint(f, nodes, pin).await? == end,
+            checkpoint_as(f, nodes, pin, expected).await? == end,
         "landing {end} not at finalized tag"
     );
     Ok(pin)
@@ -489,7 +508,7 @@ async fn run(laggers: u64, staged: u64, interrupt: u64, a: usize, path: Landing)
             view,
             windows: BTreeMap::new(),
             rows: Vec::new(),
-            ballots: votes::Ballots::default(),
+            ballots: votes::Ballots::new(None),
         };
         trial.follow(f, g, base, path).await?;
         returned::check_span(f, base).await?;

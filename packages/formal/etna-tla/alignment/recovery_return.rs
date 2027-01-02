@@ -218,6 +218,15 @@ impl Branch {
         f: &ContractFixture,
         nodes: &ContractConsensus,
     ) -> Result<Slot> {
+        self.read_as(f, nodes, |_| f.fallback_keys.validator_set()).await
+    }
+
+    pub(super) async fn read_as(
+        &mut self,
+        f: &ContractFixture,
+        nodes: &ContractConsensus,
+        members: impl Fn(u64) -> Vec<(abci::key::ConsensusKey, u64)>,
+    ) -> Result<Slot> {
         let p = &f.anvil.provider;
         let [latest, finalized, first, receipt] = self.chain(f).await?;
         let pending = RpcLandingSource::new(p.clone(), f.params.clone()).snapshot().await?;
@@ -234,7 +243,15 @@ impl Branch {
                         .header
                         .hash_slow() &&
                 pending.checkpoint_comet_hash ==
-                    bootstrap::confirmed(f, nodes, 0, pending.checkpoint_height).await?.0,
+                    bootstrap::confirmed_as(
+                        f,
+                        nodes,
+                        0,
+                        pending.checkpoint_height,
+                        &members(pending.checkpoint_height)
+                    )
+                    .await?
+                    .0,
             "latest landing"
         );
         let hash = self.chain[finalized as usize];
@@ -247,7 +264,10 @@ impl Branch {
             record.generation == 1 &&
                 c.blockHash == record.elHash &&
                 c.blockHash == nodes.cmt.envelope(checkpoint).await?.block.header.hash_slow() &&
-                record.cometHash == bootstrap::confirmed(f, nodes, 0, checkpoint).await?.0,
+                record.cometHash ==
+                    bootstrap::confirmed_as(f, nodes, 0, checkpoint, &members(checkpoint))
+                        .await?
+                        .0,
             "finalized landing"
         );
         Ok(Slot {

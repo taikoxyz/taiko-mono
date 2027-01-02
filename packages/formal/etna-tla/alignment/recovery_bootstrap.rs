@@ -7,7 +7,7 @@ use crate::{
         contracts::{IEtnaInbox, land, transact},
     },
 };
-use abci::{Store, l1::verify_anchor_witness, rules};
+use abci::{Store, key::ConsensusKey, l1::verify_anchor_witness, rules};
 use alloy::sol_types::SolCall;
 use alloy_eips::{BlockId, BlockNumberOrTag};
 use alloy_primitives::{B256, U256};
@@ -140,7 +140,7 @@ pub(super) async fn advance_except(
 
 // Pin the nonce and deadline to the same L1 block. Check that the recovery
 // transaction remains canonical once it falls under the finalized tag.
-async fn activate(f: &ContractFixture, common: B256, comet: B256) -> Result<u64> {
+async fn activate_at(f: &ContractFixture, c: u64, common: B256, comet: B256) -> Result<u64> {
     let p = &f.anvil.provider;
     let inbox = IEtnaInbox::new(f.inbox, p);
     let latest = p.get_block_by_number(BlockNumberOrTag::Latest).await?.context("L1 head")?.header;
@@ -148,7 +148,7 @@ async fn activate(f: &ContractFixture, common: B256, comet: B256) -> Result<u64>
     let nonce = inbox.recoveryNonce().block(before).call().await?;
     ensure!(inbox.recoveryGeneration().block(before).call().await? == 0, "expected G0");
     let call = IEtnaInbox::recoverCall {
-        _expectedC: U256::from(1),
+        _expectedC: U256::from(c),
         _expectedRecoveryNonce: nonce,
         _validUntil: U256::from(latest.timestamp + 3600),
         _rules: Default::default(),
@@ -163,14 +163,14 @@ async fn activate(f: &ContractFixture, common: B256, comet: B256) -> Result<u64>
     )
     .await?;
     let at = BlockId::hash_canonical(receipt.block_hash.context("recovery hash")?);
-    let retained = inbox.landings(U256::from(1)).block(at).call().await?;
+    let retained = inbox.landings(U256::from(c)).block(at).call().await?;
     ensure!(
         inbox.recoveryGeneration().block(at).call().await? == 1 &&
             inbox.recoveryNonce().block(at).call().await? == nonce + U256::from(1) &&
             retained.generation == 0 &&
             retained.elHash == common &&
             retained.cometHash == comet &&
-            f.checkpoint().await? == (1, common),
+            f.checkpoint().await? == (c, common),
         "recovery readback"
     );
     Ok(r)
@@ -183,9 +183,19 @@ pub(super) async fn confirmed(
     peer: usize,
     h: u64,
 ) -> Result<(B256, u8)> {
+    confirmed_as(f, nodes, peer, h, &f.fallback_keys.validator_set()).await
+}
+
+pub(crate) async fn confirmed_as(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    peer: usize,
+    h: u64,
+    expected: &[(ConsensusKey, u64)],
+) -> Result<(B256, u8)> {
     let cmt = &nodes.peers[peer];
     let signing = cmt.signing_set(h).await?;
-    ensure!(signing == f.fallback_keys.validator_set(), "unexpected signing set at {h}");
+    ensure!(signing == expected, "unexpected signing set at {h}");
     let voters = commit::check_commit(h, &signing, cmt.commit_signers(h).await?)?;
     let mut mask = 0u8;
     for (i, key) in f.keys.iter().enumerate() {
@@ -210,38 +220,42 @@ pub(super) async fn confirmed(
     Ok((id, mask))
 }
 
-// Compare every canonical EL with the corresponding durable app files and
-// Comet envelopes. G1 begins at H2, but still executes on G0's retained H1.
+// Check the full EL chain and compare the retained window with each app
+// and Comet. G1 starts at c + 1, on the last block retained from G0.
 async fn history(
     f: &ContractFixture,
     nodes: &ContractConsensus,
+    c: u64,
     start_l1: u64,
 ) -> Result<[B256; 5]> {
     let generation = u64::from(start_l1 != 0);
     ensure!(nodes.chain_id == rules::chain_id_for(&f.params, generation)?, "generation domain");
-    let first = generation + 1;
+    let first = c + generation;
     let mut hashes = [B256::ZERO; 5];
     for (i, peer) in nodes.peers.iter().enumerate() {
         let el = &nodes.formal_el(&f.l2, i).provider;
         let store = Store::new(nodes.comet_home(i).with_file_name(format!("app-{i}")));
         let mut parent = f.parent_header.hash_slow();
         let mut anchor = None;
-        for h in 1..=5u64 {
+        for h in 1..=c + 4 {
             let header = el.get_block_by_number(h.into()).await?.context("canonical EL")?.header;
             let hash = header.hash;
             let extra = rules::decode_extra_data(&header.extra_data)?;
             ensure!(
                 header.inner.hash_slow() == hash &&
                     header.parent_hash == parent &&
-                    extra.generation == if h == 1 { 0 } else { generation },
+                    extra.generation == if h <= c { 0 } else { generation },
                 "peer {i} EL block {h}"
             );
-            let expected = &mut hashes[(h - 1) as usize];
+            parent = hash;
+            if h < c {
+                continue;
+            }
+            let expected = &mut hashes[(h - c) as usize];
             if i == 0 {
                 *expected = hash;
             }
             ensure!(hash == *expected, "peer {i} diverged at {h}");
-            parent = hash;
             if h < first {
                 continue;
             }
@@ -258,7 +272,7 @@ async fn history(
             if generation == 1 {
                 let recovery = disk.recovery.as_ref().context("missing recovery record")?;
                 ensure!(
-                    recovery.height == 1 &&
+                    recovery.height == c &&
                         recovery.l1_number == start_l1 &&
                         recovery.el_hash == hashes[0] &&
                         recovery.fallback_keys_hash == f.fallback_keys.hash(),
@@ -274,7 +288,7 @@ async fn history(
                         extra.anchor == a.number &&
                         header.parent_beacon_block_root == Some(a.state_root) &&
                         a.inbox.recovery_generation == 1 &&
-                        a.inbox.last_checkpoint_height == 1 &&
+                        a.inbox.last_checkpoint_height == c &&
                         a.inbox.last_checkpoint_hash == hashes[0],
                     "G1 anchor at {h}"
                 );
@@ -286,25 +300,33 @@ async fn history(
 
 pub(super) async fn recover(f: &ContractFixture) -> Result<Generations> {
     ensure!(f.keys.len() == 4 && f.params.unsettled_limit == 4, "expected four validators and U=4");
-    let mut old = f.start_consensus().await?;
+    let old = f.start_consensus().await?;
     advance(f, &old, 1).await?;
-    let prefix = old.cmt.envelope(1).await?.block;
-    let (old_commit, _) = confirmed(f, &old, 0, 1).await?;
-    let [common, old_suffix @ ..] = history(f, &old, 0).await?;
+    recover_at(f, old, 1).await
+}
+
+pub(crate) async fn recover_at(
+    f: &ContractFixture,
+    mut old: ContractConsensus,
+    c: u64,
+) -> Result<Generations> {
+    let prefix = old.cmt.envelope(c).await?.block;
+    let (old_commit, _) = confirmed(f, &old, 0, c).await?;
+    let [common, old_suffix @ ..] = history(f, &old, c, 0).await?;
     for i in 0..4 {
         old.stop_node(i).await;
     }
     let saved =
         (0..4).map(|i| fs::read(old.signing_state_path(i))).collect::<std::io::Result<Vec<_>>>()?;
-    let start_l1 = activate(f, common, old_commit).await?;
+    let start_l1 = activate_at(f, c, common, old_commit).await?;
     let dirs = (0..4).map(|i| f.key_storage.path().join(i.to_string())).collect();
-    let current = old.formal_next(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs).await?;
-    depth(f, &current, 5).await?;
-    confirmed(f, &current, 0, 2).await?;
-    let [retained, suffix @ ..] = history(f, &current, start_l1).await?;
+    let current = old.formal_next(f.anvil.http.clone(), &f.l2, f.params.clone(), dirs, c).await?;
+    depth(f, &current, c + 4).await?;
+    confirmed(f, &current, 0, c + 1).await?;
+    let [retained, suffix @ ..] = history(f, &current, c, start_l1).await?;
     ensure!(
         retained == common && suffix.iter().zip(old_suffix).all(|(a, b)| *a != b),
-        "recovery did not replace exactly H2..5"
+        "recovery did not replace exactly the suffix above {c}"
     );
     for (i, bytes) in saved.iter().enumerate() {
         ensure!(

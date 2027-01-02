@@ -2,10 +2,10 @@
 //! with the next block's LastCommit and all four stopped validators' WALs.
 use super::*;
 
-#[derive(Default)]
 pub(super) struct Ballots {
     pub wait: Option<[[u64; 4]; 2]>,
     decisions: BTreeMap<u64, Decision>,
+    candidate: Option<Vec<(abci::key::ConsensusKey, u64)>>,
 }
 
 struct Decision {
@@ -17,6 +17,14 @@ struct Decision {
 }
 
 impl Ballots {
+    pub fn new(candidate: Option<Vec<(abci::key::ConsensusKey, u64)>>) -> Self {
+        Self { wait: None, decisions: BTreeMap::new(), candidate }
+    }
+
+    fn signing(&self, f: &ContractFixture) -> Vec<(abci::key::ConsensusKey, u64)> {
+        self.candidate.clone().unwrap_or_else(|| f.fallback_keys.validator_set())
+    }
+
     pub async fn record(
         &mut self,
         f: &ContractFixture,
@@ -42,10 +50,10 @@ impl Ballots {
         let round = c["round"].as_u64().context("commit round")?;
         let keys = n.cmt.signing_set(h).await?;
         ensure!(
-            keys == f.fallback_keys.validator_set() &&
-                keys.len() == 4 &&
-                keys.iter().all(|k| k.1 == keys[0].1),
-            "G1 equal power"
+            keys.len() == 4 &&
+                keys == self.signing(f) &&
+                (self.candidate.is_some() || keys.iter().all(|k| k.1 == 1)),
+            "G1 signing power"
         );
         let signers = commit::check_commit(h, &keys, n.cmt.commit_signers(h).await?)?;
         let roster = n.cmt.call("validators", &query).await?;
@@ -81,9 +89,10 @@ impl Ballots {
         a: usize,
         h: u64,
     ) -> Result<u64> {
+        let expected = self.signing(f);
         let decision = self.decisions.get_mut(&h).context("no earlier decision")?;
         if decision.carried.is_none() {
-            let (id, votes) = bootstrap::confirmed(f, n, 0, h).await?;
+            let (id, votes) = bootstrap::confirmed_as(f, n, 0, h, &expected).await?;
             let signed = n.cmt.call("commit", &[("height", h.to_string())]).await?;
             let c = &signed["signed_header"]["commit"];
             ensure!(
@@ -92,7 +101,7 @@ impl Ballots {
             );
             if h >= 10 {
                 ensure!(
-                    bootstrap::confirmed(f, n, a, h).await? == (id, votes),
+                    bootstrap::confirmed_as(f, n, a, h, &expected).await? == (id, votes),
                     "A's canonical commit"
                 );
             }

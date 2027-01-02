@@ -91,8 +91,17 @@ def block_id(value):
     return digest, total, root
 
 
-def ballots(output, actor, laggers):
+def ballots(output, actor, laggers, *, heavy=None):
     """Match each version of a commit to local WAL votes, in A/B/C/D order."""
+    # A and B each have one unit in both candidate sets. C and D have
+    # four of six (exactly two thirds) or five of seven between them.
+    if heavy is not None and (type(heavy) is not int or heavy not in (2, 3) or laggers != 2):
+        raise SystemExit("Expected a candidate schedule with both readers delayed")
+    power = (1, 1, 1, 1) if heavy is None else (1, 1, 2, heavy)
+
+    def quorum(bits):
+        return 3 * sum(w for i, w in enumerate(power) if bits & (1 << i)) > 2 * sum(power)
+
     lines = [s.removeprefix("ETNA-BALLOTS ") for s in output.splitlines()
              if s.startswith("ETNA-BALLOTS ")]
     try:
@@ -116,7 +125,7 @@ def ballots(output, actor, laggers):
         def mask(h, r, kind, block):
             return sum(1 << i for i in range(4) if signed.get((h, r, kind, i)) == block)
 
-        if laggers == 2:
+        if laggers == 2 and heavy != 3:
             before, after = wait
             if (len(before) != 4 or len(after) != 4 or
                     any(type(r) is not int or r < 0 for r in (*before, *after))):
@@ -140,13 +149,17 @@ def ballots(output, actor, laggers):
             nil = mask(h, r, "prevote", ())
             signed_block = mask(h, r, "precommit", block)
             if (type(h) is not int or type(r) is not int or not block or
-                    any(type(m) is not int or not 0 < m < 16 or m.bit_count() < 3 or
+                    any(type(m) is not int or not 0 < m < 16 or not quorum(m) or
                         m & ~signed_block for m in (seen, carried))):
                 raise ValueError(f"commit without matching WAL quorum at {h}")
             # A can join the round at 10 after C has already saved its commit.
-            if h == 9 and yes != 14 or h == 10 and (yes & 14 != 14 or seen != 14) or (
-                    h == 11 and (yes, seen, carried) != (13, 13, 13)):
-                raise ValueError(f"unexpected G1 votes at {h}, masks {yes}, {seen}, {carried}")
+            if heavy is None:
+                if h == 9 and yes != 14 or h == 10 and (yes & 14 != 14 or seen != 14) or (
+                        h == 11 and (yes, seen, carried) != (13, 13, 13)):
+                    raise ValueError(f"unexpected G1 votes at {h}, masks {yes}, {seen}, {carried}")
+            elif (not quorum(yes) or h == 9 and yes != (12 if heavy == 3 else 14) or
+                  h == 11 and (yes | signed_block) & 2):
+                raise ValueError(f"unexpected candidate votes at {h}, masks {yes}, {seen}, {carried}")
             observed[h] = r, yes, nil, signed_block, seen, carried
         if late:
             print(f"Votes recorded after the same height's end marker {late}", flush=True)
