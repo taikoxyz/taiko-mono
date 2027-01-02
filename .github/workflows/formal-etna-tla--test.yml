@@ -1,0 +1,57 @@
+name: Etna TLA+ checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "packages/formal/etna-tla/**"
+      - ".github/workflows/formal-etna-tla--test.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/formal/etna-tla/**"
+      - ".github/workflows/formal-etna-tla--test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: etna-tla-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Python tests, SANY and two TLC scenarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/formal/etna-tla
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the comparison runners
+        run: python3 -B -m unittest discover -s alignment -p 'test_*.py'
+
+      - name: Select Java 17 and verify the TLC 2.19 download
+        run: |
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          jar="$RUNNER_TEMP/tla2tools.jar"
+          curl --fail --silent --show-error --location --retry 2 --max-time 60 \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$jar"
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $jar" | sha256sum --check -
+          echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
+
+      - name: Check every alignment module with SANY
+        run: python3 check.py "$TLA2TOOLS_JAR" --modules-only
+
+      - name: Require every comparison schedule in the rule checks
+        run: python3 -B alignment/sensitivity.py "$TLA2TOOLS_JAR" --exports-only
+
+      - name: Check record reads and committee selection with TLC
+        run: |
+          python3 check.py "$TLA2TOOLS_JAR" --scenario Checkpoint
+          python3 check.py "$TLA2TOOLS_JAR" --scenario StakeSwitch
