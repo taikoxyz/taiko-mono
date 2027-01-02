@@ -36,8 +36,8 @@ describe('createTransports', () => {
   });
 
   it("gives each chain its own resolved URL, never undefined or another chain's URL", () => {
-    // Regression test for the misrouting bug: viem 2.9.31 keys its batch scheduler on the URL
-    // *argument* passed to http() (not the resolved URL) and caches schedulers in a module-level
+    // Regression test for the misrouting bug: viem 2.9.31 keyed its batch scheduler on the URL
+    // *argument* passed to http() (not the resolved URL) and cached schedulers in a module-level
     // map. Passing `undefined` for every chain gave them all the same scheduler id ("undefined"),
     // so concurrent reads on different chains were merged into one batch and flushed through
     // whichever chain's RPC client triggered it first -- misrouting reads to the wrong chain's
@@ -51,9 +51,6 @@ describe('createTransports', () => {
   });
 
   it('refuses to build a transport for a chain with no RPC URL', () => {
-    // An empty `http` array would resolve to undefined and hand the shared-scheduler trap back,
-    // silently - reads would still resolve, against the wrong chain's endpoint. Failing here is
-    // the signal misrouting never gives you.
     expect(() =>
       createTransports([{ id: 1, rpcUrls: { default: { http: [] } } }] as unknown as readonly Chain[]),
     ).toThrow(/no RPC URL/);

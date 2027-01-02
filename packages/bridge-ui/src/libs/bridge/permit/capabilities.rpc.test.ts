@@ -10,7 +10,7 @@ import { vi } from 'vitest';
 import { ALICE } from '$mocks';
 
 /** What eth_call answers, by the selector it was called with: a result, or a JSON-RPC error to throw */
-type Answer = { result: Hex } | { error: { code: number; message: string; data?: Hex } };
+type Answer = { result: Hex } | { error: { code: number; message: string; data?: string } };
 let answers: Record<string, Answer> = {};
 
 const client = createPublicClient({
@@ -64,6 +64,9 @@ const transportFailures: Record<string, Answer> = {
   "a gateway's internal error": { error: { code: -32603, message: 'Internal error' } },
   "a gateway's internal JSON-RPC error": { error: { code: -32603, message: 'Internal JSON-RPC error.' } },
   'an upstream timeout relayed as an internal error': { error: { code: -32603, message: 'upstream request timeout' } },
+  'an internal error that explains itself in the data field': {
+    error: { code: -32603, message: 'Internal error', data: 'upstream timeout' },
+  },
   'a node without the block': { error: { code: -32000, message: 'header not found' } },
   'a rate limit': { error: { code: -32005, message: 'rate limited' } },
 };

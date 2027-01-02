@@ -49,6 +49,7 @@ const mockBalanceForBLL = {
 
 const mockConfig = {
   chains: [],
+  connectors: [],
 };
 
 describe('fetchBalance', () => {

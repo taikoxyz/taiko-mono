@@ -1,6 +1,6 @@
 import { injected, walletConnect } from '@wagmi/connectors';
 import { createConfig, getPublicClient, http, reconnect } from '@wagmi/core';
-import type { Chain } from 'viem';
+import { type Chain, withTimeout } from 'viem';
 
 import { PUBLIC_WALLETCONNECT_PROJECT_ID } from '$env/static/public';
 import { chains } from '$libs/chain';
@@ -21,16 +21,8 @@ export function createTransports(chains: readonly Chain[]) {
   const transports = chains.reduce(
     (acc, chain) => {
       const { id } = chain;
-      // Pass the resolved URL, never undefined: viem 2.9.31 keys its batch scheduler on the URL
-      // *argument* and caches schedulers in a module-level map, so http(undefined, ...) would give
-      // every chain the same scheduler and send one chain's reads to another chain's endpoint.
       const url = chain.rpcUrls.default.http[0];
 
-      // A chain configured with an empty `http` array would hand `undefined` straight back into
-      // that trap, and silently: reads would still resolve, just against another chain's endpoint.
-      // Refusing to build the config is the loud failure that misrouting never gives you - one of
-      // its symptoms is an uncloseable "bridge is paused" modal for every user, because
-      // checkForPausedContracts reads `paused` per chain and treats an unreadable answer as paused.
       if (!url) throw new Error(`Chain ${id} has no RPC URL configured; batched transports need one per chain`);
 
       return { ...acc, [id]: http(url, { batch: RPC_BATCH_CONFIG }) };
@@ -46,6 +38,16 @@ export const config = createConfig({
   connectors: [walletConnect({ projectId, showQrModal: false }), injected()],
   transports: createTransports(chains),
 });
+
+// wagmi waits without a limit for a browser wallet that does not answer on page load. Until the reconnection
+// settles no other wallet can connect, and a late answer replaces the wallet that the user picked meanwhile.
+// The limit is on each account read, because wagmi already repeats that read
+for (const connector of config.connectors) {
+  if (connector.type !== injected.type) continue;
+  const { isAuthorized } = connector;
+  const getAccounts = () => withTimeout(() => connector.getAccounts(), { timeout: 100 });
+  connector.isAuthorized = () => isAuthorized.call({ ...connector, getAccounts });
+}
 
 // Export the reconnection promise so watcher can wait for it
 export const reconnectionPromise = reconnect(config);

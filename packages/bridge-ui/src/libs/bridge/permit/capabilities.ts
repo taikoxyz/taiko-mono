@@ -8,6 +8,7 @@ import {
   ExecutionRevertedError,
   type Hex,
   isAddressEqual,
+  isHex,
 } from 'viem';
 
 import { erc20VaultAbi } from '$abi';
@@ -61,13 +62,10 @@ const contractAnswered = (error: unknown): boolean => {
       candidate instanceof ExecutionRevertedError,
   );
   if (!(cause instanceof ContractFunctionRevertedError)) return cause !== null;
-  // viem builds this class for rpc code 3 and for -32603 alike, and drops the original cause
-  // doing so, so a gateway's internal error arrives wearing a revert's class. What still tells
-  // them apart: revert bytes came back - decoded, or parked in `cause` when the ABI cannot
-  // name them - or the node's own revert wording, where a gateway says "Internal error"
-  return (
-    cause.data !== undefined || (cause as { cause?: unknown }).cause !== undefined || /revert/i.test(cause.reason ?? '')
-  );
+  // viem builds this class for rpc code 3 and for -32603 alike, so a gateway's internal error
+  // arrives wearing a revert's class. `raw` is the error's data field as it came, which can be text.
+  const hasRevertData = isHex(cause.raw) && cause.raw !== '0x';
+  return hasRevertData || /revert/i.test(cause.reason ?? '');
 };
 
 /**

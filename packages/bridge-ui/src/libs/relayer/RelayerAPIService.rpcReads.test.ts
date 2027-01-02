@@ -89,7 +89,8 @@ const answerSignal = (data: Hex): Hex => {
 const answerCall = ({ to, data }: { to: Address; data: Hex }): Hex => {
   if (to === SIGNAL_SERVICE) return answerSignal(data);
   if (to === BRIDGE) return answerStatus(data);
-  const { args } = decodeFunctionData({ abi: multicall3Abi, data });
+  const { functionName, args } = decodeFunctionData({ abi: multicall3Abi, data });
+  if (functionName !== 'aggregate3') throw new Error(`unexpected ${functionName}`);
   return encodeAbiParameters(multicall3Abi[0].outputs, [
     args[0].map(({ target, callData }) => ({ success: true, returnData: answerCall({ to: target, data: callData }) })),
   ]);

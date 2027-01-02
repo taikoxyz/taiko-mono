@@ -1,5 +1,5 @@
 import { getPublicClient, readContract } from '@wagmi/core';
-import { type Hash, hexToBigInt, hexToNumber, size, slice } from 'viem';
+import { hexToBigInt, hexToNumber, size, slice } from 'viem';
 
 import { signalServiceAbi } from '$abi';
 import { routingContractsMap } from '$bridgeConfig';
@@ -22,10 +22,10 @@ export async function getProofTarget(srcChainId: number, destChainId: number): P
   const client = getPublicClient(config, { chainId: destChainId });
   if (!client) throw new ClientError('Could not get public client');
 
-  // viem 2.9 leaves the EIP-4788 field out of its Block type, but its formatter passes it through.
-  // An Etna header carries its L1 anchor block's state root there; earlier headers carry zero or nothing.
+  // An Etna header carries its L1 anchor block's state root in the EIP-4788 field; earlier headers
+  // carry zero or nothing.
   const head = await client.getBlock();
-  const { parentBeaconBlockRoot } = head as typeof head & { parentBeaconBlockRoot?: Hash };
+  const { parentBeaconBlockRoot } = head;
   const hasEtnaLength = size(head.extraData) === 29;
   if (parentBeaconBlockRoot && hexToBigInt(parentBeaconBlockRoot) !== 0n) {
     // [100 | generation (6) | anchor block number (6) | miss bitmap (16)]
