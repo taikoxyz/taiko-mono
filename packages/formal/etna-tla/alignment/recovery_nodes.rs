@@ -82,6 +82,13 @@ impl ContractConsensus {
         old.stop().await
     }
 
+    /// Interrupt the disposable validator while its app is waiting on L1.
+    /// Leave its execution client, signing state and both stores in place.
+    pub async fn formal_interrupt(&mut self, i: usize) {
+        self.comets[i].kill();
+        self.apps[i].stop().await;
+    }
+
     pub async fn formal_open_app(
         &mut self,
         i: usize,

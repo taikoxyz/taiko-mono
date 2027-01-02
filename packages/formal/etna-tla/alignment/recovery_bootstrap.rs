@@ -83,13 +83,22 @@ pub(super) async fn prepare(
     away: Option<usize>,
 ) -> Result<lander::PreparedBatch> {
     depth_except(f, nodes, end + 3, away).await?;
+    prepare_at(f, nodes, end, end + 3).await
+}
+
+pub(super) async fn prepare_at(
+    f: &ContractFixture,
+    nodes: &ContractConsensus,
+    end: u64,
+    expected_tip: u64,
+) -> Result<lander::PreparedBatch> {
     let p = &f.anvil.provider;
     let comet = Arc::new(HttpCometSource::new(nodes.cmt.url(), Duration::from_secs(10))?);
     let l1 = Arc::new(RpcLandingSource::new(p.clone(), f.params.clone()));
     let builder = BatchBuilder::new(comet.clone(), l1.clone(), 1);
     let snapshot = l1.snapshot().await?;
     let tip = builder.tip(&snapshot).await?;
-    ensure!(snapshot.checkpoint_height + 1 == end && tip == end + 3, "landing depth at {end}");
+    ensure!(snapshot.checkpoint_height + 1 == end && tip == expected_tip, "landing depth at {end}");
     let batch = builder.prepare(snapshot, tip, 1).await?.context("single block")?;
     let block = comet.block(end).await?;
     let hash = block.execution.header.hash_slow();

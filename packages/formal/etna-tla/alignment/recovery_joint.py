@@ -122,16 +122,19 @@ def check_roles(output, first):
 
 
 @contextmanager
-def network(revision):
+def network(revision, *, extend=None):
     with TemporaryDirectory() as temp:
         client = stage(Path(temp), revision)
         pins = images(client, anvil="LANDER_ANVIL_IMAGE")
         verify_contracts(client, revision)
         install(client)
+        if extend is not None:
+            extend(client)
         build_comet(client)
         executable = build_test(client, "lander", "formal_joint")
-        if "1 passed" not in run([executable, "--exact", "catchup::launch_order"], client):
-            raise SystemExit("Did not run the launcher log checks")
+        for case in ("catchup::launch_order", "returned::l1_time"):
+            if "1 passed" not in run([executable, "--exact", case], client):
+                raise SystemExit(f"Missing fixture check {case}")
         yield client, executable, pins
 
 

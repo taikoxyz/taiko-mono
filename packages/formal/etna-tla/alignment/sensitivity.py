@@ -44,6 +44,8 @@ import recovery_rounds
 import recovery_rollover
 import recovery_store
 import recovery_engine
+import recovery_views
+import recovery_branch
 import recovery_return
 import recovery_catchup
 import recovery_joint
@@ -146,6 +148,8 @@ def reference_baseline(histories):
 
 
 BASELINES = {
+    "RecoveryViewsTrace": (recovery_views.Row, recovery_views.index),
+    "RecoveryBranchTrace": (recovery_branch.Row, recovery_branch.index),
     "RecoveryReturnTrace": (recovery_return.Row, recovery_return.index),
     "RecoveryCatchupTrace": (recovery_catchup.Row, recovery_catchup.grid),
     "RecoveryJointTrace": (recovery_joint.Row, recovery_joint.index),
@@ -213,6 +217,45 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryBranchTrace": ("RecoveryBranch", "BranchOrder", (
+        ("advance from latest", "L1!Checkpoint = 9", "L1!Pending = 9"),
+        ("keep the first landing", "staged = 1 /\\ L1!Latest = 3", "FALSE"),
+        ("replace both branches", "staged = 1 /\\ L1!Latest = 3", "L1!Latest = 3"),
+        ("reuse the orphaned receipt", "L1!Receipt,", "IF L1!First = 2 THEN 3 ELSE L1!Receipt,"),
+        ("omit the receipt at finality", "L1!Receipt,", "IF L1!Checkpoint = 9 THEN 0 ELSE L1!Receipt,"),
+        ("read latest as settled", "L1!Checkpoint-3>>", "L1!Pending-3>>"),
+        ("take the wrong peer sample", "JointSample(rows[2]", "JointSample(rows[1]"),
+        ("release B a slot early", "L1!Latest = 4+staged", "L1!Latest = 3+staged"),
+        ("omit the final slot", "before == IF Step = 1+laggers", "before == IF FALSE"),
+        ("skip the peer record after a slot", "Append(before,PeerSample(r,Len(before)))",
+         "IF Step = 1+laggers THEN before ELSE Append(before,PeerSample(r,Len(before)))"),
+    )),
+    "RecoveryViewsTrace": ("RecoveryViews", "ViewsOrder", (
+        ("admit two of four", "3 * Cardinality(s) > 2 * Cardinality(Peers)", "Cardinality(s) >= 2"),
+        ("use network finality for proposals", "view[i] >= checkpoint", "TRUE"),
+        ("count a peer whose app is behind", "app[i] = Tip", "TRUE"),
+        ("assign H9 the whole active set", "IF Tip = 8 THEN votes", "IF FALSE THEN votes"),
+        ("sign with the stopped peer", "Append(votes,active)", "Append(votes,Peers)"),
+        ("let A run past a blocked Finalize", "stored[i] = app[i]", "TRUE"),
+        ("report app as Comet store", "Tip,disk,app[A]", "Tip,app[A],app[A]"),
+        ("record the wrong WAL end height", "wal' = stored[A]", "wal' = stored[A]+1"),
+        ("leave Comet online during reopen", r'm = "stop" -> online \ {A}', 'm = "stop" -> online'),
+        ("report the WAL height as Info", "info' = app[A]", "info' = wal"),
+        ("skip replay on launch", "replaying' = TRUE", "replaying' = FALSE"),
+        ("execute replay before release", "c <= view[i]", r"(c <= view[i] \/ (i = A /\ replaying))"),
+        ("retain a completed handshake", "replaying' = (replaying /\\ i # A)", "replaying' = replaying"),
+        ("execute without own finality", "c <= view[i]", "c <= checkpoint"),
+        ("execute the newest network anchor", "decisions[h-8].anchor", "checkpoint"),
+        ("leave safe behind", "<<h,h,c>>", "<<h,h-1,c>>"),
+        ("advance finalized to the head", "<<h,h,c>>", "<<h,h,h>>"),
+        ("skip a local app height", "app EXCEPT ![i] = stored[i]", "app EXCEPT ![i] = Tip"),
+        ("stop the direct release at 5", '[cap EXCEPT ![A] = 8]',
+         '[cap EXCEPT ![A] = IF staged = 0 THEN 5 ELSE 8]'),
+        ("skip the intermediate pin", '[cap EXCEPT ![A] = 5]', '[cap EXCEPT ![A] = 8]'),
+        ("omit the positive round", "Bit(stalled)", "0"),
+        ("announce the current tip as confirmed", "Tip-1,Mask", "Tip,Mask"),
+        ("use the successor's voters", "votes[Len(votes)-1]", "votes[Len(votes)]"),
+    )),
     "RecoveryReturnTrace": ("RecoveryReturn", "ReturnOrder", (
         ("rewrite a finalized ancestor", "SubSeq(chain,1,Latest-1)", '<<"edited",chain[2]>>'),
         ("replace the shared parent", "SubSeq(chain,1,Latest-1)", '<<chain[1],"edited">>'),
@@ -1221,6 +1264,8 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryViewsTrace": "WF_vars(Next)",
+    "RecoveryBranchTrace": "WF_branchVars(BranchNext)",
     "RecoveryReturnTrace": "WF_vars(Next)",
     "RecoveryCatchupTrace": "WF_vars(Next)",
     "RecoveryJointTrace": "WF_vars(Next)",
@@ -1259,6 +1304,27 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryBranchTrace":
+        yield "never replace the landing", '-> L1!Replace', '-> FALSE'
+        yield "never resubmit", '-> L1!Mine', r'-> L1!Mine /\ L1!First # 2'
+        yield "stop before finality", '-> L1!Mine', r'-> L1!Mine /\ L1!Latest < 4'
+        yield "never wake the waiting validators", r"~Waiting \/ Ready", "~Waiting"
+        yield "keep B behind after the split", r"Ready \/ ReleaseB", "Ready"
+        yield "withhold A's intermediate pin", "ELSE /\\ Next", r'ELSE /\ Next /\ ~(phase = "move" /\ Moves[Step] = "partial")'
+    if module == "RecoveryViewsTrace":
+        for prefix, action in (("-> ", "Move"), ("-> ", "Sample"), ("(", "Decide"),
+                               ("\\/ ", "Stall"), ("\\/ ", "Quiet"), ("\\/ ", "Record"),
+                               ("-> ", "Open"), ("-> ", "Launch")):
+            yield f"disable {action}", prefix + action, prefix + "FALSE"
+        yield "wait for a fresh decision before replay", "c <= view[i]", r"c <= view[i] /\ ~replaying"
+        yield "withhold B after the unsuccessful round", "view[i] < Goal(i)", (
+            r"view[i] < Goal(i) /\ ~(i = B /\ laggers = 2 /\ Step = 2)")
+        yield "block the direct release", "view[i] < Goal(i)", "view[i] + 1 = Goal(i)"
+        yield "block the second partial release", "view[i] < Goal(i)", r"view[i] < Goal(i) /\ ~(i = A /\ view[i] = 5)"
+        yield "require every app before deciding", r"/\ Enough(approvers)", r"/\ Enough(approvers) /\ active = online"
+        yield "disable A's local save", "stored[i] < Tip", r"stored[i] < Tip /\ i # A"
+        yield "require the newest anchor before replay", "c <= view[i]", r"c <= view[i] /\ view[i] = checkpoint"
+        yield "skip A's app commit", "app[i] < tags[i][1]", r"app[i] < tags[i][1] /\ i # A"
     if module == "RecoveryReturnTrace":
         for phase, action in (("mine", "Mine"), ("replace", "Replace"),
                               ("launch", "Launch"), ("depart", "Depart")):
