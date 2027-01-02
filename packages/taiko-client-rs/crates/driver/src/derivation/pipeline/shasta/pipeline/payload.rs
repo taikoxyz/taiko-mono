@@ -9,10 +9,10 @@ use alloy_consensus::{Header, TxEnvelope};
 use alloy_rpc_types::Transaction as RpcTransaction;
 use alloy_rpc_types_engine::{ForkchoiceState, PayloadId};
 use protocol::shasta::{
-    PayloadAttributesInput, build_payload_attributes_with_id, calculate_shasta_mix_hash,
-    encode_extra_data, encode_transactions,
+    PayloadAttributesInput, build_payload_attributes, calculate_shasta_mix_hash, encode_extra_data,
+    encode_transactions,
     manifest::{BlockManifest, DerivationSourceManifest},
-    unzen_active_for_chain_timestamp,
+    payload_l1_origin, unzen_active_for_chain_timestamp,
 };
 
 use crate::{
@@ -535,13 +535,13 @@ impl ShastaDerivationPipeline {
         // add it back here.
         let gas_limit = block.gas_limit.saturating_add(ANCHOR_V3_V4_GAS_LIMIT);
 
-        let payload = build_payload_attributes_with_id(
+        let payload = build_payload_attributes(
             PayloadAttributesInput {
                 beneficiary: block.coinbase,
                 timestamp: block.timestamp,
                 mix_hash,
                 gas_limit,
-                tx_list: Some(tx_list),
+                tx_list,
                 extra_data,
                 base_fee_per_gas: U256::from(block_base_fee),
                 block_number,
@@ -549,8 +549,6 @@ impl ShastaDerivationPipeline {
                 l1_block_hash: Some(l1_block_hash),
                 is_forced_inclusion: position.is_forced_inclusion(),
                 signature: [0u8; 65],
-                parent_beacon_block_root: None,
-                anchor_transaction: None,
             },
             &parent_hash,
         );
@@ -577,7 +575,7 @@ impl ShastaDerivationPipeline {
         is_final_block: bool,
     ) -> Result<(), DerivationError> {
         let block_id = U256::from(outcome.block_number());
-        let mut origin = payload.l1_origin.clone();
+        let mut origin = payload_l1_origin(payload).clone();
         origin.block_id = block_id;
         origin.l2_block_hash = outcome.block_hash();
 
@@ -746,7 +744,8 @@ impl ShastaDerivationPipeline {
         derived_block: &BlockDerivationContext,
     ) -> Result<Option<VerifiedCanonicalBlock>, DerivationError> {
         let block_id = derived_block.block_number;
-        let payload_id = PayloadId::new(derived_block.payload.l1_origin.build_payload_args_id);
+        let payload_id =
+            PayloadId::new(payload_l1_origin(&derived_block.payload).build_payload_args_id);
 
         // Start by comparing payload IDs against the L1 origin record set during the first
         // derivation attempt.
@@ -766,7 +765,7 @@ impl ShastaDerivationPipeline {
             return Ok(None);
         }
 
-        if origin.build_payload_args_id != derived_block.payload.l1_origin.build_payload_args_id {
+        if PayloadId::new(origin.build_payload_args_id) != payload_id {
             warn!(
                 proposal_id = meta.proposal_id,
                 block_id,

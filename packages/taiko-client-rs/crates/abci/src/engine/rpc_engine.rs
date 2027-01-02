@@ -505,7 +505,6 @@ mod tests {
                 base_fee: u64::try_from(p.base_fee_per_gas).unwrap(),
                 mix_hash: p.prev_randao,
             },
-            B256::repeat_byte(0x11),
             None,
         )
     }
@@ -619,6 +618,7 @@ mod tests {
         assert_eq!(sent["targetGasLimit"], json!(format!("{:#x}", p.gas_limit)));
         assert_eq!(sent["parentBeaconBlockRoot"], json!(golden_root()));
         assert!(sent["blockMetadata"]["txList"].is_string(), "a given-list build: {sent}");
+        assert!(sent.get("l1Origin").is_none(), "the EL rejects it: {sent}");
         assert_eq!(build["params"].as_array().map(Vec::len), Some(2), "no custody columns");
 
         assert_eq!(get["method"], "engine_getPayloadV6");

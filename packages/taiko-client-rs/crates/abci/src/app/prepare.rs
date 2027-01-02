@@ -126,10 +126,7 @@ impl<L: L1Source, E: Engine> App<L, E> {
         let block = deadline(
             "engine block build",
             self.opts.engine_timeout,
-            self.engine.build_block(
-                state.parent.hash,
-                rules::payload_attributes(&expected, anchor_state.hash, None),
-            ),
+            self.engine.build_block(state.parent.hash, rules::payload_attributes(&expected, None)),
         )
         .await?;
         rules::check_header(&block.header, &expected).map_err(Rejection::BuiltHeader)?;

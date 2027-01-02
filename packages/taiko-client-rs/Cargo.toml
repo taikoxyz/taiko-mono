@@ -72,9 +72,9 @@ k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
 robust-provider = "1.0.2"
 
 # taiko
-alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-chainspec", rev = "f15ab2f7fbfa5d539a178d568c75ee4eee7cfd2b", default-features = false }
-alethia-reth-consensus = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-consensus", rev = "f15ab2f7fbfa5d539a178d568c75ee4eee7cfd2b", default-features = false }
-alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-primitives", rev = "f15ab2f7fbfa5d539a178d568c75ee4eee7cfd2b", default-features = false, features = [
+alethia-reth-chainspec = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-chainspec", rev = "9b4694e763e168bf9942772ecef4d1490f8067c2", default-features = false }
+alethia-reth-consensus = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-consensus", rev = "9b4694e763e168bf9942772ecef4d1490f8067c2", default-features = false }
+alethia-reth-primitives = { git = "https://github.com/taikoxyz/alethia-reth", package = "alethia-reth-primitives", rev = "9b4694e763e168bf9942772ecef4d1490f8067c2", default-features = false, features = [
     "serde",
 ] }
 

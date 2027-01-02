@@ -9,10 +9,13 @@ use alloy_consensus::{
 use alloy_eips::{eip2718::Decodable2718, eip7685::EMPTY_REQUESTS_HASH};
 use alloy_primitives::{B64, B256, Bytes, U256, keccak256};
 use alloy_rpc_types_engine::{ExecutionPayloadV2, ExecutionPayloadV3, ExecutionPayloadV4};
-use protocol::shasta::{PayloadAttributesInput, build_payload_attributes, encode_transactions};
+use protocol::shasta::encode_transactions;
 
 use super::EngineError;
-use crate::envelope::ExecutionBlock;
+use crate::{
+    envelope::ExecutionBlock,
+    rules::{ExpectedHeader, payload_attributes},
+};
 
 /// Rebuilds an Etna header with zero difficulty and verifies the payload hash. The block access
 /// list keeps only its hash, in the header.
@@ -79,14 +82,14 @@ pub fn block_from_payload(
 /// inputs: its header fields, with its transactions as a given list. Blocks carry only the hash
 /// of their block access list, so this rebuild is how an import learns the list.
 ///
-/// Rejects any header [`block_from_payload`] could not have produced. The values of
-/// `block_access_list_hash` and `slot_number` are [`crate::rules::check_fixed_fields`]'s to check.
+/// Rejects any header [`block_from_payload`] could not have produced. The value of
+/// `block_access_list_hash` shows only when the rebuilt block is compared with `b`.
 pub fn rebuild_attributes(b: &ExecutionBlock) -> Result<TaikoPayloadAttributes, EngineError> {
     let h = &b.header;
     let root =
         h.parent_beacon_block_root.ok_or(EngineError::NotEtnaShaped("parent_beacon_block_root"))?;
     let base_fee = h.base_fee_per_gas.ok_or(EngineError::NotEtnaShaped("base_fee_per_gas"))?;
-    let slot_number = h.slot_number.ok_or(EngineError::NotEtnaShaped("slot_number"))?;
+    etna_field("slot_number", h.slot_number == Some(h.number))?;
     etna_field("block_access_list_hash", h.block_access_list_hash.is_some())?;
     etna_field("requests_hash", h.requests_hash == Some(EMPTY_REQUESTS_HASH))?;
     etna_field("blob_gas_used", h.blob_gas_used == Some(0))?;
@@ -110,25 +113,18 @@ pub fn rebuild_attributes(b: &ExecutionBlock) -> Result<TaikoPayloadAttributes, 
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut attrs = build_payload_attributes(PayloadAttributesInput {
-        beneficiary: h.beneficiary,
+    let inputs = ExpectedHeader {
+        number: h.number,
+        parent_hash: h.parent_hash,
         timestamp: h.timestamp,
-        mix_hash: h.mix_hash,
-        gas_limit: h.gas_limit,
-        tx_list: Some(encode_transactions(&transactions)),
+        beneficiary: h.beneficiary,
         extra_data: h.extra_data.clone(),
-        base_fee_per_gas: U256::from(base_fee),
-        block_number: h.number,
-        l1_block_height: None,
-        l1_block_hash: None,
-        is_forced_inclusion: false,
-        signature: [0; 65],
-        parent_beacon_block_root: Some(root),
-        anchor_transaction: None,
-    });
-    attrs.payload_attributes.slot_number = Some(slot_number);
-    attrs.payload_attributes.target_gas_limit = Some(h.gas_limit);
-    Ok(attrs)
+        parent_beacon_block_root: root,
+        gas_limit: h.gas_limit,
+        base_fee,
+        mix_hash: h.mix_hash,
+    };
+    Ok(payload_attributes(&inputs, Some(encode_transactions(&transactions))))
 }
 
 /// `Ok` iff `ok`, else [`EngineError::NotEtnaShaped`] naming `field`.
@@ -300,7 +296,6 @@ mod tests {
         assert_eq!(attrs.payload_attributes.slot_number, Some(42));
         assert_eq!(attrs.payload_attributes.target_gas_limit, Some(45_000_000));
         assert_eq!(attrs.base_fee_per_gas, U256::from(25_000_000));
-        assert_eq!(attrs.l1_origin.block_id, U256::from(42));
     }
 
     #[test]

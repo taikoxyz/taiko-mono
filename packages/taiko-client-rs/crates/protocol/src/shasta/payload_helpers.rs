@@ -13,7 +13,7 @@ use alloy::{
 };
 use alloy_consensus::TxEnvelope;
 use alloy_rlp::{BytesMut, encode_list};
-use alloy_rpc_types_engine::{PayloadAttributes as EthPayloadAttributes, PayloadId};
+use alloy_rpc_types_engine::PayloadAttributes as EthPayloadAttributes;
 
 alloy::sol! {
     struct ShastaMixHashInput {
@@ -51,17 +51,12 @@ pub fn encode_transactions(transactions: &[TxEnvelope]) -> Bytes {
     Bytes::from(buf.freeze())
 }
 
-/// Convert a `PayloadId` into an array of bytes.
-fn payload_id_to_bytes(payload_id: PayloadId) -> [u8; 8] {
-    payload_id.0.0
-}
-
-/// Per-block fields for assembling [`TaikoPayloadAttributes`] for a Shasta block.
+/// Per-block fields for assembling [`TaikoPayloadAttributes`] for a Shasta or Unzen block.
 ///
 /// [`build_payload_attributes`] owns the invariants shared by every construction site:
 /// `prev_randao` mirrors the mix hash, the suggested fee recipient mirrors the beneficiary,
 /// the timestamp is carried both as `u64` and `U256`, withdrawals are present-but-empty,
-/// and the L1 origin starts with a zeroed `l2_block_hash` and `build_payload_args_id`.
+/// and the L1 origin starts with a zeroed `l2_block_hash`.
 #[derive(Debug, Clone)]
 pub struct PayloadAttributesInput {
     /// Block beneficiary, mirrored into the engine's suggested fee recipient.
@@ -72,9 +67,9 @@ pub struct PayloadAttributesInput {
     pub mix_hash: B256,
     /// Block gas limit.
     pub gas_limit: u64,
-    /// Encoded transaction list, or `None` to let the engine build from its mempool.
-    pub tx_list: Option<Bytes>,
-    /// Header `extraData`: the 7-byte pre-Etna or 29-byte Etna layout.
+    /// Encoded transaction list, the anchor transaction first.
+    pub tx_list: Bytes,
+    /// Header `extraData` ([`encode_extra_data`]).
     pub extra_data: Bytes,
     /// Base fee per gas for the block.
     pub base_fee_per_gas: U256,
@@ -88,15 +83,14 @@ pub struct PayloadAttributesInput {
     pub is_forced_inclusion: bool,
     /// Sequencer signature carried by P2P imports; zeroed for local builds.
     pub signature: [u8; 65],
-    /// Parent beacon block root forwarded to the engine.
-    pub parent_beacon_block_root: Option<B256>,
-    /// Encoded anchor transaction injected by engine-mode proposing.
-    pub anchor_transaction: Option<Bytes>,
 }
 
-/// Assemble [`TaikoPayloadAttributes`] from per-block fields, leaving
-/// `build_payload_args_id` zeroed.
-pub fn build_payload_attributes(input: PayloadAttributesInput) -> TaikoPayloadAttributes {
+/// Assemble [`TaikoPayloadAttributes`] from per-block fields, with an L1 origin whose
+/// `build_payload_args_id` is the payload ID on `parent_hash`.
+pub fn build_payload_attributes(
+    input: PayloadAttributesInput,
+    parent_hash: &B256,
+) -> TaikoPayloadAttributes {
     let PayloadAttributesInput {
         beneficiary,
         timestamp,
@@ -110,17 +104,16 @@ pub fn build_payload_attributes(input: PayloadAttributesInput) -> TaikoPayloadAt
         l1_block_hash,
         is_forced_inclusion,
         signature,
-        parent_beacon_block_root,
-        anchor_transaction,
     } = input;
 
-    TaikoPayloadAttributes {
+    let mut payload = TaikoPayloadAttributes {
         payload_attributes: EthPayloadAttributes {
             timestamp,
             prev_randao: mix_hash,
             suggested_fee_recipient: beneficiary,
             withdrawals: Some(Vec::new()),
-            parent_beacon_block_root,
+            // Always zero before Etna, so V2 requests omit it.
+            parent_beacon_block_root: None,
             slot_number: None,
             target_gas_limit: None,
         },
@@ -130,29 +123,27 @@ pub fn build_payload_attributes(input: PayloadAttributesInput) -> TaikoPayloadAt
             gas_limit,
             timestamp: U256::from(timestamp),
             mix_hash,
-            tx_list,
+            tx_list: Some(tx_list),
             extra_data,
         },
-        l1_origin: RpcL1Origin {
-            block_id: U256::from(block_number),
-            l2_block_hash: B256::ZERO,
-            l1_block_height,
-            l1_block_hash,
-            build_payload_args_id: [0u8; 8],
-            is_forced_inclusion,
-            signature,
-        },
-        anchor_transaction,
-    }
+        l1_origin: None,
+        anchor_transaction: None,
+    };
+    // The ID does not cover the L1 origin.
+    let payload_id = payload_id_taiko(parent_hash, &payload, PAYLOAD_ID_VERSION_V2);
+    payload.l1_origin = Some(RpcL1Origin {
+        block_id: U256::from(block_number),
+        l2_block_hash: B256::ZERO,
+        l1_block_height,
+        l1_block_hash,
+        build_payload_args_id: payload_id.0.0,
+        is_forced_inclusion,
+        signature,
+    });
+    payload
 }
 
-/// Assemble [`TaikoPayloadAttributes`] and stamp `build_payload_args_id` from the parent hash.
-pub fn build_payload_attributes_with_id(
-    input: PayloadAttributesInput,
-    parent_hash: &B256,
-) -> TaikoPayloadAttributes {
-    let mut payload = build_payload_attributes(input);
-    let payload_id = payload_id_taiko(parent_hash, &payload, PAYLOAD_ID_VERSION_V2);
-    payload.l1_origin.build_payload_args_id = payload_id_to_bytes(payload_id);
-    payload
+/// The L1 origin of `payload`, which must target a block before Etna.
+pub fn payload_l1_origin(payload: &TaikoPayloadAttributes) -> &RpcL1Origin {
+    payload.l1_origin.as_ref().expect("attributes before Etna carry an L1 origin")
 }

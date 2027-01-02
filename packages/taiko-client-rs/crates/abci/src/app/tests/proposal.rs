@@ -275,7 +275,7 @@ pub(super) fn hand_built(
         miss_bitmap,
     )
     .expect("derivable header");
-    let attrs = rules::payload_attributes(&expected, anchor_state.hash, None);
+    let attrs = rules::payload_attributes(&expected, None);
     EtnaEnvelope { block: simple_block(state.parent.hash, &attrs), anchor }
 }
 

@@ -117,7 +117,7 @@ async fn only_a_payload_sets_the_forced_inclusion_flag() {
 
         let cached = cache.get(&block.execution_payload.block_hash).unwrap();
         let payload = driver_payload_from_envelope(cached).unwrap();
-        assert_eq!(payload.l1_origin.is_forced_inclusion, expected);
+        assert_eq!(payload.l1_origin.unwrap().is_forced_inclusion, expected);
     }
 }
 

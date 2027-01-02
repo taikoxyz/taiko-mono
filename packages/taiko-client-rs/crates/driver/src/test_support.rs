@@ -71,7 +71,7 @@ pub(crate) fn sample_payload(block_number: u64) -> TaikoPayloadAttributes {
         payload_attributes,
         base_fee_per_gas: U256::ZERO,
         block_metadata,
-        l1_origin,
+        l1_origin: Some(l1_origin),
         anchor_transaction: None,
     }
 }
