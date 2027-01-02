@@ -51,6 +51,7 @@ async fn waiting(
     n: &ContractConsensus,
     roles: &Members,
     pin: Pin,
+    checkpoint: u64,
 ) -> Result<()> {
     let slot = roles.0[2];
     let read = async || -> Result<Witness> {
@@ -89,7 +90,7 @@ async fn waiting(
         Ok(out)
     };
     for i in (0..4).filter(|i| *i != slot) {
-        target(n, i, pin, 7).await?;
+        target(n, i, pin, checkpoint).await?;
     }
     let first =
         wait_until("C absent at H11", LIMIT, POLL, || async { Ok(Some(read().await?)) }).await?;
@@ -261,7 +262,7 @@ impl Trial {
                 bootstrap::depth_except(f, &g.current, 11, Some(slot)).await?;
                 trust_at(&g.current, 11, Some(slot)).await?;
             } else {
-                waiting(f, &g.current, &self.roles, pin).await?;
+                waiting(f, &g.current, &self.roles, pin, 7).await?;
             }
             self.record(f, g, 3, 0).await?;
             if self.timing == 2 {

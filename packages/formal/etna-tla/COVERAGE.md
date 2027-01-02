@@ -43,8 +43,9 @@ replaces the owner update that selects the voting powers two heights
 after its first anchor. The [membership comparison](#two-consecutive-fallback-list-changes)
 checks which pair votes if a reorg removes one or both updates.
 The [offline comparison](#an-incoming-validator-misses-a-block)
-then stops C while the old pair signs. All six preserve the
-finalized L1 prefix.
+then stops C while the old pair signs. The [key comparison](#a-batch-catches-up-to-the-stopped-validator)
+moves the checkpoint up to or past C's saved head before C returns.
+All seven preserve the finalized L1 prefix.
 
 For forfeiture, the model checks which call takes effect when the retry
 and withdrawal share the maturity block. The comparison follows the
@@ -113,7 +114,7 @@ under a future ruleset.
 | --------------------------------------------------- | ----: | ---: | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [Late prevotes](alignment/recovery_rounds.py) and [successor commits](alignment/recovery_confirm.py)                                         | Replay the second round change through the full reactor        |
 | §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization](alignment/anchor_rpc.py), [live validators](alignment/recovery_views.py) and [vote weight](alignment/recovery_weight.py) | Change the threshold and the key list in different L1 slots    |
-| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [New powers](alignment/recovery_threshold.py), [new keys](alignment/recovery_roster.py) and [catch-up](alignment/recovery_offline.py)        | Advance the checkpoint past C's tip during a key change        |
+| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [New powers](alignment/recovery_threshold.py), [new keys](alignment/recovery_roster.py) and [key return](alignment/recovery_key_return.py)   | Move the target again while C catches up                       |
 | §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)                              | Repeat with delivery delays across successive full stores      |
 | §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py), [delivery](alignment/withdrawal.py) and [state restoration](alignment/registration.py)            | Check L1 authorization and Bridge replay across recovery       |
 | §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)                                | Exercise Beacon retrieval and multiple blobs per publication   |
@@ -1044,6 +1045,26 @@ All three late returns match checkpoint 7 and confirm the same signers at 11.
 The experiment does not establish a time bound, progress with half
 of the voting power offline, or recovery after loss of signing state.
 
+### A batch catches up to the stopped validator
+
+Run [the key comparison](TLA.md#can-c-start-with-its-key-at-8) with
+`python3 alignment/recovery_key_return.py "$TLA2TOOLS_JAR" --traces`.
+Repeat with `--revision b37ac70235fff34831ef2c4d5a7269c0fc69fab7`.
+Each direction uses four fresh networks per revision and collects
+16 observations. The reverse check rejects 320 omissions or changed
+fields, 320 substitutions of another pair, 12 changes to the sole
+prevoter, eight swaps of trust or launch observations between
+endpoints and 12 substitutions of the complete input pair.
+
+The [model](alignment/RecoveryKeyReturnTrace.tla) starts from the
+same stop at 8. At tip 10 the [fixture](alignment/recovery_key_return.rs)
+lands one batch starting at 7. C can match checkpoint 8 before launch.
+At checkpoint 9 it must follow without the key first. In both cases
+C must learn the same list as its peers and help decide 11. The
+comparison checks startup order, saved state and the votes for 9
+and 11. The target stays fixed after the landing. The test uses a
+local verifier and does not time the key change or generate a proof.
+
 ### Native worker restarts
 
 [The native worker comparison](TLA.md#who-publishes-a-successful-worker-result)
@@ -1158,8 +1179,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 68 exports exercise 2,740 history deletions, 27,440 row deletions and
-18,175 renumbered deletions. These checks reuse the same TLC output.
+The 69 exports exercise 2,744 history deletions, 27,456 row deletions and
+18,187 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -1210,6 +1231,7 @@ or a different violation fails the check.
 | RecoveryThresholdTrace |      17 | Activate the new set one block early         | `ThresholdOrder`    |
 | RecoveryRosterTrace    |      17 | Count departed keys                          | `RosterOrder`       |
 | RecoveryOfflineTrace   |      29 | Count normal catch-up as handshake replay    | `OfflineOrder`      |
+| RecoveryKeyReturnTrace |      17 | Match the target on EL execution alone       | `KeyOrder`          |
 | RecoveryStoreTrace     |      44 | Reuse a saved response before the app save   | `StoreOrder`        |
 | PeerHeadTrace          |       7 | Publish the checkpoint before head selection | `HeadOrder`         |
 | PeerPoolTrace          |       8 | Remove only the mined hash                   | `PeerImportOrder`   |
@@ -1237,14 +1259,14 @@ or a different violation fails the check.
 | LiveSwitchTrace        |       8 | Trust the landing before finality            | `HandoffOrder`      |
 | UnzenStartTrace        |       5 | Trust the first attempted slot read          | `SwitchOrder`       |
 
-These 857 changes exercise 66 projections. The 68 baseline runs include
+These 874 changes exercise 67 projections. The 69 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 260 additional progress checks. Of these, 41 remove weak fairness
-across 39 trace modules, including both replay policies. The other 219 keep
+There are 272 additional progress checks. Of these, 42 remove weak fairness
+across 40 trace modules, including both replay policies. The other 230 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -1324,6 +1346,9 @@ after rejoining, observation of the wait, reopening the app, launching
 CometBFT, replacing the EL, voting at 9 while C is away, replaying
 the saved block at 9, executing 9 for the first time, executing
 the last missing block, applying it, rejoining or recording the successor.
+Eleven key return probes block the batch, the lone vote, reopening,
+launch, the trust match, restart with the key, execution of 9,
+application of 10, rejoining, the confirmation at 12 or the step to 13.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

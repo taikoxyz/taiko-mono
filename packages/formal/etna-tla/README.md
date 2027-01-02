@@ -80,6 +80,13 @@ still reports 8. This time both Comet stores also end at 8, so the
 handshake applies nothing. C learns the selection from block 9
 during catch-up. Check its saved state at 9 as well as its vote at 11.
 
+**Can C start with its key at 8?** Keep C at 8 and
+[change just the end of the next batch](TLA.md#can-c-start-with-its-key-at-8).
+If the finalized checkpoint is 8, C can match both hashes before
+CometBFT starts. If it is 9, C first follows without the key and
+restarts with it. Both runs report 8 on reopening. Both need C's
+vote at 11. The launch logs distinguish them.
+
 **Does retrying a proof let the next block through?**
 In [one small example](TLA.md#what-releases-the-height-limit-after-a-proof-retry),
 the prover is busy, then a transaction reverts. The lander resends the

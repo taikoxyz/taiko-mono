@@ -47,6 +47,7 @@ import recovery_engine
 import recovery_views
 import recovery_branch
 import recovery_roster
+import recovery_key_return
 import recovery_offline
 import recovery_threshold
 import recovery_weight
@@ -156,6 +157,7 @@ BASELINES = {
     "RecoveryBranchTrace": (recovery_branch.Row, recovery_branch.index),
     "RecoveryRosterTrace": (recovery_roster.Row, recovery_roster.index),
     "RecoveryOfflineTrace": (recovery_offline.Row, recovery_offline.index),
+    "RecoveryKeyReturnTrace": (recovery_key_return.Row, recovery_key_return.index),
     "RecoveryThresholdTrace": (recovery_threshold.Row, recovery_threshold.index),
     "RecoveryWeightTrace": (recovery_weight.Row, recovery_weight.index),
     "RecoveryReturnTrace": (recovery_return.Row, recovery_return.index),
@@ -225,6 +227,25 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryKeyReturnTrace": ("RecoveryKeyReturn", "KeyOrder", (
+        ("land only the first block", "LandAt(endpoint)", "LandAt(7)"),
+        ("report the live tip on Info", "!.reply = peer.disk", "!.reply = tip"),
+        ("target the saved anchor", "!.target = checkpoint", "!.target = peer.stored"),
+        ("trust the unseen endpoint", "peer.disk >= checkpoint", "TRUE"),
+        ("require a block beyond the target", "peer.disk >= checkpoint", "peer.disk > checkpoint"),
+        ("start both cases with the key", "THEN 1 ELSE 0", "THEN 1 ELSE 1"),
+        ("match on EL execution alone", "peer.cursor >= peer.target", "peer.el >= peer.target"),
+        ("restart before the match", r"peer.route = 0 /\ matched = peer.target", "peer.route = 0"),
+        ("rejoin without the key", r"peer.route # 0 /\ Rejoin", "Rejoin"),
+        ("label a restart as a direct launch", "!.route = 2", "!.route = 1"),
+        ("read the new votes as precommits", "THEN Keys(votes)", "THEN Keys(prevotes)"),
+        ("carry a prevote into the next block", "prevotes' = {}", "prevotes' = prevotes"),
+        ("substitute the old signing pair", "THEN Keys(prior')", "THEN Keys(AB)"),
+        ("forget the carried votes at 13", "ELSE signed11", "ELSE 0"),
+        ("reuse the old anchor after rejoining", "Live(tip',checkpoint,", "Live(tip',6,"),
+        ("claim the new list before syncing", "peer.stored,peer.selected,", "peer.stored,Keys(active),"),
+        ("report a match from the target alone", "peer.target,matched,", "peer.target,peer.target,"),
+    )),
     "RecoveryOfflineTrace": ("RecoveryOffline", "OfflineOrder", (
         ("use the old pair for the first new vote", r"THEN active ELSE active", r"THEN AB ELSE active"),
         ("count the absent signer", r"ELSE active \ {C}", "ELSE active"),
@@ -1356,6 +1377,7 @@ SUITES = {
 
 FAIRNESS = {
     "RecoveryOfflineTrace": "WF_offlineVars(OfflineNext)",
+    "RecoveryKeyReturnTrace": "WF_keyVars(KeyNext)",
     "RecoveryRosterTrace": "WF_vars(Next)",
     "RecoveryThresholdTrace": "WF_vars(Next)",
     "RecoveryWeightTrace": "WF_vars(Next)",
@@ -1399,6 +1421,18 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryKeyReturnTrace":
+        yield "withhold the landing", "-> Batch", "-> FALSE"
+        yield "skip the live vote", r"(Collect \/ WaitForC)", "WaitForC"
+        yield "never reopen", "-> Reopen", "-> FALSE"
+        yield "never launch", "-> Start", "-> FALSE"
+        yield "require a new decision to match", r"\/ MatchTarget", r"\/ (MatchTarget /\ tip > 10)"
+        yield "never restart with the key", r"\/ Restart", r"\/ FALSE"
+        yield "omit the first missing execution", r"/\ Execute \/", r"/\ (Execute /\ peer.disk > 8) \/"
+        yield "omit the final app commit", r"\/ Apply \/", r"\/ (Apply /\ peer.el < tip) \/"
+        yield "keep C out after catch-up", r"/\ Rejoin)", r"/\ FALSE)"
+        yield "omit the confirming block", r"Enough /\ Decide", r"Enough /\ Decide /\ tip # 11"
+        yield "stop at 12 in both cases", r"Enough /\ Decide", r"Enough /\ Decide /\ tip < 12"
     if module == "RecoveryOfflineTrace":
         yield "skip the outage", '-> Stop', '-> FALSE'
         yield "wait for C before the old pair can vote", "-> Collect", r"-> (Collect /\ peer.up)"

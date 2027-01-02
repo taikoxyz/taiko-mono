@@ -3505,6 +3505,57 @@ Reading only the latest file would miss a selection first recorded at 10.
 The comparison observes local stores and the handshake. It does not
 identify which peer delivered a block or time its delivery.
 
+#### Can C start with its key at 8?
+
+Stop C at 8 with its signing state and WAL intact. Keep both
+owner writes or replace just the last one. C belongs to the pair
+that will sign 11 in either case. While A and B sign 9 and 10,
+C's app and EL stay at 8. At checkpoint 6, have the
+[batch builder](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/lander/src/batch.rs#L94-L109)
+land blocks 7 through 8 or 7 through 9 in one transaction. The
+three running peers match the new checkpoint but still lack C's
+vote. Repeat the [two readings at 11](#what-if-c-misses-block-10).
+
+```sh
+python3 alignment/recovery_key_return.py "$TLA2TOOLS_JAR" --traces
+```
+
+| Observation                                | Land through 8 | Land through 9                  |
+| ------------------------------------------ | -------------- | ------------------------------- |
+| C's `Info` before launching CometBFT       | 8              | 8                               |
+| C's app after reading the finalized target | Ready          | Catching up                     |
+| Launcher log since this start              | Start with key | Follow, restart, start with key |
+| Signing set confirmed in block 12          | CD or AC       | CD or AC                        |
+| Final tip at the unsettled limit           | 12             | 13                              |
+
+The [app](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/trust.rs#L149-L187)
+needs the committed block with the target's EL and Comet hashes.
+An execution header alone cannot release the key.
+The [launcher](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/tools/etna-comet/start.go#L201-L225)
+also checks whether the signer can resume with these stores.
+The [fixture](alignment/recovery_key_return.rs) waits for the app
+to read the landing before it starts CometBFT. It checks the target
+against both chains, reads the [new launch messages](alignment/recovery_catchup.rs)
+and checks C's identity and the saved selection at 9 after catch-up.
+
+The [driver](alignment/recovery_key_return.py) passes just the
+replacement depth and batch endpoint. Read the four rows in order.
+At step 0 the live tip is 10. At 1 the batch has finalized. At 2
+C's app has reopened. At 3 C has returned to consensus. The first
+three `voters` masks come from the commit for 9 carried in 10. The
+last comes from the commit for 11 carried in 12, even at tip 13.
+Both owner writes give CD. Replacing the last gives AC.
+
+The [model](alignment/RecoveryKeyReturnTrace.tla) reuses the stop
+and catch-up transitions. It assumes one matching history and allows
+the follower to match and restart at 9 or 10. The observed
+`matched` column uses the ready phase and target from app status.
+`route` distinguishes direct launch (1) from a restart (2).
+A zero in either column means the row records no match or route.
+The two status reads and the log order do not pinpoint the restart
+height. As in the earlier stop, progress assumes that C returns
+and the remaining steps run under weak fairness.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

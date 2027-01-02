@@ -12,11 +12,13 @@ MissNine == timing = 3
 C == 3
 Live(h,c,keys,route) == [disk |-> h, stored |-> c, selected |-> keys, el |-> h,
                          cursor |-> h, target |-> c, up |-> TRUE, reply |-> 0, route |-> route]
-OfflineInit ==
+OfflineSeed ==
     /\ Init /\ timing \in 0..3
-    /\ Exporting \/ Plan \in {SubSeq(s[1],1,2) : s \in Logs}
     /\ mode = "run" /\ peer = Live(8,4,3,0)
     /\ prevotes = {} /\ replayed = 0 /\ history = <<>>
+OfflineInit ==
+    /\ OfflineSeed
+    /\ Exporting \/ Plan \in {SubSeq(s[1],1,2) : s \in Logs}
 
 \* The base model stores one observation per block after the two writes.
 \* A stopped validator does not learn a new checkpoint by seeing time pass.
@@ -106,7 +108,7 @@ Record(q,after) ==
                        IF q = 5 THEN replayed ELSE 0>>
     IN /\ history' = Append(history,r)
        /\ mode' = after /\ UNCHANGED <<vars,peer,prevotes>>
-OfflineNext ==
+OfflineStep ==
     /\ UNCHANGED timing
     /\ CASE mode = "run" -> Run
          [] mode = "pause" -> Record(0,"stop")
@@ -127,6 +129,8 @@ OfflineNext ==
     \* already on disk can be applied during the handshake.
     /\ replayed' = IF mode = "sync" /\ peer.el <= peer.disk /\ peer'.cursor > peer.cursor
                    THEN peer.el ELSE replayed
+OfflineNext ==
+    /\ OfflineStep
     /\ Exporting \/ history' = history \/ \E log \in Logs :
          Len(history') <= Len(log) /\ history' = SubSeq(log,1,Len(history'))
 

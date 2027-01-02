@@ -38,9 +38,10 @@ Replace ==
     /\ chain' = SubSeq(chain,1,Latest-depth) \o [i \in 1..depth |-> "empty"]
     /\ receipts' = IF depth = 1 THEN {"X"} ELSE {}
     /\ UNCHANGED <<checkpoint,l2>>
-Land ==
+LandAt(h) ==
     /\ chain' = chain \o <<"verifier","land","next","next">>
-    /\ checkpoint' = checkpoint+1 /\ UNCHANGED <<receipts,l2>>
+    /\ checkpoint' = h /\ UNCHANGED <<receipts,l2>>
+Land == LandAt(checkpoint+1)
 
 \* Commit votes can arrive in either order. At a decision, the active
 \* pair signs the new block and the newly anchored list is queued for H+2.
