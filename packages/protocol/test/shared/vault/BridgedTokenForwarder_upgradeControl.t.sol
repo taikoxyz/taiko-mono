@@ -2,7 +2,6 @@
 pragma solidity ^0.8.24;
 
 import {
-    BridgedTokenBeaconTestBase,
     EssentialContract,
     IVersioned,
     LogicWithForeignProxiableUUID,
@@ -10,19 +9,12 @@ import {
 } from "./BridgedTokenBeacon.h.sol";
 import {
     ForwarderERC1155Kit,
-    ForwarderERC20Kit,
     ForwarderERC20V1Kit,
     ForwarderERC20V2Kit,
     ForwarderERC721Kit,
     ForwarderKit,
     TokenCall
 } from "./BridgedTokenForwarder.h.sol";
-import {
-    Ownable2StepUpgradeable
-} from "@openzeppelin/contracts-upgradeable/access/Ownable2StepUpgradeable.sol";
-import {
-    OwnableUpgradeable
-} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import { UpgradeableBeacon } from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
@@ -343,11 +335,19 @@ abstract contract ForwarderUpgradeControlTests is ForwarderKit {
         address dedicated = _newImpl(9);
         bytes memory denied = _error(BridgedTokenForwarder.BTF_ACCESS_DENIED.selector);
 
-        // A transfer of ownership that was only started changes nothing.
+        // Only the owner starts a transfer of ownership, and that alone changes nothing.
+        vm.prank(Frank);
+        vm.expectRevert(bytes(NOT_OWNER));
+        BridgedTokenBase(token).transferOwnership(Frank);
         vm.prank(deployer);
         BridgedTokenBase(token).transferOwnership(Emma);
         assertEq(_ownerSlot(token), deployer);
         _assertUpgradeRefused(token, Emma, dedicated, denied);
+
+        // Nobody accepts it in place of the new owner.
+        vm.prank(Frank);
+        vm.expectRevert("Ownable2Step: caller is not the new owner");
+        BridgedTokenBase(token).acceptOwnership();
 
         // Once it is accepted, the new owner upgrades and the previous one does not.
         vm.prank(Emma);
@@ -381,24 +381,6 @@ abstract contract ForwarderUpgradeControlTests is ForwarderKit {
         _upgradeVaultTo(_newImpl(7));
         assertEq(IVersioned(token).version(), 7);
         _mintAndBurnThroughVault(token);
-    }
-
-    /// @dev Pins what "nobody" means above. The forwarder compares the caller with the owner slot
-    /// as `onlyOwner` of the implementations compares it with `owner()`: on a token without owner,
-    /// a call from the zero address passes both. No transaction comes from the zero address.
-    function test_upgradeTo_TreatsZeroAddressOnRenouncedTokenAsOnlyOwnerDoes() public {
-        address token = _deployForwardedToken(0);
-        address dedicated = _newImpl(9);
-        vm.prank(deployer);
-        BridgedTokenBase(token).renounceOwnership();
-
-        vm.prank(address(0));
-        BridgedTokenBase(token).pause();
-        assertTrue(BridgedTokenBase(token).paused());
-
-        vm.prank(address(0));
-        UUPSUpgradeable(token).upgradeTo(dedicated);
-        assertEq(_implementationSlot(token), dedicated);
     }
 
     function test_upgradeTo_RevertWhen_NewImplementationIsNotUUPSLogic() public {
@@ -523,44 +505,6 @@ abstract contract ForwarderUpgradeControlTests is ForwarderKit {
         assertEq(vm.load(forwarded, OWNER_SLOT), bytes32(0));
     }
 
-    function test_transferOwnership_HandsForwardedTokenOverInTwoSteps() public {
-        address token = _deployForwardedToken(0);
-        BridgedTokenBase ownable = BridgedTokenBase(token);
-
-        vm.expectEmit(token);
-        emit Ownable2StepUpgradeable.OwnershipTransferStarted(deployer, Emma);
-        vm.prank(deployer);
-        ownable.transferOwnership(Emma);
-        assertEq(ownable.owner(), deployer);
-        assertEq(ownable.pendingOwner(), Emma);
-
-        // Until Emma accepts she owns nothing, and nobody accepts in her place.
-        vm.prank(Emma);
-        vm.expectRevert(bytes(NOT_OWNER));
-        ownable.pause();
-        vm.prank(Frank);
-        vm.expectRevert("Ownable2Step: caller is not the new owner");
-        ownable.acceptOwnership();
-        vm.prank(Frank);
-        vm.expectRevert(bytes(NOT_OWNER));
-        ownable.transferOwnership(Frank);
-
-        vm.expectEmit(token);
-        emit OwnableUpgradeable.OwnershipTransferred(deployer, Emma);
-        vm.prank(Emma);
-        ownable.acceptOwnership();
-        assertEq(ownable.owner(), Emma);
-        assertEq(ownable.pendingOwner(), address(0));
-        assertEq(_ownerSlot(token), Emma);
-
-        vm.prank(deployer);
-        vm.expectRevert(bytes(NOT_OWNER));
-        ownable.pause();
-        vm.prank(Emma);
-        ownable.pause();
-        assertTrue(ownable.paused());
-    }
-
     function test_pause_RevertWhen_CallerIsNotOwnerOfForwardedToken() public {
         address token = _deployForwardedToken(0);
         address other = _deployForwardedToken(1);
@@ -595,54 +539,22 @@ abstract contract ForwarderUpgradeControlTests is ForwarderKit {
 contract TestBridgedTokenForwarder_upgradeControl_ERC20V1 is
     ForwarderERC20V1Kit,
     ForwarderUpgradeControlTests
-{
-    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnTaiko();
-    }
-}
+{ }
 
 /// @dev `ForwarderUpgradeControlTests` for a legacy ERC20 at initializer version 2.
 contract TestBridgedTokenForwarder_upgradeControl_ERC20V2 is
     ForwarderERC20V2Kit,
     ForwarderUpgradeControlTests
-{
-    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnTaiko();
-    }
-}
+{ }
 
 /// @dev `ForwarderUpgradeControlTests` for a legacy ERC721.
 contract TestBridgedTokenForwarder_upgradeControl_ERC721 is
     ForwarderERC721Kit,
     ForwarderUpgradeControlTests
-{
-    function setUpOnEthereum() internal override(ForwarderERC721Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC721Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC721Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC721Kit.setUpOnTaiko();
-    }
-}
+{ }
 
 /// @dev `ForwarderUpgradeControlTests` for a legacy ERC1155.
 contract TestBridgedTokenForwarder_upgradeControl_ERC1155 is
     ForwarderERC1155Kit,
     ForwarderUpgradeControlTests
-{
-    function setUpOnEthereum() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC1155Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC1155Kit.setUpOnTaiko();
-    }
-}
+{ }

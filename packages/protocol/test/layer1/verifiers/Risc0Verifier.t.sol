@@ -54,49 +54,35 @@ contract Risc0VerifierTest is Test {
     }
 
     function test_verifyProof_RevertWhen_RemoteVerifierFails() external {
-        verifier.setImageIdTrusted(BLOCK_IMAGE_ID, true);
-        verifier.setImageIdTrusted(AGGREGATION_IMAGE_ID, true);
-        bytes memory seal = bytes("seal");
-        bytes memory proof = abi.encode(seal, BLOCK_IMAGE_ID, AGGREGATION_IMAGE_ID);
-        bytes32 publicInput = LibPublicInput.hashPublicInputs(
-            bytes32(uint256(1)), address(verifier), address(0), CHAIN_ID
-        );
-        bytes32 r0AggregationPublicInput =
-            LibPublicInput.hashZKAggregationPublicInputs(BLOCK_IMAGE_ID, publicInput);
-        bytes32 journalDigest = sha256(abi.encodePacked(r0AggregationPublicInput));
-
-        vm.mockCallRevert(
-            REMOTE,
-            abi.encodeCall(IRiscZeroVerifier.verify, (seal, AGGREGATION_IMAGE_ID, journalDigest)),
-            "fail"
-        );
+        (bytes memory proof, bytes memory remoteCall) = _trustedProof();
+        vm.mockCallRevert(REMOTE, remoteCall, "fail");
 
         vm.expectRevert(Risc0Verifier.RISC_ZERO_INVALID_PROOF.selector);
         verifier.verifyProof(0, bytes32(uint256(1)), proof);
     }
 
     function test_verifyProof_SucceedsAndCallsRemoteVerifier() external {
+        (bytes memory proof, bytes memory remoteCall) = _trustedProof();
+        vm.expectCall(REMOTE, remoteCall);
+        vm.mockCall(REMOTE, remoteCall, "");
+
+        verifier.verifyProof(0, bytes32(uint256(1)), proof);
+    }
+
+    /// @dev Trusts both images and builds a proof with the call that the remote verifier must get.
+    function _trustedProof() private returns (bytes memory proof_, bytes memory remoteCall_) {
         verifier.setImageIdTrusted(BLOCK_IMAGE_ID, true);
         verifier.setImageIdTrusted(AGGREGATION_IMAGE_ID, true);
         bytes memory seal = bytes("seal");
-        bytes memory proof = abi.encode(seal, BLOCK_IMAGE_ID, AGGREGATION_IMAGE_ID);
+        proof_ = abi.encode(seal, BLOCK_IMAGE_ID, AGGREGATION_IMAGE_ID);
+
         bytes32 publicInput = LibPublicInput.hashPublicInputs(
             bytes32(uint256(1)), address(verifier), address(0), CHAIN_ID
         );
         bytes32 r0AggregationPublicInput =
             LibPublicInput.hashZKAggregationPublicInputs(BLOCK_IMAGE_ID, publicInput);
         bytes32 journalDigest = sha256(abi.encodePacked(r0AggregationPublicInput));
-
-        vm.expectCall(
-            REMOTE,
-            abi.encodeCall(IRiscZeroVerifier.verify, (seal, AGGREGATION_IMAGE_ID, journalDigest))
-        );
-        vm.mockCall(
-            REMOTE,
-            abi.encodeCall(IRiscZeroVerifier.verify, (seal, AGGREGATION_IMAGE_ID, journalDigest)),
-            ""
-        );
-
-        verifier.verifyProof(0, bytes32(uint256(1)), proof);
+        remoteCall_ =
+            abi.encodeCall(IRiscZeroVerifier.verify, (seal, AGGREGATION_IMAGE_ID, journalDigest));
     }
 }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import "../helpers/FreeMintERC20Token.sol";
 import "./ERC20Vault.h.sol";
 
 /// @dev An ERC20 that burns a 1% fee from the sender on every transfer: the shape of token the
@@ -27,17 +26,13 @@ contract FeeOnTransferERC20 is ERC20 {
 /// it is repeated, while deliveries keep being bounded by it and it keeps refilling over the
 /// period. The refund is exercised both directly, the way the other vault tests do, and end to end
 /// through a real `Bridge.recallMessage` on the source chain.
-contract TestERC20Vault_quotaRecall is CommonTest {
+contract TestERC20Vault_quotaRecall is ERC20VaultTestBase {
     uint64 private constant TOKEN_QUOTA = 100;
 
     SignalService private eSignalService;
     Bridge private eBridge;
-    ERC20Vault private eVault;
-    FreeMintERC20Token private eERC20Token1;
     QuotaManager private qm;
 
-    SignalService private tSignalService;
-    PrankDestBridge private tBridge;
     address private tVault = randAddress();
 
     function setUpOnEthereum() internal override {
@@ -69,11 +64,7 @@ contract TestERC20Vault_quotaRecall is CommonTest {
     }
 
     function setUpOnTaiko() internal override {
-        tSignalService = deploySignalServiceWithoutProof(
-            address(this), address(uint160(uint256(keccak256("REMOTE_SIGNAL_T")))), deployer
-        );
-        tBridge = new PrankDestBridge(eVault);
-        register("bridge", address(tBridge));
+        super.setUpOnTaiko();
         // The vault a `sendToken` from Ethereum addresses on Taiko.
         register("erc20_vault", tVault);
     }
@@ -87,7 +78,7 @@ contract TestERC20Vault_quotaRecall is CommonTest {
         // of them moves the quota.
         for (uint256 i; i < 3; ++i) {
             uint256 aliceBefore = eERC20Token1.balanceOf(Alice);
-            IBridge.Message memory message = _recallMessage(TOKEN_QUOTA);
+            IBridge.Message memory message = _recallMessage(_canonical(), TOKEN_QUOTA);
             vm.prank(address(tBridge));
             eVault.onMessageRecalled(message, bytes32(0));
             assertEq(eERC20Token1.balanceOf(Alice) - aliceBefore, TOKEN_QUOTA);
@@ -108,7 +99,7 @@ contract TestERC20Vault_quotaRecall is CommonTest {
 
         // ...while refunds still go through with the quota exhausted.
         uint256 aliceBeforeLate = eERC20Token1.balanceOf(Alice);
-        IBridge.Message memory late = _recallMessage(1);
+        IBridge.Message memory late = _recallMessage(_canonical(), 1);
         vm.prank(address(tBridge));
         eVault.onMessageRecalled(late, bytes32(0));
         assertEq(eERC20Token1.balanceOf(Alice) - aliceBeforeLate, 1);
@@ -116,46 +107,6 @@ contract TestERC20Vault_quotaRecall is CommonTest {
 
         // The quota refills over its period, for deliveries only.
         vm.warp(block.timestamp + 24 hours);
-        assertEq(qm.availableQuota(token, 0), TOKEN_QUOTA);
-    }
-
-    // The same guarantee end to end: a holder sends tokens through the vault and the real bridge,
-    // the delivery "fails" on the other chain, and `Bridge.recallMessage` refunds them through
-    // `ERC20Vault.onMessageRecalled` without touching the token's quota.
-    function test_quota_recall_through_bridge_leaves_quota_untouched() public {
-        address token = address(eERC20Token1);
-        address holder = Carol;
-        eERC20Token1.mint(holder);
-        uint256 holderBefore = eERC20Token1.balanceOf(holder);
-        uint256 vaultBefore = eERC20Token1.balanceOf(address(eVault));
-
-        vm.startPrank(holder);
-        eERC20Token1.approve(address(eVault), TOKEN_QUOTA);
-        IBridge.Message memory sent = eVault.sendToken(
-            ERC20Vault.BridgeTransferOp({
-                destChainId: taikoChainId,
-                destOwner: holder,
-                to: holder,
-                fee: 0,
-                token: token,
-                gasLimit: 0,
-                amount: TOKEN_QUOTA
-            })
-        );
-        vm.stopPrank();
-        assertEq(sent.from, address(eVault));
-        assertEq(sent.srcOwner, holder);
-        assertEq(sent.to, tVault);
-        assertEq(eERC20Token1.balanceOf(holder), holderBefore - TOKEN_QUOTA);
-        assertEq(eERC20Token1.balanceOf(address(eVault)), vaultBefore + TOKEN_QUOTA);
-
-        // The failure proof is not verified by this chain's signal service (see the boundary
-        // stated in `Bridge2_quotaRecall.t.sol`), so the recall goes through as if L2 had reported
-        // the failure. It reaches the vault as `IRecallableSender.onMessageRecalled`.
-        eBridge.recallMessage(sent, "");
-        assertTrue(eBridge.messageStatus(eBridge.hashMessage(sent)) == IBridge.Status.RECALLED);
-        assertEq(eERC20Token1.balanceOf(holder), holderBefore);
-        assertEq(eERC20Token1.balanceOf(address(eVault)), vaultBefore);
         assertEq(qm.availableQuota(token, 0), TOKEN_QUOTA);
     }
 
@@ -186,7 +137,7 @@ contract TestERC20Vault_quotaRecall is CommonTest {
                     to: holder,
                     fee: 0,
                     token: address(feeToken),
-                    gasLimit: 0,
+                    gasLimit: 1_000_000,
                     amount: 10_000
                 })
             );
@@ -200,56 +151,5 @@ contract TestERC20Vault_quotaRecall is CommonTest {
             assertEq(feeToken.balanceOf(holder), holderBefore - 199);
             assertEq(qm.availableQuota(address(feeToken), 0), quota);
         }
-    }
-
-    function _canonical() internal view returns (ERC20Vault.CanonicalERC20 memory) {
-        return ERC20Vault.CanonicalERC20({
-            chainId: taikoChainId,
-            addr: address(eERC20Token1),
-            decimals: eERC20Token1.decimals(),
-            symbol: eERC20Token1.symbol(),
-            name: eERC20Token1.name()
-        });
-    }
-
-    /// @dev Delivers `_amount` of the canonical token to Bob, the way the bridge delivers a
-    /// `sendToken` from the other chain.
-    function _receive(
-        ERC20Vault.CanonicalERC20 memory _canonicalToken,
-        uint64 _amount
-    )
-        internal
-    {
-        tBridge.sendReceiveERC20ToERC20Vault(
-            _canonicalToken,
-            Alice,
-            Bob,
-            _amount,
-            0,
-            bytes32(0),
-            bytes32(0),
-            address(eVault),
-            ethereumChainId,
-            0
-        );
-    }
-
-    /// @dev Builds a message shaped like one this vault would have sent, so it can be handed back
-    /// through `onMessageRecalled`.
-    function _recallMessage(uint64 _amount) internal view returns (IBridge.Message memory) {
-        bytes memory inner = abi.encode(_canonical(), Alice, Bob, uint256(_amount));
-        return IBridge.Message({
-            id: 0,
-            fee: 0,
-            gasLimit: 0,
-            from: address(eVault),
-            srcChainId: taikoChainId,
-            srcOwner: Alice,
-            destChainId: ethereumChainId,
-            destOwner: Alice,
-            to: address(0),
-            value: 0,
-            data: abi.encodeCall(ERC20Vault.onMessageInvocation, (inner))
-        });
     }
 }

@@ -20,9 +20,10 @@ contract TestBridge2_sendMessage is TestBridge2Base {
         vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
         eBridge.sendMessage(message);
 
+        // Ether that does not match the message is reported last.
         message.srcOwner = Alice;
         vm.expectRevert(EssentialContract.ZERO_ADDRESS.selector);
-        eBridge.sendMessage(message);
+        eBridge.sendMessage{ value: 1 }(message);
 
         message.destOwner = Bob;
         vm.expectRevert(Bridge.B_INVALID_CHAINID.selector);
@@ -30,34 +31,37 @@ contract TestBridge2_sendMessage is TestBridge2Base {
 
         message.destChainId = taikoChainId + 1;
         vm.expectRevert(Bridge.B_INVALID_CHAINID.selector);
-        eBridge.sendMessage(message);
+        eBridge.sendMessage{ value: 1 }(message);
 
         message.destChainId = ethereumChainId;
         vm.expectRevert(Bridge.B_INVALID_CHAINID.selector);
-        eBridge.sendMessage(message);
+        eBridge.sendMessage{ value: 1 }(message);
 
         // an bridge has been registered for destChainId
         message.destChainId = taikoChainId;
-        eBridge.sendMessage(message); // id = 0
+        (bytes32 mhash, IBridge.Message memory m) = eBridge.sendMessage(message); // id = 0
+        assertTrue(eBridge.isMessageSent(m));
 
         message.value = 10_000_000;
         message.gasLimit = 20_000_000;
         message.fee = 30_000_000;
+        message.from = Alice; // Ignored: the bridge records the caller
 
         vm.expectRevert(Bridge.B_INVALID_VALUE.selector);
 
         message.data = "hello";
         eBridge.sendMessage(message);
 
-        (bytes32 mhash, IBridge.Message memory m) =
-            eBridge.sendMessage{ value: 40_000_000 }(message);
+        (mhash, m) = eBridge.sendMessage{ value: 40_000_000 }(message);
         assertEq(m.id, 1);
+        assertEq(m.from, Carol);
         assertEq(m.srcOwner, Alice); // Not Carol
         assertEq(m.srcChainId, ethereumChainId);
         assertEq(mhash, eBridge.hashMessage(m));
+        assertTrue(eBridge.isMessageSent(m));
 
         m.id = 0;
-        m.from = address(0);
+        m.from = Alice;
         m.srcChainId = 0;
         assertEq(keccak256(abi.encode(message)), keccak256(abi.encode(m)));
 
@@ -83,7 +87,6 @@ contract TestBridge2_sendMessage is TestBridge2Base {
         eBridge.sendMessage(message);
 
         uint32 minGasLimit = eBridge.getMessageMinGasLimit(message.data.length);
-        console2.log("minGasLimit:", minGasLimit);
 
         message.gasLimit = minGasLimit - 1;
         vm.expectRevert(Bridge.B_INVALID_GAS_LIMIT.selector);

@@ -54,50 +54,36 @@ contract SP1VerifierTest is Test {
     }
 
     function test_verifyProof_RevertWhen_RemoteVerifierFails() external {
-        verifier.setProgramTrusted(AGGREGATION_VKEY, true);
-        verifier.setProgramTrusted(PROGRAM_VKEY, true);
-        bytes memory succinctProof = hex"abcd";
-        bytes memory proof = _makeProof(succinctProof);
-
-        bytes32 publicInput = LibPublicInput.hashPublicInputs(
-            bytes32(uint256(1)), address(verifier), address(0), CHAIN_ID
-        );
-        bytes32 sp1AggregationPublicInput =
-            LibPublicInput.hashZKAggregationPublicInputs(PROGRAM_VKEY, publicInput);
-
-        vm.mockCallRevert(
-            REMOTE,
-            abi.encodeCall(
-                ISP1Verifier.verifyProof,
-                (AGGREGATION_VKEY, abi.encodePacked(sp1AggregationPublicInput), succinctProof)
-            ),
-            "fail"
-        );
+        (bytes memory proof, bytes memory remoteCall) = _trustedProof();
+        vm.mockCallRevert(REMOTE, remoteCall, "fail");
 
         vm.expectRevert(SP1Verifier.SP1_INVALID_PROOF.selector);
         verifier.verifyProof(0, bytes32(uint256(1)), proof);
     }
 
     function test_verifyProof_Succeeds() external {
+        (bytes memory proof, bytes memory remoteCall) = _trustedProof();
+        vm.expectCall(REMOTE, remoteCall);
+        vm.mockCall(REMOTE, remoteCall, "");
+
+        verifier.verifyProof(0, bytes32(uint256(1)), proof);
+    }
+
+    /// @dev Trusts both keys and builds a proof with the call that the remote verifier must get.
+    function _trustedProof() private returns (bytes memory proof_, bytes memory remoteCall_) {
         verifier.setProgramTrusted(AGGREGATION_VKEY, true);
         verifier.setProgramTrusted(PROGRAM_VKEY, true);
         bytes memory succinctProof = hex"abcd";
-        bytes memory proof = _makeProof(succinctProof);
+        proof_ = _makeProof(succinctProof);
 
         bytes32 publicInput = LibPublicInput.hashPublicInputs(
             bytes32(uint256(1)), address(verifier), address(0), CHAIN_ID
         );
         bytes32 sp1AggregationPublicInput =
             LibPublicInput.hashZKAggregationPublicInputs(PROGRAM_VKEY, publicInput);
-
-        bytes memory expectedCall = abi.encodeCall(
+        remoteCall_ = abi.encodeCall(
             ISP1Verifier.verifyProof,
             (AGGREGATION_VKEY, abi.encodePacked(sp1AggregationPublicInput), succinctProof)
         );
-
-        vm.expectCall(REMOTE, expectedCall);
-        vm.mockCall(REMOTE, expectedCall, "");
-
-        verifier.verifyProof(0, bytes32(uint256(1)), proof);
     }
 }

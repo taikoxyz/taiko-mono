@@ -19,89 +19,34 @@ The bridge distinguishes 4 different token types: `Ether`, `ERC20`, `ERC1155`, `
 
 #### Bridging Ether
 
-If user wants to bridge ether, he/she will initiate a bridge transaction with `sendMessage` on the source chain which includes:
-
-```
-    struct Message {
-        // Message ID whose value is automatically assigned.
-        uint64 id;
-        // The max processing fee for the relayer. This fee has 3 parts:
-        // - the fee for message calldata.
-        // - the minimal fee reserve for general processing, excluding function call.
-        // - the invocation fee for the function call.
-        // Any unpaid fee will be refunded to the destOwner on the destination chain.
-        // Note that fee must be 0 if gasLimit is 0, or large enough to make the invocation fee
-        // non-zero.
-        uint64 fee;
-        // gasLimit that the processMessage call must have.
-        uint32 gasLimit;
-        // The address, EOA or contract, that interacts with this bridge.
-        // The value is automatically assigned.
-        address from;
-        // Source chain ID whose value is automatically assigned.
-        uint64 srcChainId;
-        // The owner of the message on the source chain.
-        address srcOwner;
-        // Destination chain ID where the `to` address lives.
-        uint64 destChainId;
-        // The owner of the message on the destination chain.
-        address destOwner;
-        // The destination address on the destination chain.
-        address to;
-        // value to invoke on the destination chain.
-        uint256 value;
-        // callData to invoke on the destination chain.
-        bytes data;
-    }
-```
+If user wants to bridge ether, he/she will initiate a bridge transaction with `sendMessage` on the source chain with an [`IBridge.Message`](./IBridge.sol):
 
 - `value` and `fee` must sum to `msg.value`.
 - The destination chain's ID (must be enabled via setting `addressResolver` for `${chainID}.bridge`).
 
-Inside the `sendMessage` call, the `msg.value` amount of Ether is kept in the Bridge contract, then a `signal` is created from the message, and a `key` is stored on the srcChain bridge contract address. The `key` is a hash of the `signal` and the srcChain bridge contract address. The `key` is stored on the `Bridge` contract with a value of `1`, and a `MessageSent` event is emitted for the relayer to pick up.
+Inside the `sendMessage` call, the `msg.value` amount of Ether is kept in the Bridge contract, a `MessageSent` event is emitted for the relayer to pick up, and the hash of the message is sent as a `signal` to the `SignalService` of the srcChain. The `SignalService` stores the `signal` at a slot derived from the srcChain ID, the address of the srcChain bridge and the `signal` itself.
 
 #### Bridging other tokens
 
 If user wants to bridge other tokens (`ERC20`, `ERC1155` or `ERC721`.) he/she will just indirectly initiate a bridge transaction (`sendMessage`) by interacting with the corresponding token vault contracts.
 
-In case of ERC20 the transaction can be initiated by initializing a struct (below) and calling `sendToken`:
+In case of ERC20 the transaction can be initiated by initializing [`ERC20Vault.BridgeTransferOp`](../vault/ERC20Vault.sol) and calling `sendToken`.
 
-```
-  struct BridgeTransferOp {
-        uint64 destChainId;
-        address destOwner;
-        address to;
-        uint64 fee;
-        address token;
-        uint32 gasLimit;
-        uint256 amount;
-    }
-```
-
-In case of `ERC1155` or `ERC721`, the mechanism is the same but struct looks like this:
-
-```
-    struct BridgeTransferOp {
-        uint64 destChainId;
-        address destOwner;
-        address to;
-        uint64 fee;
-        address token;
-        uint32 gasLimit;
-        uint256[] tokenIds;
-        uint256[] amounts;
-    }
-```
+In case of `ERC1155` or `ERC721`, the mechanism is the same but the struct is [`BaseNFTVault.BridgeTransferOp`](../vault/BaseNFTVault.sol).
 
 ### Process message
 
-If the `processingFee` is set to 0, only the user can call `processMessage`. Otherwise, either the user or an off-chain relayer can process the message. Let's explain the next steps in the case of a relayer -- the user will have to do the same steps anyways. In the case of a relayer, the relayer picks up the event and **generates a proof from srcChain** -- this can be obtained with `eth_getProof` on the srcChain bridge contract. This proof is sent along with the signal to `processMessage` on the destChain bridge contract.
+If the message's `gasLimit` is 0, only the message's `destOwner` can call `processMessage`. Otherwise, either the user or an off-chain relayer can process the message. Let's explain the next steps in the case of a relayer -- the user will have to do the same steps anyways. In the case of a relayer, the relayer picks up the event and **generates a proof from srcChain** -- this can be obtained with `eth_getProof` on the srcChain `SignalService` contract. This proof is sent along with the signal to `processMessage` on the destChain bridge contract.
 
-The `processMessage` call will first check that the message has not been processed yet, this status is stored in the destination chain's bridge contract state as `statuses`. Next, the proof (that the message is indeed sent to the SignalService on the source chain) is checked inside `verifySignalReceived`. The check is read-only: the bridge does not cache the received signal in the SignalService, because the message status already prevents the message from being processed twice. The proof demonstrates that the storage on the `Bridge` contract on srcChain contains the `key` with a value of `1`. `LibSecureMerkleTrie` takes the proof, the signal, and the message sender address to check the `key` is set on the srcChain bridge contract state. This verifies that the message is sent on srcChain. Next, `verifySignalReceived` gets the header hash on destChain of the header height specified in the proof. It then checks that this hash is equal to the hash specified in the proof. This will verify that the message is received on destChain.
+The `processMessage` call will first check that the message has not been processed yet, this status is stored in the destination chain's bridge contract state as `messageStatus`. Next, the proof (that the message is indeed sent to the SignalService on the source chain) is checked inside `verifySignalReceived`. The check is read-only: the bridge does not cache the received signal in the SignalService, because the message status already prevents the message from being processed twice. An empty proof is enough if anyone has already proved the `signal` to the SignalService on destChain, which then has it cached. For any other proof, `verifySignalReceived` first checks that the state root in the proof is the one that destChain has saved for the srcChain block named in the proof. `LibTrieProof` then checks that, under that state root, the `SignalService` on srcChain stores the `signal` of the srcChain bridge. This verifies that the message is sent on srcChain.
 
-The `processMessage` call will then proceed to invoke the message call, which will actually take the Ether from the vault and send it to the specified address. If it succeeds, it will mark the message as "DONE" on the srcChain bridge state. If it fails, it will mark the message as "RETRIABLE" and send the Ether back to the vault. Later, `retryMessage` can be called **only** by the user (`processMessage` cannot be called again for this message by the relayer).
+Etna chains use [`EtnaSignalService`](../signal/EtnaSignalService.sol) instead of `SignalService`. It has no cache and rejects an empty proof, so every message needs a full proof. On an Etna L2, a proof can also name the timestamp of an L2 block. The state root then comes from the EIP-4788 beacon roots contract.
 
-One failure is not recorded. If a relayer's call fails while the recipient is one of the token vaults registered in the resolver (`erc20_vault`, `erc721_vault`, `erc1155_vault`) and that vault reports that it is inside one of its own non-reentrant functions (`inNonReentrant()`), `processMessage` reverts with `B_RECIPIENT_LOCKED` and the message stays unprocessed. A failure in that state comes from the vault already running earlier in the same transaction, not from the message, so it is not recorded and no relayer fee is paid for it. No other recipient is asked for its lock, so a failed delivery to any other recipient is always recorded as "RETRIABLE", where anyone can retry it.
+The `processMessage` call will then proceed to invoke the message call, which will actually take the Ether from the destChain bridge and send it to the specified address. If it succeeds, it will mark the message as "DONE" on the destChain bridge state. If it fails, it will mark the message as "RETRIABLE" and the Ether stays in the bridge. Later, anyone can call `retryMessage`, except that only the `destOwner` can do so if the `gasLimit` is 0 or if it is the last attempt (`processMessage` cannot be called again for this message).
+
+Some messages are never invoked: those to the zero address, to the destChain bridge or to its `SignalService`, and those whose `data` has 4 bytes or more and does not start with the selector of `onMessageInvocation`. `processMessage` marks such a message as "DONE" and sends its Ether to the `destOwner`.
+
+One failure is not recorded. If a relayer's call fails while the recipient is one of the token vaults registered in the resolver (`erc20_vault`, `erc721_vault`, `erc1155_vault`) and that vault reports that it is inside one of its own non-reentrant functions (`inNonReentrant()`), `processMessage` reverts with `B_RECIPIENT_LOCKED` and the message stays unprocessed. A failure in that state comes from the vault already running earlier in the same transaction, not from the message, so it is not recorded and no relayer fee is paid for it. No other recipient is asked for its lock, so a failed delivery to any other recipient never reverts for this reason.
 
 A call made directly from an account cannot meet this revert. The vault's lock is transient storage, which is empty at the start of every transaction and of every gas estimation, so the lock can be held only if the caller entered the vault earlier in the same transaction. The relayer and the bridge UI both call `processMessage` directly, so neither their gas estimates nor their transactions can be refused this way. A relayer that calls the bridge through a contract of its own must not enter a vault before it relays: the relayer in this repository does not retry a message whose gas estimate reverts.
 

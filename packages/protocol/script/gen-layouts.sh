@@ -2,13 +2,10 @@
 
 # Storage Layout Generation Script
 #
-# Generates storage layout as separate *Layout.sol files.
+# Writes the storage layout of each contract, as comments, to <Contract>_Layout.sol beside it.
 #
 # Usage: ./gen-layouts.sh <profile>
 #   profile: shared, layer1, or layer2
-#
-# For each contract FooBar.sol, creates FooBarLayout.sol with storage layout as comments.
-# Re-running the script replaces old layout files with updated ones.
 
 set -euo pipefail
 
@@ -24,7 +21,6 @@ contracts_shared=(
 "contracts/shared/bridge/Bridge.sol:Bridge"
 "contracts/shared/common/DefaultResolver.sol:DefaultResolver"
 "contracts/shared/signal/SignalService.sol:SignalService"
-"contracts/shared/fork-router/ForkRouter.sol:ForkRouter"
 )
 
 # Layer 1 contracts
@@ -113,18 +109,7 @@ case "$profile" in
     *) echo "❌ Error: Invalid profile '$profile'"; echo "Usage: $0 <shared|layer1|layer2>"; exit 1 ;;
 esac
 
-# Process contracts
-failed=0
+# Process contracts; the first failure ends the script
 for contract in "${contracts[@]}"; do
-    update_contract_layout "$contract" "$profile" || ((failed++))
+    update_contract_layout "$contract" "$profile"
 done
-
-# Summary
-echo ""
-echo "=========================================="
-if [ $failed -eq 0 ]; then
-    echo "✅ All ${#contracts[@]} contracts updated successfully!"
-else
-    echo "⚠️  ${failed}/${#contracts[@]} contracts failed"
-    exit 1
-fi

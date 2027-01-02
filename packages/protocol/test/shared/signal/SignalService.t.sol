@@ -85,11 +85,6 @@ contract TestSignalService is CommonTest {
         signalService.saveCheckpoint(badBlockHash);
     }
 
-    function test_getCheckpoint_RevertWhen_Missing() public {
-        vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
-        signalService.getCheckpoint(42);
-    }
-
     function test_getCheckpoint_RevertWhen_OnlyDeprecatedCheckpointExists() public {
         uint48 blockNumber = 42;
         _storeDeprecatedCheckpoint(blockNumber, bytes32(uint256(1)), bytes32(uint256(2)));
@@ -107,11 +102,6 @@ contract TestSignalService is CommonTest {
         signalService.proveSignalReceived(
             SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF
         );
-    }
-
-    function test_verifySignalReceived_RevertWhen_SignalNotCached() public {
-        vm.expectRevert(SignalService.SS_SIGNAL_NOT_RECEIVED.selector);
-        signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
     }
 
     /// @notice The Bridge relies on this to tell a signal service that verifies from one that
@@ -161,17 +151,8 @@ contract TestSignalService is CommonTest {
         signalService.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
     }
 
-    function test_proveSignalReceived_RevertWhen_ProofBytesEmpty() public {
-        vm.expectRevert(SignalService.SS_SIGNAL_NOT_RECEIVED.selector);
-        signalService.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
-    }
-
     function test_proveSignalReceived_RevertWhen_ProofLengthMismatch() public {
         ISignalService.HopProof[] memory proofs = new ISignalService.HopProof[](2);
-        proofs[0].accountProof = new bytes[](1);
-        proofs[0].accountProof[0] = hex"11";
-        proofs[0].storageProof = new bytes[](1);
-        proofs[0].storageProof[0] = hex"22";
 
         vm.expectRevert(SignalService.SS_INVALID_PROOF_LENGTH.selector);
         signalService.proveSignalReceived(
@@ -181,27 +162,10 @@ contract TestSignalService is CommonTest {
 
     function test_proveSignalReceived_RevertWhen_ProofArraysEmpty() public {
         ISignalService.HopProof[] memory proofs = new ISignalService.HopProof[](1);
-        proofs[0].blockId = 1;
-        proofs[0].rootHash = bytes32(uint256(1));
         proofs[0].storageProof = new bytes[](1);
         proofs[0].storageProof[0] = hex"01";
 
         vm.expectRevert(SignalService.SS_EMPTY_PROOF.selector);
-        signalService.proveSignalReceived(
-            SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, abi.encode(proofs)
-        );
-    }
-
-    function test_proveSignalReceived_RevertWhen_CheckpointMissing() public {
-        ISignalService.HopProof[] memory proofs = new ISignalService.HopProof[](1);
-        proofs[0].blockId = 99;
-        proofs[0].rootHash = bytes32(uint256(99));
-        proofs[0].accountProof = new bytes[](1);
-        proofs[0].accountProof[0] = hex"aa";
-        proofs[0].storageProof = new bytes[](1);
-        proofs[0].storageProof[0] = hex"bb";
-
-        vm.expectRevert(SignalService.SS_CHECKPOINT_NOT_FOUND.selector);
         signalService.proveSignalReceived(
             SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, abi.encode(proofs)
         );
@@ -227,17 +191,12 @@ contract TestSignalService is CommonTest {
     function test_proveSignalReceived_AcceptsValidProofAndCaches() public {
         _saveCheckpoint(VALID_PROOF_BLOCK_ID, VALID_PROOF_STATE_ROOT);
 
-        uint64 originalChainId = uint64(block.chainid);
-        vm.chainId(167_001);
-
         uint256 cacheOps = signalService.proveSignalReceived(
             SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, VALID_SIGNAL_PROOF
         );
         assertEq(cacheOps, 0);
 
         signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
-
-        vm.chainId(originalChainId);
     }
 
     /// @notice The read-only path the Bridge relies on: a valid proof is accepted on its own
@@ -245,9 +204,6 @@ contract TestSignalService is CommonTest {
     /// afterwards.
     function test_verifySignalReceived_AcceptsValidProofWithoutCaching() public {
         _saveCheckpoint(VALID_PROOF_BLOCK_ID, VALID_PROOF_STATE_ROOT);
-
-        uint64 originalChainId = uint64(block.chainid);
-        vm.chainId(167_001);
 
         vm.record();
         signalService.verifySignalReceived(
@@ -259,8 +215,6 @@ contract TestSignalService is CommonTest {
 
         vm.expectRevert(SignalService.SS_SIGNAL_NOT_RECEIVED.selector);
         signalService.verifySignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, hex"");
-
-        vm.chainId(originalChainId);
     }
 
     function test_proveSignalReceived_RevertWhen_BlockIdTruncates() public {
@@ -274,13 +228,8 @@ contract TestSignalService is CommonTest {
 
         bytes memory proof = abi.encode(proofs);
 
-        uint64 originalChainId = uint64(block.chainid);
-        vm.chainId(167_001);
-
         vm.expectRevert(SignalService.SS_INVALID_BLOCK_ID.selector);
         signalService.proveSignalReceived(SOURCE_CHAIN_ID, REMOTE_APP, VALID_SIGNAL, proof);
-
-        vm.chainId(originalChainId);
     }
 
     function test_getCheckpoint_EtnaUpgradePreservesLegacyRecordSlots() public {

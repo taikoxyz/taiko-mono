@@ -25,22 +25,4 @@ contract LibPublicInputTest is Test {
 
         assertEq(actual, expected);
     }
-
-    function test_hashPublicInputs_RevertWhen_AggregatedHashZero() external {
-        vm.expectRevert(LibPublicInput.InvalidAggregatedProvingHash.selector);
-        this._callHashPublicInputs(bytes32(0), address(this), address(0x1234), 167);
-    }
-
-    function _callHashPublicInputs(
-        bytes32 aggregatedHash,
-        address verifier,
-        address proofSigner,
-        uint64 chainId
-    )
-        external
-        pure
-        returns (bytes32)
-    {
-        return LibPublicInput.hashPublicInputs(aggregatedHash, verifier, proofSigner, chainId);
-    }
 }

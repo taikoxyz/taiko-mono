@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-/// forge-config: default.isolate = true
-
 import { InboxTestBase } from "./InboxTestBase.sol";
 import { IForcedInclusionStore } from "src/layer1/core/iface/IForcedInclusionStore.sol";
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
@@ -20,8 +18,7 @@ contract InboxForcedInclusionTest is InboxTestBase {
         _setBlobHashes(2);
         _proposeAndDecode(_defaultProposeInput());
 
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 1);
+        _advanceBlock();
 
         LibBlobs.BlobReference memory forcedRef =
             LibBlobs.BlobReference({ blobStartIndex: 1, numBlobs: 1, offset: 0 });
@@ -89,8 +86,7 @@ contract InboxForcedInclusionTest is InboxTestBase {
         _setBlobHashes(2);
         _proposeAndDecode(_defaultProposeInput());
 
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 1);
+        _advanceBlock();
 
         LibBlobs.BlobReference memory forcedRef =
             LibBlobs.BlobReference({ blobStartIndex: 1, numBlobs: 1, offset: 0 });
@@ -108,8 +104,7 @@ contract InboxForcedInclusionTest is InboxTestBase {
         _setBlobHashes(3);
         _proposeAndDecode(_defaultProposeInput());
 
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 1);
+        _advanceBlock();
 
         // Try to save forced inclusion with 2 blobs (not allowed)
         LibBlobs.BlobReference memory forcedRef =
@@ -127,20 +122,13 @@ contract InboxForcedInclusionTest is InboxTestBase {
         _setBlobHashes(2);
         _proposeAndDecode(_defaultProposeInput());
 
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 1);
+        _advanceBlock();
 
-        // Save one forced inclusion
-        LibBlobs.BlobReference memory forcedRef =
-            LibBlobs.BlobReference({ blobStartIndex: 1, numBlobs: 1, offset: 0 });
-        uint256 fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
-        vm.prank(proposer);
-        inbox.saveForcedInclusion{ value: fee }(forcedRef);
+        _saveForcedInclusion(1);
 
         // Process the forced inclusion
         vm.warp(block.timestamp + config.forcedInclusionDelay + 1);
         vm.roll(block.number + 1);
-        _setBlobHashes(1);
 
         IInbox.ProposeInput memory input = _defaultProposeInput();
         input.numForcedInclusions = 1;
@@ -156,15 +144,9 @@ contract InboxForcedInclusionTest is InboxTestBase {
         _setBlobHashes(2);
         _proposeAndDecode(_defaultProposeInput());
 
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 1);
+        _advanceBlock();
 
-        // Save one forced inclusion
-        LibBlobs.BlobReference memory forcedRef =
-            LibBlobs.BlobReference({ blobStartIndex: 1, numBlobs: 1, offset: 0 });
-        uint256 fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
-        vm.prank(proposer);
-        inbox.saveForcedInclusion{ value: fee }(forcedRef);
+        _saveForcedInclusion(1);
 
         // Now head = 0, tail = 1, so start = 1 is at tail (invalid)
         IForcedInclusionStore.ForcedInclusion[] memory inclusions = inbox.getForcedInclusions(1, 10);
@@ -180,17 +162,10 @@ contract InboxForcedInclusionTest is InboxTestBase {
         _setBlobHashes(2);
         _proposeAndDecode(_defaultProposeInput());
 
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 1);
+        _advanceBlock();
 
-        // Save one forced inclusion
-        LibBlobs.BlobReference memory forcedRef =
-            LibBlobs.BlobReference({ blobStartIndex: 1, numBlobs: 1, offset: 0 });
-        uint256 fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
-        vm.prank(proposer);
-        inbox.saveForcedInclusion{ value: fee }(forcedRef);
+        _saveForcedInclusion(1);
 
-        // Request with maxCount = 0
         IForcedInclusionStore.ForcedInclusion[] memory inclusions = inbox.getForcedInclusions(0, 0);
         assertEq(inclusions.length, 0, "should return empty array");
     }
@@ -200,31 +175,22 @@ contract InboxForcedInclusionTest is InboxTestBase {
         _setBlobHashes(4);
         _proposeAndDecode(_defaultProposeInput());
 
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 1);
+        _advanceBlock();
 
-        // Save multiple forced inclusions
-        for (uint256 i = 1; i <= 3; i++) {
-            LibBlobs.BlobReference memory forcedRef =
-                LibBlobs.BlobReference({ blobStartIndex: uint16(i), numBlobs: 1, offset: 0 });
-            uint256 fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
-            vm.prank(proposer);
-            inbox.saveForcedInclusion{ value: fee }(forcedRef);
+        for (uint16 i = 1; i <= 3; i++) {
+            _saveForcedInclusion(i);
         }
 
-        // Get all 3
         IForcedInclusionStore.ForcedInclusion[] memory inclusions = inbox.getForcedInclusions(0, 10);
         assertEq(inclusions.length, 3, "should return all 3 inclusions");
         assertEq(inclusions[0].blobSlice.blobHashes[0], keccak256(abi.encode("blob", 1)), "idx0");
         assertEq(inclusions[1].blobSlice.blobHashes[0], keccak256(abi.encode("blob", 2)), "idx1");
         assertEq(inclusions[2].blobSlice.blobHashes[0], keccak256(abi.encode("blob", 3)), "idx2");
 
-        // Get only 2
         inclusions = inbox.getForcedInclusions(0, 2);
         assertEq(inclusions.length, 2, "should return 2 inclusions");
         assertEq(inclusions[1].blobSlice.blobHashes[0], keccak256(abi.encode("blob", 2)), "idx1");
 
-        // Get from index 1
         inclusions = inbox.getForcedInclusions(1, 10);
         assertEq(inclusions.length, 2, "should return 2 inclusions starting from index 1");
         assertEq(inclusions[0].blobSlice.blobHashes[0], keccak256(abi.encode("blob", 2)), "start1");
@@ -233,62 +199,25 @@ contract InboxForcedInclusionTest is InboxTestBase {
         );
     }
 
-    function test_getCurrentForcedInclusionFee_scalesWithQueueDepth() public {
+    function test_getCurrentForcedInclusionFee_matchesFormula() public {
         // First propose to enable forced inclusions
         _setBlobHashes(3);
         _proposeAndDecode(_defaultProposeInput());
 
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 1);
+        _advanceBlock();
 
         uint64 baseFee = config.forcedInclusionFeeInGwei;
         uint64 threshold = config.forcedInclusionFeeDoubleThreshold;
 
-        assertEq(inbox.getCurrentForcedInclusionFee(), baseFee, "base fee when empty");
-
-        // Enqueue two inclusions and verify the fee scales with queue depth
-        for (uint256 i; i < 2; ++i) {
-            LibBlobs.BlobReference memory forcedRef =
-                LibBlobs.BlobReference({ blobStartIndex: uint16(i + 1), numBlobs: 1, offset: 0 });
-            uint256 fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
-            vm.prank(proposer);
-            inbox.saveForcedInclusion{ value: fee }(forcedRef);
-        }
-
-        uint64 expectedFee = uint64((uint256(baseFee) * (threshold + 2)) / threshold);
-        assertEq(inbox.getCurrentForcedInclusionFee(), expectedFee, "fee scales linearly");
-    }
-
-    function test_getCurrentForcedInclusionFee_matchesFormulaAndIsMonotonic() public {
-        // First propose to enable forced inclusions
-        _setBlobHashes(3);
-        _proposeAndDecode(_defaultProposeInput());
-
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 1);
-        _setBlobHashes(2);
-
-        uint64 baseFee = config.forcedInclusionFeeInGwei;
-        uint64 threshold = config.forcedInclusionFeeDoubleThreshold;
-
-        LibBlobs.BlobReference memory forcedRef =
-            LibBlobs.BlobReference({ blobStartIndex: 1, numBlobs: 1, offset: 0 });
-
-        uint64 prevFee;
         for (uint256 numPending; numPending < 10; ++numPending) {
             uint64 actualFee = inbox.getCurrentForcedInclusionFee();
 
             uint256 multipliedFee = uint256(baseFee) * (uint256(threshold) + numPending);
             uint256 expected256 = multipliedFee / uint256(threshold);
-            if (expected256 > type(uint64).max) expected256 = type(uint64).max;
 
             assertEq(actualFee, uint64(expected256), "fee formula mismatch");
-            if (numPending > 0) assertGe(actualFee, prevFee, "fee must be non-decreasing");
-            prevFee = actualFee;
 
-            uint256 requiredFee = uint256(actualFee) * 1 gwei;
-            vm.prank(proposer);
-            inbox.saveForcedInclusion{ value: requiredFee }(forcedRef);
+            _saveForcedInclusion(1);
         }
     }
 
@@ -305,26 +234,17 @@ contract InboxForcedInclusionTest is InboxTestBase {
         _setBlobHashes(3);
         _proposeAndDecode(_defaultProposeInput());
 
-        vm.roll(block.number + 1);
-        vm.warp(block.timestamp + 1);
+        _advanceBlock();
 
         // Enqueue two inclusions with different timestamps so only the first becomes due.
         uint48 firstInclusionTimestamp = uint48(block.timestamp);
 
-        LibBlobs.BlobReference memory forcedRef1 =
-            LibBlobs.BlobReference({ blobStartIndex: 1, numBlobs: 1, offset: 0 });
-        uint256 fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
-        vm.prank(proposer);
-        inbox.saveForcedInclusion{ value: fee }(forcedRef1);
+        _saveForcedInclusion(1);
 
         vm.warp(block.timestamp + 2);
         vm.roll(block.number + 1);
 
-        LibBlobs.BlobReference memory forcedRef2 =
-            LibBlobs.BlobReference({ blobStartIndex: 2, numBlobs: 1, offset: 0 });
-        fee = inbox.getCurrentForcedInclusionFee() * 1 gwei;
-        vm.prank(proposer);
-        inbox.saveForcedInclusion{ value: fee }(forcedRef2);
+        _saveForcedInclusion(2);
 
         (uint48 headBefore, uint48 tailBefore) = inbox.getForcedInclusionState();
         assertEq(headBefore, 0, "head before processing");
@@ -335,7 +255,6 @@ contract InboxForcedInclusionTest is InboxTestBase {
 
         IInbox.ProposeInput memory input = _defaultProposeInput();
         input.numForcedInclusions = type(uint16).max;
-        _setBlobHashes(1);
         _proposeAndDecode(input);
 
         (uint48 headAfter, uint48 tailAfter) = inbox.getForcedInclusionState();

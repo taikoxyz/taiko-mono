@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-/// forge-config: default.isolate = true
-
 import { InboxTestBase } from "./InboxTestBase.sol";
-import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { Inbox } from "src/layer1/core/impl/Inbox.sol";
 import { LibInboxSetup } from "src/layer1/core/libs/LibInboxSetup.sol";
@@ -16,12 +13,7 @@ contract InboxActivationTest is InboxTestBase {
     function setUp() public override {
         super.setUp();
         // Deploy a new inbox without activation for these tests
-        nonActivatedInbox = _deployNonActivatedInbox();
-    }
-
-    function _deployNonActivatedInbox() private returns (Inbox) {
-        address impl = address(new Inbox(config, 0));
-        return Inbox(address(new ERC1967Proxy(impl, abi.encodeCall(Inbox.init, (address(this))))));
+        nonActivatedInbox = _deployInbox();
     }
 
     function test_propose_RevertWhen_NotActivated() public {
@@ -66,148 +58,93 @@ contract InboxActivationTest is InboxTestBase {
     }
 
     function test_activate_RevertWhen_ActivationPeriodExpired() public {
-        // First activation
         nonActivatedInbox.activate(bytes32(uint256(1)));
 
         // Warp past activation window (2 hours)
         vm.warp(block.timestamp + 2 hours + 1);
 
-        // Second activation should fail
         vm.expectRevert(LibInboxSetup.ActivationPeriodExpired.selector);
         nonActivatedInbox.activate(bytes32(uint256(2)));
     }
 
     function test_activate_allowsReactivationWithinWindow() public {
-        // First activation
         nonActivatedInbox.activate(bytes32(uint256(1)));
         uint48 firstActivationTimestamp = nonActivatedInbox.activationTimestamp();
 
         // Warp within activation window
         vm.warp(block.timestamp + 1 hours);
 
-        // Second activation should succeed
         nonActivatedInbox.activate(bytes32(uint256(2)));
 
-        // Activation timestamp should remain the same
         assertEq(
             nonActivatedInbox.activationTimestamp(), firstActivationTimestamp, "timestamp unchanged"
         );
     }
 
     function test_getConfig_returnsImmutableConfig() public view {
-        IInbox.Config memory cfg = inbox.getConfig();
-
-        // Verify key config values match what was set during construction
-        assertEq(cfg.provingWindow, config.provingWindow, "provingWindow mismatch");
-        assertEq(
-            cfg.permissionlessProvingDelay,
-            config.permissionlessProvingDelay,
-            "permissionlessProvingDelay mismatch"
-        );
-        assertEq(cfg.ringBufferSize, config.ringBufferSize, "ringBufferSize mismatch");
-        assertEq(cfg.basefeeSharingPctg, config.basefeeSharingPctg, "basefeeSharingPctg mismatch");
-        assertEq(
-            cfg.forcedInclusionFeeInGwei,
-            config.forcedInclusionFeeInGwei,
-            "forcedInclusionFeeInGwei mismatch"
-        );
-        assertEq(cfg.proofVerifier, config.proofVerifier, "proofVerifier mismatch");
-        assertEq(cfg.proposerChecker, config.proposerChecker, "proposerChecker mismatch");
-        assertEq(cfg.signalService, config.signalService, "signalService mismatch");
-        assertEq(cfg.bondToken, config.bondToken, "bondToken mismatch");
-        assertEq(cfg.minBond, config.minBond, "minBond mismatch");
-        assertEq(cfg.livenessBond, config.livenessBond, "livenessBond mismatch");
-        assertEq(cfg.withdrawalDelay, config.withdrawalDelay, "withdrawalDelay mismatch");
+        assertEq(abi.encode(inbox.getConfig()), abi.encode(config));
     }
 }
 
 /// @notice Tests for LibInboxSetup config validation
 contract LibInboxSetupConfigValidationTest is InboxTestBase {
     function test_validateConfig_RevertWhen_ProofVerifierZero() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.proofVerifier = address(0);
-
-        vm.expectRevert(LibInboxSetup.ProofVerifierZero.selector);
-        new Inbox(cfg, 0);
+        config.proofVerifier = address(0);
+        _expectInvalidConfig(LibInboxSetup.ProofVerifierZero.selector);
     }
 
     function test_validateConfig_RevertWhen_ProposerCheckerZero() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.proposerChecker = address(0);
-
-        vm.expectRevert(LibInboxSetup.ProposerCheckerZero.selector);
-        new Inbox(cfg, 0);
+        config.proposerChecker = address(0);
+        _expectInvalidConfig(LibInboxSetup.ProposerCheckerZero.selector);
     }
 
     function test_validateConfig_RevertWhen_SignalServiceZero() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.signalService = address(0);
-
-        vm.expectRevert(LibInboxSetup.SignalServiceZero.selector);
-        new Inbox(cfg, 0);
+        config.signalService = address(0);
+        _expectInvalidConfig(LibInboxSetup.SignalServiceZero.selector);
     }
 
     function test_validateConfig_RevertWhen_BondTokenZero() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.bondToken = address(0);
-
-        vm.expectRevert(LibInboxSetup.BondTokenZero.selector);
-        new Inbox(cfg, 0);
+        config.bondToken = address(0);
+        _expectInvalidConfig(LibInboxSetup.BondTokenZero.selector);
     }
 
     function test_validateConfig_RevertWhen_ProvingWindowZero() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.provingWindow = 0;
-
-        vm.expectRevert(LibInboxSetup.ProvingWindowZero.selector);
-        new Inbox(cfg, 0);
+        config.provingWindow = 0;
+        _expectInvalidConfig(LibInboxSetup.ProvingWindowZero.selector);
     }
 
     function test_validateConfig_RevertWhen_PermissionlessProvingDelayTooSmall() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.permissionlessProvingDelay = cfg.provingWindow;
-
-        vm.expectRevert(LibInboxSetup.PermissionlessProvingDelayTooSmall.selector);
-        new Inbox(cfg, 0);
+        config.permissionlessProvingDelay = config.provingWindow;
+        _expectInvalidConfig(LibInboxSetup.PermissionlessProvingDelayTooSmall.selector);
     }
 
     function test_validateConfig_RevertWhen_RingBufferSizeTooSmall() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.ringBufferSize = 1; // Must be > 1
-
-        vm.expectRevert(LibInboxSetup.RingBufferSizeTooSmall.selector);
-        new Inbox(cfg, 0);
+        config.ringBufferSize = 1; // Must be > 1
+        _expectInvalidConfig(LibInboxSetup.RingBufferSizeTooSmall.selector);
     }
 
     function test_validateConfig_RevertWhen_BasefeeSharingPctgTooLarge() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.basefeeSharingPctg = 101; // Must be <= 100
-
-        vm.expectRevert(LibInboxSetup.BasefeeSharingPctgTooLarge.selector);
-        new Inbox(cfg, 0);
+        config.basefeeSharingPctg = 101; // Must be <= 100
+        _expectInvalidConfig(LibInboxSetup.BasefeeSharingPctgTooLarge.selector);
     }
 
     function test_validateConfig_RevertWhen_ForcedInclusionFeeInGweiZero() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.forcedInclusionFeeInGwei = 0;
-
-        vm.expectRevert(LibInboxSetup.ForcedInclusionFeeInGweiZero.selector);
-        new Inbox(cfg, 0);
+        config.forcedInclusionFeeInGwei = 0;
+        _expectInvalidConfig(LibInboxSetup.ForcedInclusionFeeInGweiZero.selector);
     }
 
     function test_validateConfig_RevertWhen_ForcedInclusionFeeDoubleThresholdZero() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.forcedInclusionFeeDoubleThreshold = 0;
-
-        vm.expectRevert(LibInboxSetup.ForcedInclusionFeeDoubleThresholdZero.selector);
-        new Inbox(cfg, 0);
+        config.forcedInclusionFeeDoubleThreshold = 0;
+        _expectInvalidConfig(LibInboxSetup.ForcedInclusionFeeDoubleThresholdZero.selector);
     }
 
     function test_validateConfig_RevertWhen_PermissionlessInclusionMultiplierTooSmall() public {
-        IInbox.Config memory cfg = _buildConfig();
-        cfg.permissionlessInclusionMultiplier = 1; // Must be > 1
+        config.permissionlessInclusionMultiplier = 1; // Must be > 1
+        _expectInvalidConfig(LibInboxSetup.PermissionlessInclusionMultiplierTooSmall.selector);
+    }
 
-        vm.expectRevert(LibInboxSetup.PermissionlessInclusionMultiplierTooSmall.selector);
-        new Inbox(cfg, 0);
+    function _expectInvalidConfig(bytes4 _selector) private {
+        vm.expectRevert(_selector);
+        new Inbox(config, 0);
     }
 }

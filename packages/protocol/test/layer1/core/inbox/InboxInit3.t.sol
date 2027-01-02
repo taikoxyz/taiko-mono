@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-/// forge-config: default.isolate = true
-
 import { InboxTestBase } from "./InboxTestBase.sol";
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { LibBlobs } from "src/layer1/core/libs/LibBlobs.sol";
@@ -73,23 +71,17 @@ contract InboxInit3Test is InboxTestBase {
         assertEq(tail, 2, "tail after consume");
     }
 
-    function test_init3_EmptyQueue() public {
-        (uint48 head, uint48 tail) = inbox.getForcedInclusionState();
-        assertEq(head, tail, "queue empty");
-
-        vm.expectEmit(address(inbox));
-        emit IInbox.ForcedInclusionsVoided(head, tail);
-        inbox.init3();
-
-        (uint48 headAfter, uint48 tailAfter) = inbox.getForcedInclusionState();
-        assertEq(headAfter, head, "head unchanged");
-        assertEq(tailAfter, tail, "tail unchanged");
-    }
-
-    function test_init3_WorksAfterInit2() public {
+    function test_init3_WorksAfterInit2WithEmptyQueue() public {
         // Mirrors the mainnet upgrade path: init2 (version 2) already consumed, then init3.
         inbox.init2(0, keccak256("trustedBlockHash"));
+
+        vm.expectEmit(address(inbox));
+        emit IInbox.ForcedInclusionsVoided(0, 0);
         inbox.init3();
+
+        (uint48 head, uint48 tail) = inbox.getForcedInclusionState();
+        assertEq(head, 0, "head unchanged");
+        assertEq(tail, 0, "tail unchanged");
     }
 
     function test_init3_RevertWhen_CallerNotOwner() public {
@@ -110,13 +102,5 @@ contract InboxInit3Test is InboxTestBase {
 
         vm.expectRevert();
         inbox.init3();
-    }
-
-    function _saveForcedInclusion(uint16 _blobStartIndex) private {
-        LibBlobs.BlobReference memory ref =
-            LibBlobs.BlobReference({ blobStartIndex: _blobStartIndex, numBlobs: 1, offset: 0 });
-        uint256 feeInGwei = inbox.getCurrentForcedInclusionFee();
-        vm.prank(proposer);
-        inbox.saveForcedInclusion{ value: feeInGwei * 1 gwei }(ref);
     }
 }

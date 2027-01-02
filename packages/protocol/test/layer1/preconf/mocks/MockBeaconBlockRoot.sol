@@ -10,7 +10,9 @@ contract MockBeaconBlockRoot {
         configured[timestamp] = true;
     }
 
-    fallback(bytes calldata data) external payable returns (bytes memory) {
+    fallback(bytes calldata data) external returns (bytes memory) {
+        // The EIP-4788 contract reverts on any other length.
+        require(data.length == 32, "Invalid calldata length");
         uint256 ts = abi.decode(data, (uint256));
         if (configured[ts]) {
             return abi.encode(blockRoots[ts]);
@@ -19,6 +21,4 @@ contract MockBeaconBlockRoot {
         // randomness usable without manual setup in tests that rely on preconfer selection.
         return abi.encode(bytes32(ts));
     }
-
-    receive() external payable { }
 }

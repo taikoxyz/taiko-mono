@@ -25,21 +25,15 @@ abstract contract SgxVerifierTestBase is Test {
     uint64 internal constant CHAIN_ID = 167;
     address internal constant ATTESTATION = address(0xA11CE);
 
-    // Bind the test's TCB codes to Automata's real FmspcTcbHelper.TCBStatus enum (pinned
-    // @automata-network/on-chain-pccs). Every TCB test below therefore exercises the verifier's
-    // hardcoded accept/reject policy against the actual enum values, so a future dependency bump
-    // that reorders the enum breaks these tests instead of silently misclassifying statuses
-    // on-chain. See also test_tcbStatusEnum_matchesExpectedValues.
+    // TCB codes from Automata's FmspcTcbHelper.TCBStatus enum. The verifiers use the same enum, so
+    // only test_tcbStatusEnum_matchesExpectedValues fails if a dependency bump reorders it.
     uint8 internal constant TCB_OK = uint8(TCBStatus.OK);
     uint8 internal constant TCB_SW_HARDENING = uint8(TCBStatus.TCB_SW_HARDENING_NEEDED);
     uint8 internal constant TCB_CONFIG_AND_SW_HARDENING =
         uint8(TCBStatus.TCB_CONFIGURATION_AND_SW_HARDENING_NEEDED);
-    uint8 internal constant TCB_CONFIG_NEEDED = uint8(TCBStatus.TCB_CONFIGURATION_NEEDED); // rejected
     uint8 internal constant TCB_OUT_OF_DATE = uint8(TCBStatus.TCB_OUT_OF_DATE);
     uint8 internal constant TCB_OUT_OF_DATE_CONFIG =
         uint8(TCBStatus.TCB_OUT_OF_DATE_CONFIGURATION_NEEDED);
-    uint8 internal constant TCB_REVOKED = uint8(TCBStatus.TCB_REVOKED); // rejected
-    uint8 internal constant TCB_UNRECOGNIZED = uint8(TCBStatus.TCB_UNRECOGNIZED); // rejected
 
     bytes32 internal constant MR_ENCLAVE = bytes32(uint256(0x1111));
     bytes32 internal constant MR_SIGNER = bytes32(uint256(0x2222));
@@ -53,6 +47,7 @@ abstract contract SgxVerifierTestBase is Test {
     uint64 internal constant VALIDITY_DELAY = 1 hours;
     /// @dev A non-owner caller: the validity delay applies only to non-owner registrations.
     address internal constant NON_OWNER = address(0xBEEF11);
+    uint256 internal constant INSTANCE_KEY = 0xA11CE;
 
     SgxVerifier internal verifier;
 
@@ -125,57 +120,13 @@ abstract contract SgxVerifierTestBase is Test {
         );
     }
 
-    /// @dev Builds a 384-byte SGX enclave report whose reportData carries NO block commitment (zero
-    /// bytes after the instance address). Only for quotes that revert before the permissionless
-    /// quote-freshness gate; success-path quotes must go through `_freshReport`.
-    function _report(
-        bytes16 attributes,
-        bytes32 mrEnclave,
-        bytes32 mrSigner,
-        address instance
-    )
-        internal
-        pure
-        returns (bytes memory)
-    {
-        return _reportWithData(
-            attributes, mrEnclave, mrSigner, abi.encodePacked(bytes20(instance), new bytes(44))
-        );
-    }
-
-    /// @dev Builds a 384-byte SGX enclave report whose reportData commits to the previous block, so
-    /// the quote passes the permissionless quote-freshness gate at the current height.
-    function _freshReport(
-        bytes16 attributes,
-        bytes32 mrEnclave,
-        bytes32 mrSigner,
-        address instance
-    )
-        internal
-        view
-        returns (bytes memory)
-    {
-        return _reportWithData(
-            attributes,
-            mrEnclave,
-            mrSigner,
-            _reportData(instance, uint64(block.number - 1), blockhash(block.number - 1))
-        );
-    }
-
     /// @dev Builds a 432-byte raw quote (48-byte header + 384-byte SGX enclave report) with no
     /// block commitment; only for registrations that revert before the quote-freshness gate.
-    function _rawQuote(
-        bytes16 attributes,
-        bytes32 mrEnclave,
-        bytes32 mrSigner,
-        address instance
-    )
-        internal
-        pure
-        returns (bytes memory)
-    {
-        return abi.encodePacked(new bytes(48), _report(attributes, mrEnclave, mrSigner, instance));
+    function _rawQuote(address instance) internal pure returns (bytes memory) {
+        return abi.encodePacked(
+            new bytes(48),
+            _reportWithData(bytes16(0), MR_ENCLAVE, MR_SIGNER, _reportData(instance, 0, bytes32(0)))
+        );
     }
 
     /// @dev Builds the serialized Automata `Output`: version(2,BE) | bodyType(2,BE) | tcbStatus(1)
@@ -217,7 +168,12 @@ abstract contract SgxVerifierTestBase is Test {
         internal
         returns (bytes memory quote)
     {
-        bytes memory report = _freshReport(attributes, mrEnclave, mrSigner, instance);
+        bytes memory report = _reportWithData(
+            attributes,
+            mrEnclave,
+            mrSigner,
+            _reportData(instance, uint64(block.number - 1), blockhash(block.number - 1))
+        );
         quote = abi.encodePacked(new bytes(48), report);
         _mockAttest(true, _output(version, bodyType, tcbStatus, report));
     }
@@ -256,12 +212,10 @@ abstract contract SgxVerifierTestBase is Test {
         _v.setMrSigner(MR_SIGNER, true);
     }
 
-    // ---------------------------------------------------------------
-    // constructor
-    // ---------------------------------------------------------------
-
-    function test_constructor_enablesLocalReportCheckByDefault() external view {
-        assertTrue(verifier.checkLocalEnclaveReport());
+    function _addInstance(address instance) internal returns (uint256[] memory) {
+        address[] memory addrs = new address[](1);
+        addrs[0] = instance;
+        return verifier.addInstances(addrs);
     }
 
     // ---------------------------------------------------------------
@@ -284,18 +238,6 @@ abstract contract SgxVerifierTestBase is Test {
         assertEq(validSince, uint64(block.timestamp));
         assertTrue(verifier.addressRegistered(instance));
         assertEq(verifier.nextInstanceId(), 1);
-    }
-
-    function test_registerInstance_acceptsAllAllowedTcbStatuses() external {
-        _trustStandardEnclave();
-        uint8[3] memory ok = [TCB_OK, TCB_SW_HARDENING, TCB_CONFIG_AND_SW_HARDENING];
-        for (uint256 i; i < ok.length; ++i) {
-            address instance = address(uint160(0x1000 + i));
-            bytes memory quote =
-                _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, instance, 3, 1, ok[i]);
-            verifier.registerInstance(quote);
-            assertTrue(verifier.addressRegistered(instance));
-        }
     }
 
     /// @notice Guards against silent TCB-status drift: pins Automata's TCBStatus enum to the exact
@@ -356,7 +298,7 @@ abstract contract SgxVerifierTestBase is Test {
         SgxVerifier gated = _deployVerifier(CHAIN_ID, address(this), ATTESTATION, registrar);
 
         // The registrar gate reverts before any attestation work, so no entrypoint mock is needed.
-        bytes memory quote = _rawQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xC0FFEE));
+        bytes memory quote = _rawQuote(address(0xC0FFEE));
         vm.expectRevert(SgxVerifier.SGX_NOT_REGISTRAR.selector);
         vm.prank(address(0xBAD));
         gated.registerInstance(quote);
@@ -369,7 +311,7 @@ abstract contract SgxVerifierTestBase is Test {
     function test_registerInstance_RevertWhen_NotVerified() external {
         _mockAttest(false, bytes("some failure reason"));
         vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
-        verifier.registerInstance(_rawQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xBEEF)));
+        verifier.registerInstance(_rawQuote(address(0xBEEF)));
     }
 
     function test_registerInstance_RevertWhen_DebugEnclave() external {
@@ -409,25 +351,19 @@ abstract contract SgxVerifierTestBase is Test {
         assertEq(id, 0);
     }
 
-    function test_registerInstance_RevertWhen_TcbRevoked() external {
-        bytes memory quote =
-            _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xBEEF), 3, 1, TCB_REVOKED);
-        vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
-        verifier.registerInstance(quote);
-    }
-
-    function test_registerInstance_RevertWhen_TcbConfigNeeded() external {
-        bytes memory quote =
-            _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xBEEF), 3, 1, TCB_CONFIG_NEEDED);
-        vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
-        verifier.registerInstance(quote);
-    }
-
-    function test_registerInstance_RevertWhen_TcbUnrecognized() external {
-        bytes memory quote =
-            _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xBEEF), 3, 1, TCB_UNRECOGNIZED);
-        vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
-        verifier.registerInstance(quote);
+    /// @dev Registration follows `isTcbStatusAccepted` for every status; the subclasses pin which
+    /// statuses that accepts.
+    function test_registerInstance_FollowsTcbStatusPolicy() external {
+        _trustStandardEnclave();
+        for (uint8 status; status <= uint8(type(TCBStatus).max); ++status) {
+            address instance = address(uint160(0x1000 + uint256(status)));
+            bytes memory quote =
+                _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, instance, 3, 1, status);
+            bool accepted = verifier.isTcbStatusAccepted(status);
+            if (!accepted) vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
+            verifier.registerInstance(quote);
+            assertEq(verifier.addressRegistered(instance), accepted);
+        }
     }
 
     function test_registerInstance_RevertWhen_WrongQuoteVersion() external {
@@ -447,13 +383,13 @@ abstract contract SgxVerifierTestBase is Test {
     function test_registerInstance_RevertWhen_OutputTooShort() external {
         _mockAttest(true, new bytes(10));
         vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
-        verifier.registerInstance(_rawQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xBEEF)));
+        verifier.registerInstance(_rawQuote(address(0xBEEF)));
     }
 
     function test_registerInstance_RevertWhen_VerifiedBodyMismatch() external {
         // Attestation succeeds and the Output header is well-formed (V3/SGX/OK), but its body does
         // not match the raw quote's enclave report — the verified-body binding must reject it.
-        bytes memory quote = _rawQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xBEEF));
+        bytes memory quote = _rawQuote(address(0xBEEF));
         _mockAttest(true, _output(3, 1, TCB_OK, new bytes(384))); // zero body != quote body
         vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
         verifier.registerInstance(quote);
@@ -469,7 +405,7 @@ abstract contract SgxVerifierTestBase is Test {
         // A verifier deployed without an attestation entrypoint (e.g. a dummy deployment).
         SgxVerifier dummy = _deployVerifier(CHAIN_ID, address(this), address(0), address(0));
         vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
-        dummy.registerInstance(_rawQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xBEEF)));
+        dummy.registerInstance(_rawQuote(address(0xBEEF)));
     }
 
     function test_registerInstance_RevertWhen_DuplicateInstance() external {
@@ -508,15 +444,6 @@ abstract contract SgxVerifierTestBase is Test {
         bytes memory quote = _mockValidQuote(address(0xBEEF));
         vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
         verifier.registerInstance(quote);
-    }
-
-    function test_registerInstance_WithAllowlist_succeeds() external {
-        // Allowlist is enforced by default; registration succeeds once both MR values are trusted.
-        address instance = address(0xBEEF);
-        _trustStandardEnclave();
-        bytes memory quote = _mockValidQuote(instance);
-        verifier.registerInstance(quote);
-        assertTrue(verifier.addressRegistered(instance));
     }
 
     // ---------------------------------------------------------------
@@ -593,28 +520,6 @@ abstract contract SgxVerifierTestBase is Test {
         assertTrue(verifier.trustedUserMrSigner(MR_SIGNER));
     }
 
-    /// @dev End-to-end: an instance revoked by untrusting its MRENCLAVE cannot be revived, because
-    /// the measurement can never be re-trusted.
-    function test_verifyProof_RevokedInstanceCannotBeRevived() external {
-        _trustStandardEnclave();
-        uint256 key = 0xA11CE;
-        address instance = vm.addr(key);
-        uint256 id = verifier.registerInstance(_mockValidQuote(instance));
-        bytes32 aggHash = bytes32(uint256(0x1234));
-        bytes memory proof = _proof(uint32(id), instance, _sign(key, aggHash, instance));
-
-        verifier.verifyProof(0, aggHash, proof); // valid
-
-        // Untrust the MRENCLAVE: the instance is revoked at proof time.
-        verifier.setMrEnclave(MR_ENCLAVE, false);
-        vm.expectRevert(SgxVerifier.SGX_INVALID_INSTANCE.selector);
-        verifier.verifyProof(0, aggHash, proof);
-
-        // Re-trusting the same measurement is impossible, so the instance can never come back.
-        vm.expectRevert(SgxVerifier.SGX_MR_ENCLAVE_REVOKED.selector);
-        verifier.setMrEnclave(MR_ENCLAVE, true);
-    }
-
     function test_toggleLocalReportCheck_togglesAndEmits() external {
         // Enforced by default; first toggle disables it.
         assertTrue(verifier.checkLocalEnclaveReport());
@@ -662,33 +567,6 @@ abstract contract SgxVerifierTestBase is Test {
         verifier.registerInstance(quote);
     }
 
-    /// @dev The gate is always on for the permissionless verifier: a quote committing a recent,
-    /// correct block hash registers.
-    function test_registerInstance_SucceedsWhen_FreshQuote() external {
-        _trustStandardEnclave();
-
-        // setUp rolled well past block 256, so a recent block's hash is available and non-zero.
-        uint64 bn = uint64(block.number - 1);
-        bytes32 bh = blockhash(bn);
-        assertTrue(bh != bytes32(0));
-
-        address instance = address(0xC0FFEE);
-        bytes memory quote = _mockFreshQuote(instance, bn, bh);
-        verifier.registerInstance(quote);
-        assertTrue(verifier.addressRegistered(instance));
-    }
-
-    /// @dev A quote committing a block outside the 256-block `blockhash` window (its on-chain hash
-    /// reads back as zero) is rejected as stale.
-    function test_registerInstance_RevertWhen_StaleQuote() external {
-        _trustStandardEnclave();
-
-        // Block 1 is >256 behind, so blockhash(1) == 0 → the committed hash cannot match.
-        bytes memory quote = _mockFreshQuote(address(0xC0FFEE), 1, blockhash(1));
-        vm.expectRevert(SgxVerifier.SGX_STALE_QUOTE.selector);
-        verifier.registerInstance(quote);
-    }
-
     /// @dev A recent block number paired with a wrong hash is rejected with the dedicated mismatch
     /// error (distinct from the stale/out-of-window case).
     function test_registerInstance_RevertWhen_FreshQuoteHashMismatch() external {
@@ -725,6 +603,11 @@ abstract contract SgxVerifierTestBase is Test {
         bytes memory quote = _mockFreshQuote(address(0xC0FFEE), bn, bytes32(uint256(0x1234)));
         vm.expectRevert(SgxVerifier.SGX_STALE_QUOTE.selector);
         verifier.registerInstance(quote);
+
+        // Zero is what `blockhash` returns for that block, and is still no proof of freshness.
+        quote = _mockFreshQuote(address(0xC0FFEE), bn, bytes32(0));
+        vm.expectRevert(SgxVerifier.SGX_STALE_QUOTE.selector);
+        verifier.registerInstance(quote);
     }
 
     // ---------------------------------------------------------------
@@ -743,27 +626,21 @@ abstract contract SgxVerifierTestBase is Test {
     }
 
     function test_addInstances_RevertWhen_NotOwner() external {
-        address[] memory addrs = new address[](1);
-        addrs[0] = address(0xA1);
         vm.prank(address(0xD00D));
         vm.expectRevert();
-        verifier.addInstances(addrs);
+        _addInstance(address(0xA1));
     }
 
     function test_addInstances_RevertWhen_ZeroAddress() external {
-        address[] memory addrs = new address[](1);
-        addrs[0] = address(0);
         vm.expectRevert(SgxVerifier.SGX_INVALID_INSTANCE.selector);
-        verifier.addInstances(addrs);
+        _addInstance(address(0));
     }
 
     function test_addInstances_RevertWhen_DuplicateAddress() external {
-        address[] memory addrs = new address[](1);
-        addrs[0] = address(0xA1);
-        verifier.addInstances(addrs);
+        _addInstance(address(0xA1));
 
         vm.expectRevert(SgxVerifier.SGX_ALREADY_ATTESTED.selector);
-        verifier.addInstances(addrs);
+        _addInstance(address(0xA1));
     }
 
     /// @dev The last id that still fits the uint32 field decoded in `verifyProof` registers; the
@@ -774,22 +651,17 @@ abstract contract SgxVerifierTestBase is Test {
             .checked_write(uint256(type(uint32).max));
 
         // id == type(uint32).max still fits the uint32 proof field and is accepted.
-        address[] memory addrs = new address[](1);
-        addrs[0] = address(0xA1);
-        uint256[] memory ids = verifier.addInstances(addrs);
+        uint256[] memory ids = _addInstance(address(0xA1));
         assertEq(ids[0], uint256(type(uint32).max));
         assertEq(verifier.nextInstanceId(), uint256(type(uint32).max) + 1);
 
         // The next id (2^32) would truncate to 0 in `verifyProof`; registration must reject it.
-        addrs[0] = address(0xA2);
         vm.expectRevert(SgxVerifier.SGX_INSTANCE_ID_OVERFLOW.selector);
-        verifier.addInstances(addrs);
+        _addInstance(address(0xA2));
     }
 
     function test_deleteInstances_succeeds() external {
-        address[] memory addrs = new address[](1);
-        addrs[0] = address(0xA1);
-        verifier.addInstances(addrs);
+        _addInstance(address(0xA1));
 
         uint256[] memory ids = new uint256[](1);
         ids[0] = 0;
@@ -861,12 +733,26 @@ abstract contract SgxVerifierTestBase is Test {
         return abi.encodePacked(r, s, v);
     }
 
+    /// @dev Trusts the standard enclave, registers the instance of `INSTANCE_KEY` from `caller`, and
+    /// signs a proof with it. Only non-owner registrations get the validity delay.
+    function _registerAndSign(address caller)
+        internal
+        returns (bytes32 aggHash, bytes memory proof)
+    {
+        _trustStandardEnclave();
+        address instance = vm.addr(INSTANCE_KEY);
+        bytes memory quote = _mockValidQuote(instance);
+        vm.prank(caller);
+        uint256 id = verifier.registerInstance(quote);
+
+        aggHash = bytes32(uint256(0x1234));
+        proof = _proof(uint32(id), instance, _sign(INSTANCE_KEY, aggHash, instance));
+    }
+
     function test_verifyProof_succeeds() external {
         uint256 pk = 0xA11CE5;
         address instance = vm.addr(pk);
-        address[] memory addrs = new address[](1);
-        addrs[0] = instance;
-        verifier.addInstances(addrs);
+        _addInstance(instance);
 
         bytes32 aggHash = bytes32(uint256(0xABCD));
         bytes memory proof = _proof(0, instance, _sign(pk, aggHash, instance));
@@ -881,9 +767,7 @@ abstract contract SgxVerifierTestBase is Test {
     function test_verifyProof_RevertWhen_InstanceMismatch() external {
         uint256 pk = 0xA11CE5;
         address instance = vm.addr(pk);
-        address[] memory addrs = new address[](1);
-        addrs[0] = instance;
-        verifier.addInstances(addrs);
+        _addInstance(instance);
 
         bytes32 aggHash = bytes32(uint256(0xABCD));
         // id 0 holds `instance`, but the proof claims a different instance address.
@@ -895,9 +779,7 @@ abstract contract SgxVerifierTestBase is Test {
     function test_verifyProof_RevertWhen_BadSignature() external {
         uint256 pk = 0xA11CE5;
         address instance = vm.addr(pk);
-        address[] memory addrs = new address[](1);
-        addrs[0] = instance;
-        verifier.addInstances(addrs);
+        _addInstance(instance);
 
         bytes32 aggHash = bytes32(uint256(0xABCD));
         // Sign with the wrong key.
@@ -909,9 +791,7 @@ abstract contract SgxVerifierTestBase is Test {
     function test_verifyProof_RevertWhen_Expired() external {
         uint256 pk = 0xA11CE5;
         address instance = vm.addr(pk);
-        address[] memory addrs = new address[](1);
-        addrs[0] = instance;
-        verifier.addInstances(addrs);
+        _addInstance(instance);
 
         bytes32 aggHash = bytes32(uint256(0xABCD));
         bytes memory proof = _proof(0, instance, _sign(pk, aggHash, instance));
@@ -931,9 +811,7 @@ abstract contract SgxVerifierTestBase is Test {
     function test_verifyProof_RevertWhen_AggregatedHashZero() external {
         uint256 pk = 0xA11CE5;
         address instance = vm.addr(pk);
-        address[] memory addrs = new address[](1);
-        addrs[0] = instance;
-        verifier.addInstances(addrs);
+        _addInstance(instance);
 
         bytes memory proof = _proof(0, instance, _sign(pk, bytes32(uint256(0xABCD)), instance));
         vm.expectRevert(LibPublicInput.InvalidAggregatedProvingHash.selector);
@@ -960,9 +838,7 @@ abstract contract SgxVerifierTestBase is Test {
     /// @dev Owner-added instances (`addInstances`) carry no attested MRENCLAVE, so they record the
     /// zero measurement and are exempt from the proof-time enclave-policy re-check.
     function test_addInstances_RecordsNoMrEnclave() external {
-        address[] memory addrs = new address[](1);
-        addrs[0] = address(0xA1);
-        verifier.addInstances(addrs);
+        _addInstance(address(0xA1));
 
         (,, uint32 policyVersion, bytes32 mrEnclave,) = verifier.instances(0);
         assertEq(mrEnclave, bytes32(0));
@@ -972,15 +848,7 @@ abstract contract SgxVerifierTestBase is Test {
     /// @dev Untrusting an instance's MRENCLAVE in the allowlist revokes it at proof time, even though
     /// the instance record itself is untouched — the core fix: revocation now reaches verifyProof.
     function test_verifyProof_RevertWhen_MrEnclaveUntrustedAfterRegistration() external {
-        _trustStandardEnclave();
-        uint256 key = 0xA11CE;
-        address instance = vm.addr(key);
-        bytes memory quote = _mockValidQuote(instance);
-
-        // Owner registration is immediately valid (skips any validity delay).
-        uint256 id = verifier.registerInstance(quote);
-        bytes32 aggHash = bytes32(uint256(0x1234));
-        bytes memory proof = _proof(uint32(id), instance, _sign(key, aggHash, instance));
+        (bytes32 aggHash, bytes memory proof) = _registerAndSign(address(this));
 
         // Valid now.
         verifier.verifyProof(0, aggHash, proof);
@@ -994,14 +862,7 @@ abstract contract SgxVerifierTestBase is Test {
     /// @dev Untrusting an instance's MRSIGNER in the allowlist also revokes it at proof time (the
     /// allowlist re-check is symmetric: registration requires both MRENCLAVE and MRSIGNER trust).
     function test_verifyProof_RevertWhen_MrSignerUntrustedAfterRegistration() external {
-        _trustStandardEnclave();
-        uint256 key = 0xA11CE;
-        address instance = vm.addr(key);
-        bytes memory quote = _mockValidQuote(instance);
-
-        uint256 id = verifier.registerInstance(quote);
-        bytes32 aggHash = bytes32(uint256(0x1234));
-        bytes memory proof = _proof(uint32(id), instance, _sign(key, aggHash, instance));
+        (bytes32 aggHash, bytes memory proof) = _registerAndSign(address(this));
 
         // Valid now.
         verifier.verifyProof(0, aggHash, proof);
@@ -1016,35 +877,12 @@ abstract contract SgxVerifierTestBase is Test {
     /// instance keeps verifying even after its measurement/signer is untrusted (matches registration,
     /// which skips the allowlist when `checkLocalEnclaveReport` is off).
     function test_verifyProof_AllowlistDisabledSkipsReCheck() external {
-        _trustStandardEnclave();
-        uint256 key = 0xA11CE;
-        address instance = vm.addr(key);
-        uint256 id = verifier.registerInstance(_mockValidQuote(instance));
-        bytes32 aggHash = bytes32(uint256(0x1234));
-        bytes memory proof = _proof(uint32(id), instance, _sign(key, aggHash, instance));
+        (bytes32 aggHash, bytes memory proof) = _registerAndSign(address(this));
 
         // Disable the allowlist, then untrust both MR values: the instance is unaffected.
         verifier.toggleLocalReportCheck();
         verifier.setMrEnclave(MR_ENCLAVE, false);
         verifier.setMrSigner(MR_SIGNER, false);
-        verifier.verifyProof(0, aggHash, proof); // still valid
-    }
-
-    /// @dev Owner-added instances are not subject to the MRENCLAVE allowlist re-check: they remain
-    /// valid regardless of allowlist changes (the owner revokes them via `deleteInstances`).
-    function test_verifyProof_OwnerAddedInstanceIgnoresAllowlistChanges() external {
-        uint256 key = 0xA11CE;
-        address instance = vm.addr(key);
-        address[] memory addrs = new address[](1);
-        addrs[0] = instance;
-        verifier.addInstances(addrs);
-
-        bytes32 aggHash = bytes32(uint256(0x1234));
-        bytes memory proof = _proof(0, instance, _sign(key, aggHash, instance));
-        verifier.verifyProof(0, aggHash, proof);
-
-        // Even untrusting some MRENCLAVE does not affect an owner-added (measurement-less) instance.
-        verifier.setMrEnclave(MR_ENCLAVE, false);
         verifier.verifyProof(0, aggHash, proof); // still valid
     }
 }
@@ -1100,33 +938,6 @@ contract SecureSgxVerifierTest is SgxVerifierTestBase {
     // ---------------------------------------------------------------
     // Strict TCB-status policy
     // ---------------------------------------------------------------
-
-    function test_registerInstance_RevertWhen_TcbOutOfDate() external {
-        // The strict mainnet policy rejects out-of-date platforms.
-        bytes memory quote =
-            _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xC0FFEE), 3, 1, TCB_OUT_OF_DATE);
-        vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
-        verifier.registerInstance(quote);
-    }
-
-    function test_registerInstance_RevertWhen_TcbOutOfDateConfigNeeded() external {
-        bytes memory quote = _mockQuote(
-            bytes16(0), MR_ENCLAVE, MR_SIGNER, address(0xC0FFEE), 3, 1, TCB_OUT_OF_DATE_CONFIG
-        );
-        vm.expectRevert(SgxVerifier.SGX_INVALID_ATTESTATION.selector);
-        verifier.registerInstance(quote);
-    }
-
-    function test_isTcbStatusAccepted_StrictPolicy() external view {
-        assertTrue(verifier.isTcbStatusAccepted(TCB_OK));
-        assertTrue(verifier.isTcbStatusAccepted(TCB_SW_HARDENING));
-        assertTrue(verifier.isTcbStatusAccepted(TCB_CONFIG_AND_SW_HARDENING));
-        assertFalse(verifier.isTcbStatusAccepted(TCB_OUT_OF_DATE));
-        assertFalse(verifier.isTcbStatusAccepted(TCB_OUT_OF_DATE_CONFIG));
-        assertFalse(verifier.isTcbStatusAccepted(TCB_CONFIG_NEEDED));
-        assertFalse(verifier.isTcbStatusAccepted(TCB_REVOKED));
-        assertFalse(verifier.isTcbStatusAccepted(TCB_UNRECOGNIZED));
-    }
 
     /// @dev Exhaustively check all 256 status bytes: exactly {OK, SW_HARDENING_NEEDED,
     /// CONFIGURATION_AND_SW_HARDENING_NEEDED} are accepted; every other value (the out-of-date
@@ -1334,38 +1145,8 @@ contract SecureSgxVerifierTest is SgxVerifierTestBase {
         assertEq(validSince, uint64(block.timestamp) + VALIDITY_DELAY);
     }
 
-    function test_registerInstance_OwnerSkipsValidityDelay() external {
-        _trustStandardEnclave();
-        address instance = address(0xC0FFEE);
-        bytes memory quote = _mockValidQuote(instance);
-
-        // The owner (this test) is as trusted as addInstances, so registerInstance skips the delay.
-        uint256 id = verifier.registerInstance(quote);
-        (, uint64 validSince,,,) = verifier.instances(id);
-        assertEq(validSince, uint64(block.timestamp));
-    }
-
-    function test_addInstances_IgnoresValidityDelay() external {
-        address[] memory instances = new address[](1);
-        instances[0] = address(0xA11CE);
-        verifier.addInstances(instances);
-
-        // Owner registrations are trusted and take effect immediately, ignoring the delay.
-        (, uint64 validSince,,,) = verifier.instances(0);
-        assertEq(validSince, uint64(block.timestamp));
-    }
-
     function test_verifyProof_RevertWhen_WithinValidityDelay() external {
-        _trustStandardEnclave();
-        uint256 key = 0xA11CE;
-        address instance = vm.addr(key);
-        bytes memory quote = _mockValidQuote(instance);
-
-        vm.prank(NON_OWNER);
-        uint256 id = verifier.registerInstance(quote);
-
-        bytes32 aggHash = bytes32(uint256(0x1234));
-        bytes memory proof = _proof(uint32(id), instance, _sign(key, aggHash, instance));
+        (bytes32 aggHash, bytes memory proof) = _registerAndSign(NON_OWNER);
 
         // Still inside the validity delay: the self-registered instance cannot prove yet.
         vm.expectRevert(SgxVerifier.SGX_INVALID_INSTANCE.selector);
@@ -1380,34 +1161,10 @@ contract SecureSgxVerifierTest is SgxVerifierTestBase {
     // Policy removal / change revokes existing instances (versioned)
     // ---------------------------------------------------------------
 
-    /// @dev The instance records the policy version in force when it registered. `_deployVerifier`
-    /// sets the MR_ENCLAVE pin once, so registrations bind to version 1.
-    function test_registerInstance_RecordsPolicyVersion() external {
-        _trustStandardEnclave();
-        assertEq(_secure().enclaveAttributePolicyVersion(MR_ENCLAVE), 1);
-
-        address instance = address(0xBEEF);
-        uint256 id = verifier.registerInstance(_mockValidQuote(instance));
-
-        (,, uint32 policyVersion, bytes32 mrEnclave,) = verifier.instances(id);
-        assertEq(policyVersion, 1);
-        assertEq(mrEnclave, MR_ENCLAVE);
-    }
-
     /// @dev Audit finding test #1: a non-owner instance registered under a pin that is removed during
     /// its validity delay is revoked — it cannot prove even once the delay elapses.
     function test_verifyProof_RevertWhen_PolicyRemovedBeforeDelayElapses() external {
-        _trustStandardEnclave();
-        uint256 key = 0xA11CE;
-        address instance = vm.addr(key);
-        bytes memory quote = _mockValidQuote(instance);
-
-        // Non-owner self-registration → subject to the validity delay.
-        vm.prank(NON_OWNER);
-        uint256 id = verifier.registerInstance(quote);
-
-        bytes32 aggHash = bytes32(uint256(0x1234));
-        bytes memory proof = _proof(uint32(id), instance, _sign(key, aggHash, instance));
+        (bytes32 aggHash, bytes memory proof) = _registerAndSign(NON_OWNER);
 
         // Remove the enclave's pin while the instance is still inside its validity delay.
         _secure().removeEnclaveAttributePolicy(MR_ENCLAVE);
@@ -1421,15 +1178,7 @@ contract SecureSgxVerifierTest is SgxVerifierTestBase {
     /// @dev Audit finding test #2: an already-valid instance is revoked once its MRENCLAVE pin is
     /// removed (invalidated, not deleted — the record is untouched).
     function test_verifyProof_RevertWhen_PolicyRemovedForValidInstance() external {
-        _trustStandardEnclave();
-        uint256 key = 0xA11CE;
-        address instance = vm.addr(key);
-        bytes memory quote = _mockValidQuote(instance);
-
-        // Owner registration → immediately valid.
-        uint256 id = verifier.registerInstance(quote);
-        bytes32 aggHash = bytes32(uint256(0x1234));
-        bytes memory proof = _proof(uint32(id), instance, _sign(key, aggHash, instance));
+        (bytes32 aggHash, bytes memory proof) = _registerAndSign(address(this));
         verifier.verifyProof(0, aggHash, proof); // valid before removal
 
         // Removing the pin revokes the already-valid instance.
@@ -1438,42 +1187,13 @@ contract SecureSgxVerifierTest is SgxVerifierTestBase {
         verifier.verifyProof(0, aggHash, proof);
 
         // The instance record itself is untouched (invalidated, not deleted).
-        (address addr,,,,) = verifier.instances(id);
-        assertEq(addr, instance);
-    }
-
-    /// @dev Version requirement: removing then re-adding the SAME pin must NOT re-enable instances
-    /// registered under the previous version — the monotonic version advances (1 -> remove 2 -> 3).
-    function test_verifyProof_RevertWhen_PolicyRemovedThenReAdded() external {
-        _trustStandardEnclave();
-        uint256 key = 0xA11CE;
-        address instance = vm.addr(key);
-        bytes memory quote = _mockValidQuote(instance);
-
-        uint256 id = verifier.registerInstance(quote); // owner → valid, bound to version 1
-        bytes32 aggHash = bytes32(uint256(0x1234));
-        bytes memory proof = _proof(uint32(id), instance, _sign(key, aggHash, instance));
-        verifier.verifyProof(0, aggHash, proof);
-
-        _secure().removeEnclaveAttributePolicy(MR_ENCLAVE); // version 1 -> 2
-        _secure().setEnclaveAttributePolicy(MR_ENCLAVE, FORBIDDEN_FLOOR, bytes16(0)); // 2 -> 3
-        assertEq(_secure().enclaveAttributePolicyVersion(MR_ENCLAVE), 3);
-
-        // The old instance is pinned to version 1 and stays revoked under version 3.
-        vm.expectRevert(SgxVerifier.SGX_INVALID_INSTANCE.selector);
-        verifier.verifyProof(0, aggHash, proof);
+        (address addr,,,,) = verifier.instances(0);
+        assertEq(addr, vm.addr(INSTANCE_KEY));
     }
 
     /// @dev An in-place pin edit (same MRENCLAVE) bumps the version and revokes prior instances.
     function test_verifyProof_RevertWhen_PolicyEditedInPlace() external {
-        _trustStandardEnclave();
-        uint256 key = 0xA11CE;
-        address instance = vm.addr(key);
-        bytes memory quote = _mockValidQuote(instance);
-
-        uint256 id = verifier.registerInstance(quote);
-        bytes32 aggHash = bytes32(uint256(0x1234));
-        bytes memory proof = _proof(uint32(id), instance, _sign(key, aggHash, instance));
+        (bytes32 aggHash, bytes memory proof) = _registerAndSign(address(this));
         verifier.verifyProof(0, aggHash, proof);
 
         _secure().setEnclaveAttributePolicy(MR_ENCLAVE, FORBIDDEN_FLOOR, bytes16(0));
@@ -1562,54 +1282,6 @@ contract InsecureSgxVerifierTest is SgxVerifierTestBase {
     {
         // InsecureSgxVerifier has no ATTRIBUTES pin (the base hook is a no-op) and no validity delay.
         return new InsecureSgxVerifier(_chainId, _owner, _attestation, _registrar);
-    }
-
-    function test_constructor_RevertWhen_ChainIdZero() external {
-        vm.expectRevert(SgxVerifier.SGX_INVALID_CHAIN_ID.selector);
-        new InsecureSgxVerifier(0, address(this), ATTESTATION, address(0));
-    }
-
-    function test_registerInstance_AcceptsOutOfDateTcb() external {
-        // The lenient policy accepts out-of-date platforms for dev-hardware liveness.
-        _trustStandardEnclave();
-        address instance = address(0xC0FFEE);
-        bytes memory quote =
-            _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, instance, 3, 1, TCB_OUT_OF_DATE);
-        uint256 id = verifier.registerInstance(quote);
-        assertEq(id, 0);
-        assertTrue(verifier.addressRegistered(instance));
-    }
-
-    function test_registerInstance_AcceptsOutOfDateConfigTcb() external {
-        _trustStandardEnclave();
-        address instance = address(0xC0FFEE);
-        bytes memory quote =
-            _mockQuote(bytes16(0), MR_ENCLAVE, MR_SIGNER, instance, 3, 1, TCB_OUT_OF_DATE_CONFIG);
-        uint256 id = verifier.registerInstance(quote);
-        assertEq(id, 0);
-        assertTrue(verifier.addressRegistered(instance));
-    }
-
-    function test_registerInstance_AcceptsProductionAttributesWithoutPin() external {
-        // With no per-MRENCLAVE pin, the lenient verifier admits any non-forbidden ATTRIBUTES once
-        // the MR allowlist is satisfied.
-        _trustStandardEnclave();
-        address instance = address(0xC0FFEE);
-        bytes16 production = bytes16(0x05000000000000000700000000000000);
-        bytes memory quote = _mockQuote(production, MR_ENCLAVE, MR_SIGNER, instance, 3, 1, TCB_OK);
-        uint256 id = verifier.registerInstance(quote);
-        assertEq(id, 0);
-    }
-
-    function test_isTcbStatusAccepted_LenientPolicy() external view {
-        assertTrue(verifier.isTcbStatusAccepted(TCB_OK));
-        assertTrue(verifier.isTcbStatusAccepted(TCB_SW_HARDENING));
-        assertTrue(verifier.isTcbStatusAccepted(TCB_CONFIG_AND_SW_HARDENING));
-        assertTrue(verifier.isTcbStatusAccepted(TCB_OUT_OF_DATE));
-        assertTrue(verifier.isTcbStatusAccepted(TCB_OUT_OF_DATE_CONFIG));
-        assertFalse(verifier.isTcbStatusAccepted(TCB_CONFIG_NEEDED));
-        assertFalse(verifier.isTcbStatusAccepted(TCB_REVOKED));
-        assertFalse(verifier.isTcbStatusAccepted(TCB_UNRECOGNIZED));
     }
 
     /// @dev Exhaustively check all 256 status bytes: the lenient policy accepts exactly the

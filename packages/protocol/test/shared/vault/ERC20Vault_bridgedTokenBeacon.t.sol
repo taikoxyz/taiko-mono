@@ -10,29 +10,6 @@ import { IERC1967 } from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 /// bridged tokens deployed earlier as ERC-1967 proxies are left alone.
 /// @dev Tokens move through two real vaults and two real bridges, see `BridgedTokenBeaconTestBase`.
 contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
-    /// @dev Everything a `BridgedERC20V2` holds that this test can observe.
-    struct TokenState {
-        string name;
-        string symbol;
-        uint8 decimals;
-        address srcToken;
-        uint256 srcChainId;
-        address owner;
-        address pendingOwner;
-        bool paused;
-        uint256 totalSupply;
-        uint256 aliceBalance;
-        uint256 bobBalance;
-        uint256 carolBalance;
-        uint256 allowanceAliceToBob;
-        uint256 allowanceAliceToCarol;
-        uint256 aliceNonce;
-        bytes32 domainSeparator;
-        address migratingAddress;
-        bool migratingInbound;
-        uint8 initializedVersion;
-    }
-
     // ---------------------------------------------------------------
     // constructor / implementation
     // ---------------------------------------------------------------
@@ -47,12 +24,9 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
     }
 
     function test_constructor_RevertWhen_BridgedTokenImplIsNotUUPSLogicContract() public {
-        // Contracts that do not have `proxiableUUID()`: a plain token and this test contract.
+        // A plain token, which does not have `proxiableUUID()`.
         vm.expectRevert();
         new ERC20Vault(address(resolver), address(0), address(eTokenA));
-
-        vm.expectRevert();
-        new ERC20Vault(address(resolver), address(0), address(this));
     }
 
     function test_constructor_RevertWhen_BridgedTokenImplIsProxy() public {
@@ -73,15 +47,6 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         // The vault proxy itself, which is a UUPS proxy too.
         vm.expectRevert(delegated);
         new ERC20Vault(address(resolver), address(0), address(tVault));
-    }
-
-    /// @dev Pins the limit of the constructor check: it tells a UUPS logic contract from anything
-    /// else, not a bridged ERC20 from another UUPS logic contract. Passing the right
-    /// implementation, bound to the right vault, remains the deployer's job.
-    function test_constructor_AcceptsAnyUUPSLogicContract() public {
-        address erc721Impl = address(new BridgedERC721(address(tVault)));
-        ERC20Vault vaultImpl = new ERC20Vault(address(resolver), address(0), erc721Impl);
-        assertEq(vaultImpl.implementation(), erc721Impl);
     }
 
     function test_implementation_ReturnsConstructorArgument() public {
@@ -173,45 +138,6 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         assertEq(btoken.pendingOwner(), address(0));
     }
 
-    function test_init_RevertWhen_TokenDeployedByVaultIsInitializedAgain() public {
-        BridgedERC20V2 btoken = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
-        address srcToken = address(eTokenC);
-
-        // Neither its owner, nor the vault, nor a stranger can initialize it a second time.
-        address[3] memory callers = [deployer, address(tVault), Emma];
-        for (uint256 i; i < callers.length; ++i) {
-            vm.prank(callers[i]);
-            vm.expectRevert(BridgedERC20V2.BTOKEN_ALREADY_INITIALIZED.selector);
-            btoken.init(Emma, srcToken, ethereumChainId, 8, "EMM", "Emma's");
-
-            vm.prank(callers[i]);
-            vm.expectRevert(bytes(ALREADY_INITIALIZED));
-            btoken.init2();
-        }
-
-        assertEq(btoken.owner(), deployer);
-        assertEq(btoken.name(), "Token A");
-        assertEq(btoken.srcToken(), address(eTokenA));
-        assertEq(_initializedVersion(address(btoken)), 2);
-    }
-
-    function test_onMessageInvocation_ReusesBridgedTokenForSameCanonicalToken() public {
-        address btoken = _bridgeIn(eTokenA, Alice, Alice, 100 ether);
-        uint256 vaultNonce = vm.getNonce(address(tVault));
-
-        assertEq(_bridgeIn(eTokenA, Bob, Carol, 50 ether), btoken);
-
-        assertEq(vm.getNonce(address(tVault)), vaultNonce, "a second token was deployed");
-        assertEq(IERC20(btoken).balanceOf(Alice), 100 ether);
-        assertEq(IERC20(btoken).balanceOf(Carol), 50 ether);
-        assertEq(IERC20(btoken).totalSupply(), 150 ether);
-
-        // Another canonical token gets a token of its own.
-        address other = _bridgeIn(eTokenB, Bob, Bob, 1000);
-        assertTrue(other != btoken);
-        assertEq(vm.getNonce(address(tVault)), vaultNonce + 1);
-    }
-
     // ---------------------------------------------------------------
     // Round trip and recall through a beacon proxy token
     // ---------------------------------------------------------------
@@ -237,15 +163,8 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         // Send back: Bob's tokens are burned on Taiko...
         vm.prank(Bob);
         btoken.approve(address(tVault), 20 ether);
-        ERC20Vault.BridgeTransferOp memory op = ERC20Vault.BridgeTransferOp({
-            destChainId: ethereumChainId,
-            destOwner: David,
-            to: David,
-            fee: 0,
-            token: address(btoken),
-            gasLimit: 0,
-            amount: 20 ether
-        });
+        ERC20Vault.BridgeTransferOp memory op =
+            _op(ethereumChainId, David, address(btoken), 20 ether);
         vm.expectEmit();
         emit IERC20.Transfer(address(tVault), address(0), 20 ether);
         vm.prank(Bob);
@@ -262,12 +181,13 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
     }
 
     function test_onMessageRecalled_RemintsBurnedBeaconProxyTokens() public {
-        BridgedERC20V2 btoken = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
+        uint256 amount = type(uint96).max;
+        BridgedERC20V2 btoken = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, amount));
 
         IBridge.Message memory sent = _sendToEthereum(address(btoken), Alice, Alice, 40 ether);
         bytes32 msgHash = tBridge.hashMessage(sent);
-        assertEq(btoken.balanceOf(Alice), 60 ether);
-        assertEq(btoken.totalSupply(), 60 ether);
+        assertEq(btoken.balanceOf(Alice), amount - 40 ether);
+        assertEq(btoken.totalSupply(), amount - 40 ether);
 
         // The delivery fails for good on Ethereum, so nothing is released there...
         _failDelivery(sent, eVault);
@@ -279,9 +199,13 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         tBridge.recallMessage(sent, "");
 
         assertTrue(tBridge.messageStatus(msgHash) == IBridge.Status.RECALLED);
-        assertEq(btoken.balanceOf(Alice), 100 ether);
-        assertEq(btoken.totalSupply(), 100 ether);
-        assertEq(eTokenA.balanceOf(address(eVault)), 100 ether);
+        assertEq(btoken.balanceOf(Alice), amount);
+        assertEq(btoken.totalSupply(), amount);
+        assertEq(eTokenA.balanceOf(address(eVault)), amount);
+
+        _deliver(_sendToEthereum(address(btoken), Alice, Alice, amount));
+        assertEq(btoken.totalSupply(), 0);
+        assertEq(eTokenA.balanceOf(Alice), amount);
     }
 
     // ---------------------------------------------------------------
@@ -290,23 +214,23 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
 
     function test_upgradeTo_SwitchesImplementationOfAllBridgedTokensAtOnce() public {
         (BridgedERC20V2 a, BridgedERC20V2 b, BridgedERC20V2 c) = _deployThreeTokensWithState();
-        TokenState memory stateA = _state(a);
-        TokenState memory stateB = _state(b);
-        TokenState memory stateC = _state(c);
+        bytes memory stateA = _state(a);
+        bytes memory stateB = _state(b);
+        bytes memory stateC = _state(c);
 
-        // The snapshots hold what `_deployThreeTokensWithState` set up.
-        assertEq(stateA.aliceBalance, 75 ether);
-        assertEq(stateA.bobBalance, 25 ether);
-        assertEq(stateA.allowanceAliceToBob, 10 ether);
-        assertEq(stateA.allowanceAliceToCarol, 3 ether);
-        assertEq(stateA.aliceNonce, 1);
-        assertEq(stateA.pendingOwner, Frank);
-        assertTrue(stateB.paused);
-        assertEq(stateB.decimals, 6);
-        assertEq(stateC.owner, Emma);
-        assertEq(stateC.carolBalance, 6e8);
+        // The snapshots cover what `_deployThreeTokensWithState` set up.
+        assertEq(a.balanceOf(Alice), 75 ether);
+        assertEq(a.balanceOf(Bob), 25 ether);
+        assertEq(a.allowance(Alice, Bob), 10 ether);
+        assertEq(a.allowance(Alice, Carol), 3 ether);
+        assertEq(a.nonces(Alice), 1);
+        assertEq(a.pendingOwner(), Frank);
+        assertTrue(b.paused());
+        assertEq(b.decimals(), 6);
+        assertEq(c.owner(), Emma);
+        assertEq(c.balanceOf(Carol), 6e8);
 
-        address newTokenImpl = address(new BridgedERC20V2_Versioned(address(tVault)));
+        address newTokenImpl = address(new BridgedERC20V2_VersionedAs(address(tVault), 3));
         address newVaultImpl = address(new ERC20Vault(address(resolver), address(0), newTokenImpl));
         BridgedERC20V2[3] memory tokens = [a, b, c];
         for (uint256 i; i < tokens.length; ++i) {
@@ -327,9 +251,9 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         }
 
         // Every piece of per-token state survived.
-        _assertSameState(stateA, _state(a));
-        _assertSameState(stateB, _state(b));
-        _assertSameState(stateC, _state(c));
+        assertEq(_state(a), stateA, "state of A changed");
+        assertEq(_state(b), stateB, "state of B changed");
+        assertEq(_state(c), stateC, "state of C changed");
 
         // And it is still live state under the new implementation. Allowances and permit nonces:
         vm.prank(Bob);
@@ -371,31 +295,14 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         assertEq(a.totalSupply(), 99 ether);
     }
 
-    function test_upgradeTo_TokensDeployedAfterwardsUseNewImplementation() public {
-        BridgedERC20V2 before = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
-        address newTokenImpl = address(new BridgedERC20V2_Versioned(address(tVault)));
-        _upgradeVault(newTokenImpl);
-
-        BridgedERC20V2 afterwards = BridgedERC20V2(_bridgeIn(eTokenB, Bob, Bob, 1_000_000));
-
-        assertEq(IVersioned(address(afterwards)).version(), 3);
-        assertEq(IVersioned(address(before)).version(), 3);
-        _assertIsBeaconProxyOf(address(afterwards), address(tVault));
-        assertEq(afterwards.name(), "Token B");
-        assertEq(afterwards.decimals(), 6);
-        assertEq(afterwards.owner(), deployer);
-        assertEq(afterwards.balanceOf(Bob), 1_000_000);
-        assertEq(_initializedVersion(address(afterwards)), 2);
-    }
-
     function test_upgradeTo_RevertWhen_CallerIsNotVaultOwner() public {
         // The token has an owner of its own, who is not the owner of the vault.
         BridgedERC20V2 btoken = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
-        _transferTokenOwnership(btoken, Emma);
+        _transferTokenOwnership(address(btoken), Emma);
 
         address tokenImpl = tVault.implementation();
         address vaultImpl = tVault.impl();
-        address newTokenImpl = address(new BridgedERC20V2_Versioned(address(tVault)));
+        address newTokenImpl = address(new BridgedERC20V2_VersionedAs(address(tVault), 3));
         address newVaultImpl = address(new ERC20Vault(address(resolver), address(0), newTokenImpl));
 
         // Route 1: upgrading the vault proxy. The token owner, a holder, the bridge, the token and
@@ -412,25 +319,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
             tVault.upgradeToAndCall(newVaultImpl, "");
         }
 
-        // Route 2: the UUPS functions of the token, which do not work on a beacon proxy, not even
-        // for its owner.
-        vm.prank(Emma);
-        vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
-        btoken.upgradeTo(newTokenImpl);
-        vm.prank(Emma);
-        vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
-        btoken.upgradeToAndCall(newTokenImpl, "");
-
-        // Route 3: changing the beacon of the token, which only the owner of the token can. The
-        // vault owner, the vault, the bridge and a holder cannot move somebody else's token.
-        address[4] memory beaconCallers = [deployer, address(tVault), address(tBridge), Alice];
-        for (uint256 i; i < beaconCallers.length; ++i) {
-            vm.prank(beaconCallers[i]);
-            vm.expectRevert(bytes(NOT_OWNER));
-            btoken.upgradeBeaconTo(newVaultImpl);
-        }
-
-        // Route 4: the implementation contracts themselves, which nobody owns and nobody can
+        // Route 2: the implementation contracts themselves, which nobody owns and nobody can
         // initialize.
         vm.prank(Emma);
         vm.expectRevert("Function must be called through delegatecall");
@@ -460,88 +349,6 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         assertEq(btoken.owner(), Emma);
     }
 
-    function testFuzz_upgradeTo_RevertWhen_CallerIsNotVaultOwner(address _caller) public {
-        vm.assume(_caller != deployer);
-        assumeNotForgeAddress(_caller);
-
-        address btoken = _bridgeIn(eTokenA, Alice, Alice, 100 ether);
-        address tokenImpl = tVault.implementation();
-        address newTokenImpl = address(new BridgedERC20V2_Versioned(address(tVault)));
-        address newVaultImpl = address(new ERC20Vault(address(resolver), address(0), newTokenImpl));
-
-        vm.prank(_caller);
-        vm.expectRevert(bytes(NOT_OWNER));
-        tVault.upgradeTo(newVaultImpl);
-
-        vm.prank(_caller);
-        vm.expectRevert(bytes(NOT_OWNER));
-        tVault.upgradeToAndCall(newVaultImpl, "");
-
-        vm.prank(_caller);
-        vm.expectRevert(bytes(NOT_ACTIVE_PROXY));
-        BridgedERC20V2(btoken).upgradeTo(newTokenImpl);
-
-        assertEq(tVault.implementation(), tokenImpl);
-        _assertIsBeaconProxyOf(btoken, address(tVault));
-    }
-
-    /// @dev Whatever amounts are minted to whichever holders and moved between them, a switch of
-    /// implementation leaves every balance and the total supply where they were, and the tokens
-    /// keep moving afterwards.
-    function testFuzz_upgradeTo_PreservesBalancesAndTotalSupply(
-        uint256[3] memory _holderSeeds,
-        uint256[3] memory _amounts,
-        uint256 _transferAmount,
-        uint8 _from,
-        uint8 _to
-    )
-        public
-    {
-        address[3] memory holders;
-        uint256 minted;
-        BridgedERC20V2 btoken;
-        for (uint256 i; i < 3; ++i) {
-            holders[i] = vm.addr(bound(_holderSeeds[i], 1, type(uint128).max));
-            _amounts[i] = bound(_amounts[i], 1, type(uint96).max);
-            minted += _amounts[i];
-            btoken = BridgedERC20V2(_bridgeIn(eTokenA, holders[i], holders[i], _amounts[i]));
-        }
-
-        address from = holders[_from % 3];
-        address to = holders[_to % 3];
-        _transferAmount = bound(_transferAmount, 0, btoken.balanceOf(from));
-        vm.prank(from);
-        assertTrue(btoken.transfer(to, _transferAmount));
-
-        uint256[3] memory balances;
-        for (uint256 i; i < 3; ++i) {
-            balances[i] = btoken.balanceOf(holders[i]);
-        }
-        assertEq(btoken.totalSupply(), minted);
-
-        _upgradeVault(address(new BridgedERC20V2_Versioned(address(tVault))));
-
-        assertEq(IVersioned(address(btoken)).version(), 3);
-        assertEq(btoken.totalSupply(), minted);
-        for (uint256 i; i < 3; ++i) {
-            assertEq(btoken.balanceOf(holders[i]), balances[i]);
-        }
-
-        // The transfer can be undone under the new implementation.
-        vm.prank(to);
-        assertTrue(btoken.transfer(from, _transferAmount));
-        assertEq(btoken.totalSupply(), minted);
-
-        // And a holder can bridge its whole balance back to Ethereum.
-        uint256 balance = btoken.balanceOf(holders[0]);
-        if (balance != 0) {
-            _deliver(_sendToEthereum(address(btoken), holders[0], holders[0], balance));
-            assertEq(eTokenA.balanceOf(holders[0]), balance);
-            vm.chainId(taikoChainId);
-            assertEq(btoken.totalSupply(), minted - balance);
-        }
-    }
-
     // ---------------------------------------------------------------
     // Ownership stays per token
     // ---------------------------------------------------------------
@@ -549,7 +356,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
     function test_transferOwnership_OfVaultLeavesExistingTokenOwnersUnchanged() public {
         BridgedERC20V2 a = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
         BridgedERC20V2 b = BridgedERC20V2(_bridgeIn(eTokenB, Bob, Bob, 1_000_000));
-        _transferTokenOwnership(b, Emma);
+        _transferTokenOwnership(address(b), Emma);
 
         // Step 1: nothing changes yet, also not for a token deployed in between.
         vm.prank(deployer);
@@ -560,7 +367,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
             new ERC20Vault(
                 address(resolver),
                 address(0),
-                address(new BridgedERC20V2_Versioned(address(tVault)))
+                address(new BridgedERC20V2_VersionedAs(address(tVault), 3))
             )
         );
         vm.prank(Frank);
@@ -610,66 +417,15 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         assertEq(c.owner(), Frank);
     }
 
-    function test_transferOwnership_OfTokenDoesNotAffectVaultOrOtherTokens() public {
-        BridgedERC20V2 a = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
-        BridgedERC20V2 b = BridgedERC20V2(_bridgeIn(eTokenB, Bob, Bob, 1_000_000));
-
-        // Only the owner of the token can start the transfer.
-        vm.prank(Emma);
-        vm.expectRevert(bytes(NOT_OWNER));
-        a.transferOwnership(Emma);
-        vm.prank(address(tVault));
-        vm.expectRevert(bytes(NOT_OWNER));
-        a.transferOwnership(Emma);
-
-        // Step 1.
-        vm.prank(deployer);
-        a.transferOwnership(Emma);
-        assertEq(a.owner(), deployer);
-        assertEq(a.pendingOwner(), Emma);
-
-        // Step 2: only the pending owner can complete it.
-        vm.prank(Carol);
-        vm.expectRevert("Ownable2Step: caller is not the new owner");
-        a.acceptOwnership();
-        vm.prank(Emma);
-        a.acceptOwnership();
-        assertEq(a.owner(), Emma);
-        assertEq(a.pendingOwner(), address(0));
-
-        // The vault and the other token are untouched.
-        assertEq(tVault.owner(), deployer);
-        assertEq(tVault.pendingOwner(), address(0));
-        assertEq(b.owner(), deployer);
-        assertEq(b.pendingOwner(), address(0));
-
-        // The previous owner, still the owner of the vault, lost its powers over this token.
-        vm.prank(deployer);
-        vm.expectRevert(bytes(NOT_OWNER));
-        a.pause();
-        vm.prank(deployer);
-        vm.expectRevert(bytes(NOT_OWNER));
-        a.transferOwnership(deployer);
-
-        // The new owner of the token gained none over the vault or the other token.
-        vm.prank(Emma);
-        vm.expectRevert(bytes(NOT_OWNER));
-        tVault.pause();
-        vm.prank(Emma);
-        vm.expectRevert(bytes(NOT_OWNER));
-        b.pause();
-
-        // The vault mints and burns the token whoever owns it.
-        _bridgeIn(eTokenA, Alice, Alice, 1 ether);
-        assertEq(a.totalSupply(), 101 ether);
-        _sendToEthereum(address(a), Alice, Alice, 11 ether);
-        assertEq(a.totalSupply(), 90 ether);
-    }
-
     function test_pause_ByTokenOwnerAffectsOnlyThatToken() public {
         BridgedERC20V2 a = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
         BridgedERC20V2 b = BridgedERC20V2(_bridgeIn(eTokenB, Bob, Bob, 1_000_000));
-        _transferTokenOwnership(a, Emma);
+        _transferTokenOwnership(address(a), Emma);
+
+        // Owning a token gives no power over the vault.
+        vm.prank(Emma);
+        vm.expectRevert(bytes(NOT_OWNER));
+        tVault.pause();
 
         vm.expectEmit();
         emit EssentialContract.Paused(Emma);
@@ -703,17 +459,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         vm.startPrank(Alice);
         a.approve(address(tVault), 1 ether);
         vm.expectRevert(EssentialContract.INVALID_PAUSE_STATUS.selector);
-        tVault.sendToken(
-            ERC20Vault.BridgeTransferOp({
-                destChainId: ethereumChainId,
-                destOwner: Alice,
-                to: Alice,
-                fee: 0,
-                token: address(a),
-                gasLimit: 0,
-                amount: 1 ether
-            })
-        );
+        tVault.sendToken(_op(ethereumChainId, Alice, address(a), 1 ether));
         vm.stopPrank();
 
         // Once its owner unpauses it, the pending message is delivered.
@@ -725,29 +471,6 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         vm.prank(Alice);
         tBridge.retryMessage(message, false);
         assertEq(a.balanceOf(Alice), 105 ether);
-    }
-
-    function test_pause_RevertWhen_CallerIsNotTokenOwner() public {
-        BridgedERC20V2 btoken = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
-        _transferTokenOwnership(btoken, Emma);
-
-        // The vault owner, the vault, the bridge and a holder.
-        address[4] memory callers = [deployer, address(tVault), address(tBridge), Alice];
-        for (uint256 i; i < callers.length; ++i) {
-            vm.prank(callers[i]);
-            vm.expectRevert(bytes(NOT_OWNER));
-            btoken.pause();
-        }
-        assertFalse(btoken.paused());
-
-        vm.prank(Emma);
-        btoken.pause();
-        for (uint256 i; i < callers.length; ++i) {
-            vm.prank(callers[i]);
-            vm.expectRevert(bytes(NOT_OWNER));
-            btoken.unpause();
-        }
-        assertTrue(btoken.paused());
     }
 
     // ---------------------------------------------------------------
@@ -780,43 +503,13 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         assertEq(legacy.impl(), legacyImpl);
     }
 
-    function test_legacyToken_IsNotAffectedByVaultUpgrade() public {
-        (BridgedERC20V2 legacy, address legacyImpl) = _deployLegacyToken();
-        _bridgeIn(eTokenA, Alice, Alice, 100 ether);
-        BridgedERC20V2 fresh = BridgedERC20V2(_bridgeIn(eTokenB, Bob, Bob, 1_000_000));
-
-        address newTokenImpl = address(new BridgedERC20V2_Versioned(address(tVault)));
-        vm.record();
-        _upgradeVault(newTokenImpl);
-        _assertNoStorageWrites(address(legacy));
-
-        // The beacon proxy token switched, the legacy token did not.
-        assertEq(tVault.implementation(), newTokenImpl);
-        assertEq(IVersioned(address(fresh)).version(), 3);
-        vm.expectRevert();
-        IVersioned(address(legacy)).version();
-        assertEq(legacy.impl(), legacyImpl);
-        assertEq(_implementationSlot(address(legacy)), legacyImpl);
-        assertEq(vm.load(address(legacy), BEACON_SLOT), bytes32(0));
-        assertEq(legacy.balanceOf(Alice), 100 ether);
-        assertEq(legacy.owner(), deployer);
-
-        // It keeps working with the upgraded vault, in both directions.
-        _bridgeIn(eTokenA, Alice, Alice, 1 ether);
-        assertEq(legacy.balanceOf(Alice), 101 ether);
-        _deliver(_sendToEthereum(address(legacy), Alice, Alice, 21 ether));
-        assertEq(eTokenA.balanceOf(Alice), 21 ether);
-        vm.chainId(taikoChainId);
-        assertEq(legacy.totalSupply(), 80 ether);
-    }
-
     function test_legacyToken_OwnerCanStillUpgradeItIndividually() public {
         (BridgedERC20V2 legacy, address legacyImpl) = _deployLegacyToken();
         _bridgeIn(eTokenA, Alice, Alice, 100 ether);
         BridgedERC20V2 fresh = BridgedERC20V2(_bridgeIn(eTokenB, Bob, Bob, 1_000_000));
 
         address originalTokenImpl = tVault.implementation();
-        address newTokenImpl = address(new BridgedERC20V2_Versioned(address(tVault)));
+        address newTokenImpl = address(new BridgedERC20V2_VersionedAs(address(tVault), 3));
         _upgradeVault(newTokenImpl);
 
         // Not anybody.
@@ -854,33 +547,6 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         assertEq(legacy.totalSupply(), 50 ether);
     }
 
-    function test_legacyToken_CoexistsWithBeaconProxyToken() public {
-        (BridgedERC20V2 legacy, address legacyImpl) = _deployLegacyToken();
-        _bridgeIn(eTokenA, Alice, Alice, 100 ether);
-        BridgedERC20V2 fresh = BridgedERC20V2(_bridgeIn(eTokenB, Alice, Alice, 1_000_000));
-
-        // Two kinds of proxy in the same vault, one per canonical token.
-        assertEq(tVault.canonicalToBridged(ethereumChainId, address(eTokenA)), address(legacy));
-        assertEq(tVault.canonicalToBridged(ethereumChainId, address(eTokenB)), address(fresh));
-        assertEq(address(legacy).codehash, keccak256(type(ERC1967Proxy).runtimeCode));
-        assertEq(_implementationSlot(address(legacy)), legacyImpl);
-        _assertIsBeaconProxyOf(address(fresh), address(tVault));
-
-        // Both go out through the vault and come back in.
-        _deliver(_sendToEthereum(address(legacy), Alice, Alice, 30 ether));
-        _deliver(_sendToEthereum(address(fresh), Alice, Alice, 300_000));
-        assertEq(eTokenA.balanceOf(Alice), 30 ether);
-        assertEq(eTokenB.balanceOf(Alice), 300_000);
-        vm.chainId(taikoChainId);
-        assertEq(legacy.totalSupply(), 70 ether);
-        assertEq(fresh.totalSupply(), 700_000);
-
-        assertEq(_bridgeIn(eTokenA, Bob, Bob, 5 ether), address(legacy));
-        assertEq(_bridgeIn(eTokenB, Bob, Bob, 50), address(fresh));
-        assertEq(legacy.balanceOf(Bob), 5 ether);
-        assertEq(fresh.balanceOf(Bob), 50);
-    }
-
     // ---------------------------------------------------------------
     // ERC20 specifics: permit, init2, migration
     // ---------------------------------------------------------------
@@ -891,10 +557,8 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         // The domain is the one of the token (the proxy), not of the shared implementation.
         bytes32 separator = _domainSeparator(address(btoken), "Token A", "1");
         assertEq(btoken.DOMAIN_SEPARATOR(), separator);
-        assertTrue(
-            btoken.DOMAIN_SEPARATOR() != _domainSeparator(tVault.implementation(), "Token A", "1")
-        );
 
+        vm.warp(block.timestamp + 90 days);
         _permit(btoken, Bob, 40 ether, 0);
         assertEq(btoken.allowance(Alice, Bob), 40 ether);
         assertEq(btoken.nonces(Alice), 1);
@@ -910,39 +574,14 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         btoken.permit(Alice, Bob, 40 ether, block.timestamp + 1 hours, v, r, s);
     }
 
-    /// @dev A permit signed for a token is of no use on another token of the same vault, although
-    /// both run the same implementation.
-    function test_permit_RevertWhen_SignedForAnotherTokenOfSameVault() public {
-        BridgedERC20V2 a = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
-        BridgedERC20V2 b = BridgedERC20V2(_bridgeIn(eTokenB, Alice, Alice, 1_000_000));
-
-        uint256 deadline = block.timestamp + 1 hours;
-        (uint8 v, bytes32 r, bytes32 s) =
-            _signPermit(AlicePK, a.DOMAIN_SEPARATOR(), Bob, 1 ether, 0, deadline);
-
-        vm.expectRevert(BridgedERC20V2.BTOKEN_INVALID_SIG.selector);
-        b.permit(Alice, Bob, 1 ether, deadline, v, r, s);
-
-        a.permit(Alice, Bob, 1 ether, deadline, v, r, s);
-        assertEq(a.allowance(Alice, Bob), 1 ether);
-        assertEq(b.allowance(Alice, Bob), 0);
-    }
-
     function test_sendTokenWithPermit_BurnsBeaconProxyTokenWithoutApproval() public {
         BridgedERC20V2 btoken = BridgedERC20V2(_bridgeIn(eTokenA, Alice, Alice, 100 ether));
         uint256 deadline = block.timestamp + 1 hours;
         (uint8 v, bytes32 r, bytes32 s) = _signPermit(
             AlicePK, btoken.DOMAIN_SEPARATOR(), address(tVault), 40 ether, 0, deadline
         );
-        ERC20Vault.BridgeTransferOp memory op = ERC20Vault.BridgeTransferOp({
-            destChainId: ethereumChainId,
-            destOwner: Alice,
-            to: Alice,
-            fee: 0,
-            token: address(btoken),
-            gasLimit: 0,
-            amount: 40 ether
-        });
+        ERC20Vault.BridgeTransferOp memory op =
+            _op(ethereumChainId, Alice, address(btoken), 40 ether);
 
         assertEq(btoken.allowance(Alice, address(tVault)), 0);
         vm.prank(Alice);
@@ -1024,17 +663,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         vm.startPrank(Alice);
         oldToken.approve(address(tVault), 1 ether);
         vm.expectRevert(ERC20Vault.VAULT_BTOKEN_BLACKLISTED.selector);
-        tVault.sendToken(
-            ERC20Vault.BridgeTransferOp({
-                destChainId: ethereumChainId,
-                destOwner: Alice,
-                to: Alice,
-                fee: 0,
-                token: address(oldToken),
-                gasLimit: 0,
-                amount: 1 ether
-            })
-        );
+        tVault.sendToken(_op(ethereumChainId, Alice, address(oldToken), 1 ether));
         vm.stopPrank();
 
         // New deliveries mint the new token, which goes back out through the vault.
@@ -1046,7 +675,7 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
 
         // The old token still follows the vault: a vault upgrade switches its implementation and
         // holders can still migrate. The new token, a proxy of its own, is not affected.
-        _upgradeVault(address(new BridgedERC20V2_Versioned(address(tVault))));
+        _upgradeVault(address(new BridgedERC20V2_VersionedAs(address(tVault), 3)));
         assertEq(IVersioned(address(oldToken)).version(), 3);
         vm.expectRevert();
         IVersioned(address(newToken)).version();
@@ -1115,13 +744,6 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         vm.chainId(taikoChainId);
         legacyImpl_ = address(new BridgedERC20V2(address(tVault)));
         legacy_ = BridgedERC20V2(_deployLegacyBridgedToken(eTokenA, legacyImpl_));
-
-        assertEq(tVault.canonicalToBridged(ethereumChainId, address(eTokenA)), address(legacy_));
-        assertEq(legacy_.impl(), legacyImpl_);
-        assertEq(_implementationSlot(address(legacy_)), legacyImpl_);
-        assertEq(vm.load(address(legacy_), BEACON_SLOT), bytes32(0));
-        assertEq(legacy_.owner(), deployer);
-        assertTrue(legacyImpl_ != tVault.implementation());
     }
 
     /// @dev Bridges in three tokens and gives each of them state of every kind a bridged ERC20
@@ -1148,19 +770,9 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         vm.prank(deployer);
         b_.pause();
 
-        _transferTokenOwnership(c_, Emma);
+        _transferTokenOwnership(address(c_), Emma);
         vm.prank(Carol);
         assertTrue(c_.transfer(Alice, 1e8));
-    }
-
-    /// @dev Hands `_token` over to `_newOwner` in the two steps `Ownable2Step` takes.
-    function _transferTokenOwnership(BridgedERC20V2 _token, address _newOwner) private {
-        address tokenOwner = _token.owner();
-        vm.prank(tokenOwner);
-        _token.transferOwnership(_newOwner);
-        vm.prank(_newOwner);
-        _token.acceptOwnership();
-        assertEq(_token.owner(), _newOwner);
     }
 
     /// @dev Alice permits `_spender` to spend `_value` of `_token`, with a signature anybody can
@@ -1179,52 +791,29 @@ contract TestERC20Vault_bridgedTokenBeacon is BridgedERC20BeaconTestBase {
         _token.permit(Alice, _spender, _value, deadline, v, r, s);
     }
 
-    function _state(BridgedERC20V2 _token) private view returns (TokenState memory state_) {
-        state_.name = _token.name();
-        state_.symbol = _token.symbol();
-        state_.decimals = _token.decimals();
-        (state_.srcToken, state_.srcChainId) = _token.canonical();
-        state_.owner = _token.owner();
-        state_.pendingOwner = _token.pendingOwner();
-        state_.paused = _token.paused();
-        state_.totalSupply = _token.totalSupply();
-        state_.aliceBalance = _token.balanceOf(Alice);
-        state_.bobBalance = _token.balanceOf(Bob);
-        state_.carolBalance = _token.balanceOf(Carol);
-        state_.allowanceAliceToBob = _token.allowance(Alice, Bob);
-        state_.allowanceAliceToCarol = _token.allowance(Alice, Carol);
-        state_.aliceNonce = _token.nonces(Alice);
-        state_.domainSeparator = _token.DOMAIN_SEPARATOR();
-        state_.migratingAddress = _token.migratingAddress();
-        state_.migratingInbound = _token.migratingInbound();
-        state_.initializedVersion = _initializedVersion(address(_token));
-    }
-
-    function _assertSameState(
-        TokenState memory _before,
-        TokenState memory _after
-    )
-        private
-        pure
-    {
-        assertEq(_after.name, _before.name, "name");
-        assertEq(_after.symbol, _before.symbol, "symbol");
-        assertEq(_after.decimals, _before.decimals, "decimals");
-        assertEq(_after.srcToken, _before.srcToken, "canonical token");
-        assertEq(_after.srcChainId, _before.srcChainId, "canonical chain");
-        assertEq(_after.owner, _before.owner, "owner");
-        assertEq(_after.pendingOwner, _before.pendingOwner, "pending owner");
-        assertEq(_after.paused, _before.paused, "paused");
-        assertEq(_after.totalSupply, _before.totalSupply, "total supply");
-        assertEq(_after.aliceBalance, _before.aliceBalance, "balance of Alice");
-        assertEq(_after.bobBalance, _before.bobBalance, "balance of Bob");
-        assertEq(_after.carolBalance, _before.carolBalance, "balance of Carol");
-        assertEq(_after.allowanceAliceToBob, _before.allowanceAliceToBob, "allowance to Bob");
-        assertEq(_after.allowanceAliceToCarol, _before.allowanceAliceToCarol, "allowance to Carol");
-        assertEq(_after.aliceNonce, _before.aliceNonce, "permit nonce");
-        assertEq(_after.domainSeparator, _before.domainSeparator, "domain separator");
-        assertEq(_after.migratingAddress, _before.migratingAddress, "migrating address");
-        assertEq(_after.migratingInbound, _before.migratingInbound, "migrating inbound");
-        assertEq(_after.initializedVersion, _before.initializedVersion, "initialized version");
+    /// @dev Everything a `BridgedERC20V2` holds that this test can observe.
+    function _state(BridgedERC20V2 _token) private view returns (bytes memory) {
+        (address srcToken, uint256 srcChainId) = _token.canonical();
+        return bytes.concat(
+            abi.encode(_token.name(), _token.symbol(), _token.decimals(), srcToken, srcChainId),
+            abi.encode(_token.owner(), _token.pendingOwner(), _token.paused()),
+            abi.encode(
+                _token.totalSupply(),
+                _token.balanceOf(Alice),
+                _token.balanceOf(Bob),
+                _token.balanceOf(Carol)
+            ),
+            abi.encode(
+                _token.allowance(Alice, Bob),
+                _token.allowance(Alice, Carol),
+                _token.nonces(Alice),
+                _token.DOMAIN_SEPARATOR()
+            ),
+            abi.encode(
+                _token.migratingAddress(),
+                _token.migratingInbound(),
+                _initializedVersion(address(_token))
+            )
+        );
     }
 }

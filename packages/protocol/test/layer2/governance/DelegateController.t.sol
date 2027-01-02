@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import "test/layer2/Layer2Test.sol";
+import "src/layer2/governance/DelegateController.sol";
+import "test/shared/CommonTest.sol";
 import "test/shared/helpers/EssentialContract_EmptyStub.sol";
 
-contract TestDelegateController is Layer2Test {
+contract TestDelegateController is CommonTest {
     // Contracts on Ethereum
     address private daoController = randAddress();
 
@@ -26,43 +27,15 @@ contract TestDelegateController is Layer2Test {
                 )
             )
         );
-        tDelegateController =
-            deployDelegateController(ethereumChainId, address(tBridge), daoController);
-    }
-
-    function test_delegate_controller_single_action() public onTaiko {
-        vm.startPrank(deployer);
-        EssentialContract_EmptyStub stub1 =
-            _deployEssentialContract_EmptyStub("stub1", address(new EssentialContract_EmptyStub()));
-        vm.stopPrank();
-
-        Controller.Action[] memory actions = new Controller.Action[](1);
-        actions[0] = Controller.Action({
-            target: address(stub1), value: 0, data: abi.encodeCall(EssentialContract.pause, ())
-        });
-
-        vm.expectRevert(Controller.DryrunSucceeded.selector);
-        tDelegateController.dryrun(abi.encode(actions));
-
-        IBridge.Message memory message;
-        message.from = daoController;
-        message.destChainId = taikoChainId;
-        message.srcChainId = ethereumChainId;
-        message.destOwner = Bob;
-        message.data = abi.encodeCall(
-            DelegateController.onMessageInvocation,
-            (abi.encodePacked(uint64(1), abi.encode(actions)))
+        tDelegateController = DelegateController(
+            payable(deploy({
+                    name: "delegate_controller",
+                    impl: address(
+                        new DelegateController(ethereumChainId, address(tBridge), daoController)
+                    ),
+                    data: abi.encodeCall(DelegateController.init, ())
+                }))
         );
-        message.to = address(tDelegateController);
-
-        vm.prank(Bob);
-        tBridge.processMessage(message, "");
-
-        bytes32 hash = tBridge.hashMessage(message);
-        assertTrue(tBridge.messageStatus(hash) == IBridge.Status.DONE);
-
-        assertEq(tDelegateController.lastExecutionId(), 1);
-        assertTrue(stub1.paused());
     }
 
     function test_delegate_controller_multiple_actions() public onTaiko {

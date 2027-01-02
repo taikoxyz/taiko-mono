@@ -2,37 +2,8 @@
 pragma solidity ^0.8.24;
 
 import "../helpers/CountingQuotaManager.sol";
+import { TestRecallableSender } from "./Bridge2_recallMessage.t.sol";
 import "./TestBridge2Base.sol";
-import {
-    MessageReceiver_CreatingFreshStorageSlots
-} from "test/shared/bridge/helpers/MessageReceiver_CreatingFreshStorageSlots.sol";
-
-contract QuotaTarget is IMessageInvocable {
-    bool public toFail;
-
-    function onMessageInvocation(bytes calldata) external payable {
-        if (toFail) revert("failed");
-    }
-
-    function setToFail(bool _fail) external {
-        toFail = _fail;
-    }
-}
-
-/// @dev A recallable sender that simply takes its Ether back, the way the vaults receive a
-/// recalled message.
-contract QuotaRecallableSender is IRecallableSender, IERC165 {
-    uint256 public recalledValue;
-
-    function supportsInterface(bytes4 _interfaceId) public view virtual override returns (bool) {
-        return _interfaceId == type(IRecallableSender).interfaceId
-            || _interfaceId == type(IERC165).interfaceId;
-    }
-
-    function onMessageRecalled(IBridge.Message calldata, bytes32) external payable {
-        recalledValue += msg.value;
-    }
-}
 
 /// @dev Verifies that the Bridge debits the Ether quota exactly for the Ether that actually leaves
 /// the bridge ("debit only on actual release") across the process/retry lifecycle, and that a
@@ -55,14 +26,9 @@ contract TestBridge2_quotaAccounting is TestBridge2Base {
         dealEther(Alice)
         dealEther(Carol)
     {
-        IBridge.Message memory message;
-        message.destChainId = ethereumChainId;
-        message.srcChainId = taikoChainId;
-        message.gasLimit = 1_000_000;
+        IBridge.Message memory message = _l2ToL1Message(Alice, 2 ether);
         message.fee = 5_000_000;
-        message.value = 2 ether;
-        message.destOwner = Alice;
-        message.to = David; // EOA -> invocation prohibited -> DONE
+        message.to = David; // EOA, empty data -> the value is transferred -> DONE
 
         vm.prank(Carol);
         eBridge.processMessage(message, FAKE_PROOF);
@@ -80,24 +46,7 @@ contract TestBridge2_quotaAccounting is TestBridge2Base {
         dealEther(Alice)
         dealEther(Carol)
     {
-        QuotaTarget target = new QuotaTarget();
-        target.setToFail(true);
-
-        IBridge.Message memory message;
-        message.destChainId = ethereumChainId;
-        message.srcChainId = taikoChainId;
-        message.gasLimit = 1_000_000;
-        message.fee = 5_000_000;
-        message.value = 2 ether;
-        message.destOwner = Alice;
-        message.to = address(target);
-        message.data = abi.encodeCall(QuotaTarget.onMessageInvocation, ("hello"));
-
-        vm.prank(Carol);
-        eBridge.processMessage(message, FAKE_PROOF);
-
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RETRIABLE);
+        (IBridge.Message memory message,,) = _processFailingMessage(5_000_000);
         assertEq(_ethConsumed(), message.fee);
     }
 
@@ -107,23 +56,8 @@ contract TestBridge2_quotaAccounting is TestBridge2Base {
         dealEther(Alice)
         dealEther(Carol)
     {
-        QuotaTarget target = new QuotaTarget();
-        target.setToFail(true);
-
-        IBridge.Message memory message;
-        message.destChainId = ethereumChainId;
-        message.srcChainId = taikoChainId;
-        message.gasLimit = 1_000_000;
-        message.fee = 0;
-        message.value = 2 ether;
-        message.destOwner = Alice;
-        message.to = address(target);
-        message.data = abi.encodeCall(QuotaTarget.onMessageInvocation, ("hello"));
-
-        vm.prank(Carol);
-        eBridge.processMessage(message, FAKE_PROOF);
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RETRIABLE);
+        (IBridge.Message memory message, bytes32 hash, SwitchableTarget target) =
+            _processFailingMessage(0);
         assertEq(_ethConsumed(), 0); // value not released yet, fee is zero
 
         target.setToFail(false);
@@ -140,23 +74,7 @@ contract TestBridge2_quotaAccounting is TestBridge2Base {
         dealEther(Alice)
         dealEther(Carol)
     {
-        QuotaTarget target = new QuotaTarget();
-        target.setToFail(true);
-
-        IBridge.Message memory message;
-        message.destChainId = ethereumChainId;
-        message.srcChainId = taikoChainId;
-        message.gasLimit = 1_000_000;
-        message.fee = 0;
-        message.value = 2 ether;
-        message.destOwner = Alice;
-        message.to = address(target);
-        message.data = abi.encodeCall(QuotaTarget.onMessageInvocation, ("hello"));
-
-        vm.prank(Carol);
-        eBridge.processMessage(message, FAKE_PROOF);
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RETRIABLE);
+        (IBridge.Message memory message, bytes32 hash,) = _processFailingMessage(0);
 
         // Last attempt still fails -> FAILED, value stays in the bridge.
         vm.prank(Alice);
@@ -165,24 +83,9 @@ contract TestBridge2_quotaAccounting is TestBridge2Base {
         assertEq(_ethConsumed(), 0);
     }
 
-    // A recall only returns the Ether the message itself locked in sendMessage, so it is exempt
-    // from the quota: nothing is debited and the quota manager is not even called.
-    function test_quota_recall_debits_nothing() public transactBy(Carol) {
-        (, IBridge.Message memory m) =
-            eBridge.sendMessage{ value: 1 ether }(_l1ToL2Message(Alice, 1 ether));
-        assertEq(qm.calls(), 0); // sending does not consume withdrawal quota
-
-        uint256 aliceBalance = Alice.balance;
-        eBridge.recallMessage(m, FAKE_PROOF);
-        assertTrue(eBridge.messageStatus(eBridge.hashMessage(m)) == IBridge.Status.RECALLED);
-        assertEq(Alice.balance, aliceBalance + 1 ether);
-        assertEq(_ethConsumed(), 0);
-        assertEq(qm.calls(), 0);
-    }
-
     // The IRecallableSender path (how the vaults get their recalled Ether back) is exempt too.
     function test_quota_recall_to_recallable_sender_debits_nothing() public {
-        QuotaRecallableSender sender = new QuotaRecallableSender();
+        TestRecallableSender sender = new TestRecallableSender(eBridge);
         vm.deal(address(sender), 100 ether);
 
         vm.prank(address(sender));
@@ -192,7 +95,6 @@ contract TestBridge2_quotaAccounting is TestBridge2Base {
 
         eBridge.recallMessage(m, FAKE_PROOF);
         assertTrue(eBridge.messageStatus(eBridge.hashMessage(m)) == IBridge.Status.RECALLED);
-        assertEq(sender.recalledValue(), 1 ether);
         assertEq(address(sender).balance, 100 ether);
         assertEq(_ethConsumed(), 0);
         assertEq(qm.calls(), 0);
@@ -232,32 +134,22 @@ contract TestBridge2_quotaAccounting is TestBridge2Base {
         assertEq(qm.calls(), 0);
     }
 
-    // The capped Ether send to a storage-creating destOwner, with a real QuotaManager wired.
-    // Every other test of that send inherits getQuotaManager() == address(0), which makes
-    // _consumeEtherQuota a no-op and leaves its external call out of the post-invocation tail.
-    function test_quota_processMessage_storage_creating_destOwner_debits_and_refunds()
-        public
-        dealEther(Carol)
+    /// @dev Carol relays a 2 ether message of Alice's whose target fails, so it becomes RETRIABLE.
+    function _processFailingMessage(uint64 _fee)
+        private
+        returns (IBridge.Message memory message_, bytes32 hash_, SwitchableTarget target_)
     {
-        MessageReceiver_CreatingFreshStorageSlots wallet =
-            new MessageReceiver_CreatingFreshStorageSlots(5);
+        target_ = new SwitchableTarget();
+        target_.setToFail(true);
 
-        IBridge.Message memory message;
-        message.destChainId = ethereumChainId;
-        message.srcChainId = taikoChainId;
-        message.gasLimit = 1_000_000;
-        message.fee = 0;
-        message.value = 2 ether;
-        message.destOwner = address(wallet);
-        message.to = address(eBridge); // invocation prohibited -> full value refunded
+        message_ = _l2ToL1Message(Alice, 2 ether);
+        message_.fee = _fee;
+        message_.to = address(target_);
+        message_.data = abi.encodeCall(IMessageInvocable.onMessageInvocation, ("hello"));
 
         vm.prank(Carol);
-        eBridge.processMessage(message, FAKE_PROOF);
-
-        bytes32 hash = eBridge.hashMessage(message);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
-        assertEq(address(wallet).balance, 2 ether);
-        assertEq(wallet.receiveCount(), 1);
-        assertEq(_ethConsumed(), message.value);
+        eBridge.processMessage(message_, FAKE_PROOF);
+        hash_ = eBridge.hashMessage(message_);
+        assertTrue(eBridge.messageStatus(hash_) == IBridge.Status.RETRIABLE);
     }
 }

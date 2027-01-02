@@ -17,8 +17,6 @@ fi
 GENESIS_JSON="$DIR/data/genesis.json"
 TESTNET_CONFIG="$DIR/testnet/docker-compose.yml"
 
-touch "$GENESIS_JSON"
-
 # The node only serves the generated genesis state over RPC; it does not produce blocks. Configure
 # it as post-Merge and activate Osaka at genesis so its EVM matches the contracts' target.
 echo '
@@ -71,11 +69,11 @@ echo '
 
 echo "Starting generate_genesis tests..."
 
-# compile the contracts to get latest bytecode
-rm -rf out && pnpm compile:genesis
+# genesis:gen compiles from scratch: it needs artifacts with an AST
+rm -rf out
 
 # run the task
-pnpm run genesis:gen $DIR/test_config.js
+pnpm run genesis:gen
 
 # generate complete genesis json
 cat "$DIR/data/genesis_alloc.json" >> "$GENESIS_JSON"
@@ -203,6 +201,8 @@ echo ""
 echo "Testing the genesis generator's Etna configuration checks..."
 
 expectGeneratorRejects "usesBeaconRoots must be a boolean" 'delete config.usesBeaconRoots;'
+expectGeneratorRejects 'invalid hex string (argument="value", value="1234"' \
+  'config.remoteSignalService = "1234";'
 expectGeneratorRejects "etna.withdrawalDelay 302528 is below" \
   'config.etna.withdrawalDelay = "302528";'
 expectGeneratorRejects "etna.premint needs etna.devnet true" 'config.etna.devnet = false;'

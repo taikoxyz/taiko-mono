@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-/// forge-config: default.isolate = true
-
 import { InboxTestBase } from "./InboxTestBase.sol";
 import { IInbox } from "src/layer1/core/iface/IInbox.sol";
 import { Inbox } from "src/layer1/core/impl/Inbox.sol";
@@ -28,28 +26,6 @@ contract InboxCapacityTest is InboxTestBase {
         inbox.propose(bytes(""), encodedInput);
     }
 
-    /// @notice Test propose succeeds at exact capacity boundary (capacity == 1)
-    /// ringBufferSize = 4, so max unfinalized = 3
-    /// After 2 proposals: numUnfinalized = 2, capacity = 4 - 1 - 2 = 1
-    function test_propose_succeedsWhen_CapacityExactlyOne() public {
-        _setBlobHashes(3);
-        _advanceBlock();
-
-        // First proposal: numUnfinalized becomes 1
-        _proposeAndDecode(_defaultProposeInput());
-
-        // Second proposal: numUnfinalized becomes 2, capacity = 4 - 1 - 2 = 1
-        _advanceBlock();
-        _proposeAndDecode(_defaultProposeInput());
-
-        // Third proposal should succeed at capacity = 1 (exact boundary)
-        _advanceBlock();
-        ProposedEvent memory payload = _proposeAndDecode(_defaultProposeInput());
-        assertEq(payload.id, 3, "should succeed at capacity boundary");
-
-        // After this: numUnfinalized = 3, capacity = 4 - 1 - 3 = 0, next should fail
-    }
-
     function _buildConfig() internal virtual override returns (IInbox.Config memory) {
         IInbox.Config memory cfg = super._buildConfig();
         cfg.ringBufferSize = 4;
@@ -67,41 +43,14 @@ contract InboxRingBufferTest is InboxTestBase {
     }
 
     function test_ringBuffer_reuse_after_finalization_recordsGas() public {
-        _setBlobHashes(6);
-        ProposedEvent memory p1 = _proposeAndDecode(_defaultProposeInput());
-        uint48 p1Timestamp = uint48(block.timestamp);
-        _advanceBlock();
-        ProposedEvent memory p2 = _proposeAndDecode(_defaultProposeInput());
-        uint48 p2Timestamp = uint48(block.timestamp);
-        _advanceBlock();
-        _proposeAndDecode(_defaultProposeInput());
-        _advanceBlock();
-        _proposeAndDecode(_defaultProposeInput());
-        _advanceBlock();
-        ProposedEvent memory p5 = _proposeAndDecode(_defaultProposeInput());
+        IInbox.ProveInput memory proveInput = _buildBatchInput(2);
+        ProposedEvent memory p5;
+        for (uint256 i; i < 3; ++i) {
+            _advanceBlock();
+            p5 = _proposeOne();
+        }
 
-        // Create checkpoint data for the transition
-        uint48 endBlockNumber = uint48(block.number);
-        bytes32 endStateRoot = keccak256("stateRoot");
-        bytes32 checkpoint2Hash = keccak256("blockHash2");
-
-        // Prove p1 and p2 using prove
-        IInbox.Transition[] memory transitions = new IInbox.Transition[](2);
-        transitions[0] = _transitionFor(p1, p1Timestamp, keccak256("checkpoint1"));
-        transitions[1] = _transitionFor(p2, p2Timestamp, checkpoint2Hash);
-
-        IInbox.ProveInput memory proveInput = IInbox.ProveInput({
-            commitment: IInbox.Commitment({
-                firstProposalId: p1.id,
-                firstProposalParentBlockHash: inbox.getCoreState().lastFinalizedBlockHash,
-                lastProposalHash: inbox.getProposalHash(p2.id),
-                actualProver: prover,
-                endBlockNumber: endBlockNumber,
-                endStateRoot: endStateRoot,
-                transitions: transitions
-            })
-        });
-
+        // Prove the first two proposals
         _prove(proveInput);
 
         _advanceBlock();

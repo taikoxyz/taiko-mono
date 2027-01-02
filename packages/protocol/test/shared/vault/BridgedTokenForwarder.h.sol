@@ -38,11 +38,7 @@ import { UpgradeableBeacon } from "@openzeppelin/contracts/proxy/beacon/Upgradea
 import { UUPSUpgradeable } from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import { IERC165 } from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import { VmSafe } from "forge-std/src/Vm.sol";
-import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
 import { BridgedTokenForwarder } from "src/shared/vault/BridgedTokenForwarder.sol";
-import { ERC1155Vault } from "src/shared/vault/ERC1155Vault.sol";
-import { ERC20Vault } from "src/shared/vault/ERC20Vault.sol";
-import { ERC721Vault } from "src/shared/vault/ERC721Vault.sol";
 
 /// @dev A call somebody makes to a token.
 struct TokenCall {
@@ -102,10 +98,6 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
 
     /// @dev Upgrades the Taiko vault, as its owner, to an implementation that names `_impl`.
     function _upgradeVaultTo(address _impl) internal virtual;
-
-    /// @dev Deploys an implementation for the Taiko vault, the real one of its kind, that names
-    /// `_bridgedTokenImpl`, if the vault implementation takes it.
-    function _newVaultImpl(address _bridgedTokenImpl) internal virtual returns (address);
 
     /// @dev The Ethereum vault of the same kind: another vault, with a bridged token
     /// implementation of its own, for which that vault is the one that mints and burns.
@@ -313,8 +305,7 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
     }
 
     /// @dev Makes `_callA` to `_tokenA` and `_callB` to `_tokenB` and asserts that the two have
-    /// the same outcome: both succeed or both revert, with the same return or revert data, and
-    /// each token emits the same events, itself.
+    /// the same outcome.
     function _assertSameOutcome(
         address _tokenA,
         TokenCall memory _callA,
@@ -323,48 +314,40 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
     )
         internal
     {
-        (bool successA, bytes memory returnDataA, Vm.Log[] memory logsA) =
-            _performRecorded(_tokenA, _callA);
-        (bool successB, bytes memory returnDataB, Vm.Log[] memory logsB) =
-            _performRecorded(_tokenB, _callB);
-
-        assertEq(successA, successB, "one call succeeded, the other reverted");
-        assertEq(returnDataA, returnDataB, "different return data");
-        assertEq(logsA.length, logsB.length, "different number of events");
-        for (uint256 i; i < logsA.length; ++i) {
-            assertEq(logsA[i].emitter, _tokenA, "event not emitted by the first token");
-            assertEq(logsB[i].emitter, _tokenB, "event not emitted by the second token");
-            assertEq(logsA[i].topics, logsB[i].topics, "different event topics");
-            assertEq(logsA[i].data, logsB[i].data, "different event data");
-        }
+        assertEq(_outcomeDifference(_tokenA, _callA, _tokenB, _callB), "");
     }
 
-    /// @dev `_assertSameOutcome` for where a failed assertion would go unnoticed: makes the two
-    /// calls and returns whether they had the same outcome.
-    function _hasSameOutcome(
+    /// @dev Makes `_callA` to `_tokenA` and `_callB` to `_tokenB` and returns how their outcomes
+    /// differ. It is empty if both succeed or both revert, with the same return or revert data,
+    /// and each token emits the same events, itself.
+    function _outcomeDifference(
         address _tokenA,
         TokenCall memory _callA,
         address _tokenB,
         TokenCall memory _callB
     )
         internal
-        returns (bool)
+        returns (string memory)
     {
         (bool successA, bytes memory returnDataA, Vm.Log[] memory logsA) =
             _performRecorded(_tokenA, _callA);
         (bool successB, bytes memory returnDataB, Vm.Log[] memory logsB) =
             _performRecorded(_tokenB, _callB);
 
-        if (successA != successB || keccak256(returnDataA) != keccak256(returnDataB)) return false;
-        if (logsA.length != logsB.length) return false;
+        if (successA != successB) return "one call succeeded, the other reverted";
+        if (keccak256(returnDataA) != keccak256(returnDataB)) return "different return data";
+        if (logsA.length != logsB.length) return "different number of events";
         for (uint256 i; i < logsA.length; ++i) {
-            if (logsA[i].emitter != _tokenA || logsB[i].emitter != _tokenB) return false;
+            if (logsA[i].emitter != _tokenA) return "event not emitted by the first token";
+            if (logsB[i].emitter != _tokenB) return "event not emitted by the second token";
             if (keccak256(abi.encode(logsA[i].topics)) != keccak256(abi.encode(logsB[i].topics))) {
-                return false;
+                return "different event topics";
             }
-            if (keccak256(logsA[i].data) != keccak256(logsB[i].data)) return false;
+            if (keccak256(logsA[i].data) != keccak256(logsB[i].data)) {
+                return "different event data";
+            }
         }
-        return true;
+        return "";
     }
 
     /// @dev The number of delegatecalls to `_target` among `_accesses`, which
@@ -404,16 +387,6 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
                         || kind == VmSafe.AccountAccessKind.CallCode)
             ) ++count_;
         }
-    }
-
-    /// @dev Hands `_token` over to `_newOwner` in the two steps `Ownable2Step` takes.
-    function _transferTokenOwnership(address _token, address _newOwner) internal {
-        address tokenOwner = BridgedTokenBase(_token).owner();
-        vm.prank(tokenOwner);
-        BridgedTokenBase(_token).transferOwnership(_newOwner);
-        vm.prank(_newOwner);
-        BridgedTokenBase(_token).acceptOwnership();
-        assertEq(BridgedTokenBase(_token).owner(), _newOwner);
     }
 
     /// @dev The address in the storage slot the forwarder reads the owner of `_token` from.
@@ -491,20 +464,11 @@ abstract contract ForwarderKit is BridgedTokenBeaconTestBase {
 /// initializer version 1 and one at version 2 is left to `ForwarderERC20V1Kit` and
 /// `ForwarderERC20V2Kit`.
 abstract contract ForwarderERC20Kit is BridgedERC20BeaconTestBase, ForwarderKit {
-    function setUpOnEthereum()
+    function _deployOnTaiko()
         internal
-        virtual
         override(BridgedERC20BeaconTestBase, BridgedTokenBeaconTestBase)
     {
-        BridgedERC20BeaconTestBase.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko()
-        internal
-        virtual
-        override(BridgedERC20BeaconTestBase, BridgedTokenBeaconTestBase)
-    {
-        BridgedERC20BeaconTestBase.setUpOnTaiko();
+        BridgedERC20BeaconTestBase._deployOnTaiko();
         _deployForwarder();
     }
 
@@ -520,10 +484,6 @@ abstract contract ForwarderERC20Kit is BridgedERC20BeaconTestBase, ForwarderKit 
         _upgradeVault(_impl);
     }
 
-    function _newVaultImpl(address _bridgedTokenImpl) internal override returns (address) {
-        return address(new ERC20Vault(address(resolver), address(0), _bridgedTokenImpl));
-    }
-
     function _otherVault() internal view override returns (address) {
         return address(eVault);
     }
@@ -534,6 +494,10 @@ abstract contract ForwarderERC20Kit is BridgedERC20BeaconTestBase, ForwarderKit 
 
     function _deployLegacyToken(uint256 _index) internal override returns (address) {
         return _deployLegacyBridgedToken(_canonicalToken(_index), _newLegacyImpl());
+    }
+
+    function _initializedVersionOnceMigrated() internal pure override returns (uint8) {
+        return 2;
     }
 
     /// @dev Alice ends up with 75 ether, Bob with 25 ether and an allowance of 10 ether from
@@ -699,10 +663,6 @@ abstract contract ForwarderERC20V1Kit is ForwarderERC20Kit {
             slots_[1 + i] = bytes32(351 + i);
         }
     }
-
-    function _initializedVersionOnceMigrated() internal pure override returns (uint8) {
-        return 2;
-    }
 }
 
 /// @dev A legacy ERC20 at initializer version 2: it runs `BridgedERC20V2` and moves to the
@@ -727,10 +687,6 @@ abstract contract ForwarderERC20V2Kit is ForwarderERC20Kit {
 
     function _migrationWrites() internal pure override returns (bytes32[] memory) {
         return new bytes32[](0);
-    }
-
-    function _initializedVersionOnceMigrated() internal pure override returns (uint8) {
-        return 2;
     }
 
     /// @dev On top of the balances and allowances, David gets an allowance of 4 ether from Alice
@@ -766,20 +722,11 @@ abstract contract ForwarderERC721Kit is BridgedERC721BeaconTestBase, ForwarderKi
     /// @dev The next token id `_mintAndBurnThroughVault` bridges, apart from the ids the tests use.
     uint256 private nextTokenId = 1000;
 
-    function setUpOnEthereum()
+    function _deployOnTaiko()
         internal
-        virtual
         override(BridgedERC721BeaconTestBase, BridgedTokenBeaconTestBase)
     {
-        BridgedERC721BeaconTestBase.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko()
-        internal
-        virtual
-        override(BridgedERC721BeaconTestBase, BridgedTokenBeaconTestBase)
-    {
-        BridgedERC721BeaconTestBase.setUpOnTaiko();
+        BridgedERC721BeaconTestBase._deployOnTaiko();
         _deployForwarder();
     }
 
@@ -793,10 +740,6 @@ abstract contract ForwarderERC721Kit is BridgedERC721BeaconTestBase, ForwarderKi
 
     function _upgradeVaultTo(address _impl) internal override {
         _upgradeVault(_impl);
-    }
-
-    function _newVaultImpl(address _bridgedTokenImpl) internal override returns (address) {
-        return address(new ERC721Vault(address(resolver), _bridgedTokenImpl));
     }
 
     function _otherVault() internal view override returns (address) {
@@ -985,20 +928,11 @@ abstract contract ForwarderERC721Kit is BridgedERC721BeaconTestBase, ForwarderKi
 /// @dev `ForwarderKit` for the tokens of the ERC1155Vault. A legacy ERC1155 moves to the forwarder
 /// with `upgradeTo(forwarder)`.
 abstract contract ForwarderERC1155Kit is BridgedERC1155BeaconTestBase, ForwarderKit {
-    function setUpOnEthereum()
+    function _deployOnTaiko()
         internal
-        virtual
         override(BridgedERC1155BeaconTestBase, BridgedTokenBeaconTestBase)
     {
-        BridgedERC1155BeaconTestBase.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko()
-        internal
-        virtual
-        override(BridgedERC1155BeaconTestBase, BridgedTokenBeaconTestBase)
-    {
-        BridgedERC1155BeaconTestBase.setUpOnTaiko();
+        BridgedERC1155BeaconTestBase._deployOnTaiko();
         _deployForwarder();
     }
 
@@ -1012,10 +946,6 @@ abstract contract ForwarderERC1155Kit is BridgedERC1155BeaconTestBase, Forwarder
 
     function _upgradeVaultTo(address _impl) internal override {
         _upgradeVault(_impl);
-    }
-
-    function _newVaultImpl(address _bridgedTokenImpl) internal override returns (address) {
-        return address(new ERC1155Vault(address(resolver), _bridgedTokenImpl));
     }
 
     function _otherVault() internal view override returns (address) {

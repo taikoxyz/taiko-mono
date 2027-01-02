@@ -457,9 +457,6 @@ importers:
       forge-std:
         specifier: github:foundry-rs/forge-std#v1.9.5
         version: https://codeload.github.com/foundry-rs/forge-std/tar.gz/b93cf4bc34ff214c099dc970b153f85ade8c9f66
-      merkletreejs:
-        specifier: ^0.4.0
-        version: 0.4.0
       optimism:
         specifier: github:ethereum-optimism/optimism#v1.8.0
         version: https://codeload.github.com/ethereum-optimism/optimism/tar.gz/ddc37daa49558c2fb5c1a92e694eeb7de5942e00
@@ -482,39 +479,9 @@ importers:
       '@types/node':
         specifier: ^20.11.30
         version: 20.12.8
-      '@typescript-eslint/eslint-plugin':
-        specifier: ^7.4.0
-        version: 7.8.0(@typescript-eslint/parser@7.8.0(eslint@8.57.0(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.4.5))(eslint@8.57.0(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.4.5)
-      '@typescript-eslint/parser':
-        specifier: ^7.7.0
-        version: 7.8.0(eslint@8.57.0(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.4.5)
-      eslint:
-        specifier: ^8.51.0
-        version: 8.57.0(supports-color@8.1.1)
-      eslint-config-prettier:
-        specifier: ^9.1.0
-        version: 9.1.0(eslint@8.57.0(supports-color@8.1.1))
-      eslint-config-standard:
-        specifier: ^17.1.0
-        version: 17.1.0(eslint-plugin-import@2.29.1(@typescript-eslint/parser@7.8.0(eslint@8.57.0(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.4.5))(eslint@8.57.0(supports-color@8.1.1))(supports-color@8.1.1))(eslint-plugin-n@16.6.2(eslint@8.57.0(supports-color@8.1.1)))(eslint-plugin-promise@6.1.1(eslint@8.57.0(supports-color@8.1.1)))(eslint@8.57.0(supports-color@8.1.1))
-      eslint-plugin-import:
-        specifier: ^2.28.1
-        version: 2.29.1(@typescript-eslint/parser@7.8.0(eslint@8.57.0(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.4.5))(eslint@8.57.0(supports-color@8.1.1))(supports-color@8.1.1)
-      eslint-plugin-node:
-        specifier: ^11.1.0
-        version: 11.1.0(eslint@8.57.0(supports-color@8.1.1))
-      eslint-plugin-prettier:
-        specifier: ^5.1.3
-        version: 5.1.3(@types/eslint@8.56.10)(eslint-config-prettier@9.1.0(eslint@8.57.0(supports-color@8.1.1)))(eslint@8.57.0(supports-color@8.1.1))(prettier@3.6.2)
-      eslint-plugin-promise:
-        specifier: ^6.1.1
-        version: 6.1.1(eslint@8.57.0(supports-color@8.1.1))
       ethers:
         specifier: ^5.7.2
         version: 5.7.2(bufferutil@4.0.8)(utf-8-validate@5.0.10)
-      solc:
-        specifier: 0.8.24
-        version: 0.8.24(debug@4.3.4(supports-color@8.1.1))
       solhint:
         specifier: ^6.0.1
         version: 6.0.1(typescript@5.4.5)

@@ -13,8 +13,6 @@ contract ProverWhitelistTest is CommonTest {
     address internal prover2 = address(0x1002);
     address internal prover3 = address(0x1003);
 
-    event ProverWhitelisted(address indexed prover, bool enabled);
-
     function setUp() public virtual override {
         super.setUp();
 
@@ -30,24 +28,12 @@ contract ProverWhitelistTest is CommonTest {
     }
 
     // ---------------------------------------------------------------
-    // init tests
-    // ---------------------------------------------------------------
-
-    function test_init_setsOwner() public view {
-        assertEq(proverWhitelist.owner(), address(this));
-    }
-
-    function test_init_startsWithZeroProverCount() public view {
-        assertEq(proverWhitelist.proverCount(), 0);
-    }
-
-    // ---------------------------------------------------------------
     // whitelistProver tests
     // ---------------------------------------------------------------
 
     function test_whitelistProver_enablesProver() public {
         vm.expectEmit(true, false, false, true);
-        emit ProverWhitelisted(prover1, true);
+        emit ProverWhitelist.ProverWhitelisted(prover1, true);
 
         proverWhitelist.whitelistProver(prover1, true);
 
@@ -61,7 +47,7 @@ contract ProverWhitelistTest is CommonTest {
         proverWhitelist.whitelistProver(prover1, true);
 
         vm.expectEmit(true, false, false, true);
-        emit ProverWhitelisted(prover1, false);
+        emit ProverWhitelist.ProverWhitelisted(prover1, false);
 
         proverWhitelist.whitelistProver(prover1, false);
 
@@ -79,19 +65,22 @@ contract ProverWhitelistTest is CommonTest {
         assertEq(proverWhitelist.proverCount(), 3);
 
         (bool isWhitelisted1,) = proverWhitelist.isProverWhitelisted(prover1);
-        (bool isWhitelisted2,) = proverWhitelist.isProverWhitelisted(prover2);
+        (bool isWhitelisted2, uint256 count) = proverWhitelist.isProverWhitelisted(prover2);
         (bool isWhitelisted3,) = proverWhitelist.isProverWhitelisted(prover3);
 
         assertTrue(isWhitelisted1);
         assertTrue(isWhitelisted2);
         assertTrue(isWhitelisted3);
+        assertEq(count, 3);
 
-        // Disable one
+        // The manager may also disable one
+        vm.prank(proverManager);
         proverWhitelist.whitelistProver(prover2, false);
         assertEq(proverWhitelist.proverCount(), 2);
 
-        (isWhitelisted2,) = proverWhitelist.isProverWhitelisted(prover2);
+        (isWhitelisted2, count) = proverWhitelist.isProverWhitelisted(prover2);
         assertFalse(isWhitelisted2);
+        assertEq(count, 2);
     }
 
     function test_whitelistProver_RevertWhen_CallerNotOwnerOrManager() public {
@@ -107,15 +96,12 @@ contract ProverWhitelistTest is CommonTest {
         (bool isWhitelisted, uint256 count) = proverWhitelist.isProverWhitelisted(prover1);
         assertTrue(isWhitelisted);
         assertEq(count, 1);
-    }
 
-    function test_whitelistProver_allowsProverManagerToDisable() public {
-        proverWhitelist.whitelistProver(prover1, true);
-
+        // The manager may also disable the last prover, which turns the whitelist off.
         vm.prank(proverManager);
         proverWhitelist.whitelistProver(prover1, false);
 
-        (bool isWhitelisted, uint256 count) = proverWhitelist.isProverWhitelisted(prover1);
+        (isWhitelisted, count) = proverWhitelist.isProverWhitelisted(prover1);
         assertFalse(isWhitelisted);
         assertEq(count, 0);
     }
@@ -148,18 +134,5 @@ contract ProverWhitelistTest is CommonTest {
         (bool isWhitelisted, uint256 count) = proverWhitelist.isProverWhitelisted(prover1);
         assertFalse(isWhitelisted);
         assertEq(count, 0);
-    }
-
-    function test_isProverWhitelisted_returnsCorrectCount() public {
-        proverWhitelist.whitelistProver(prover1, true);
-        proverWhitelist.whitelistProver(prover2, true);
-
-        (, uint256 count1) = proverWhitelist.isProverWhitelisted(prover1);
-        (, uint256 count2) = proverWhitelist.isProverWhitelisted(prover2);
-        (, uint256 count3) = proverWhitelist.isProverWhitelisted(prover3);
-
-        assertEq(count1, 2);
-        assertEq(count2, 2);
-        assertEq(count3, 2);
     }
 }

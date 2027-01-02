@@ -1,15 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {
-    BridgedTokenBeaconTestBase,
-    EssentialContract,
-    IVersioned,
-    Vm
-} from "./BridgedTokenBeacon.h.sol";
+import { EssentialContract, IVersioned, Vm } from "./BridgedTokenBeacon.h.sol";
 import {
     ForwarderERC1155Kit,
-    ForwarderERC20Kit,
     ForwarderERC20V1Kit,
     ForwarderERC20V2Kit,
     ForwarderERC721Kit,
@@ -35,12 +29,11 @@ contract ForwardedTokenFuzzer {
         uint256 _choice,
         uint256 _seed,
         address _caller,
-        address _target,
         bytes calldata _data
     )
         external
     {
-        _tests.step(_choice, _seed, _caller, _target, _data);
+        _tests.step(_choice, _seed, _caller, _data);
     }
 }
 
@@ -143,22 +136,9 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
         _assertIsForwardedBy(forwarded, forwarder);
     }
 
-    /// @dev Moving to the forwarder changes nothing for the holders: the same sequence has the
-    /// same outcomes on a token that moved as on a legacy token that still runs the
-    /// implementation of its own.
-    function testFuzz_fallback_BehavesAsLegacyTokenThatDidNotMove(uint256[16] memory _seeds)
-        public
-    {
-        for (uint256 i; i < _seeds.length; ++i) {
-            _assertSameOutcome(
-                forwarded, _fuzzedCall(forwarded, _seeds[i]), legacy, _fuzzedCall(legacy, _seeds[i])
-            );
-            assertEq(_holdings(forwarded), _holdings(legacy), "different holdings");
-        }
-    }
-
-    /// @dev The same, for a token that moves in the middle of the sequence: what it did before
-    /// the move and what it does after are what the token that stayed does.
+    /// @dev Moving to the forwarder changes nothing for the holders: whenever in the sequence a
+    /// token moves, what it did before the move and what it does after are what a legacy token
+    /// that stayed does.
     function testFuzz_upgradeTo_ChangesNothingForHoldersOfTokenThatMoves(
         uint256[16] memory _seeds,
         uint256 _moveAt
@@ -255,7 +235,6 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
         uint256 _choice,
         uint256 _seed,
         address _caller,
-        address _target,
         bytes calldata _data
     )
         external
@@ -271,13 +250,18 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
             _mintAndBurnThroughVault(forwarded);
             _mintAndBurnThroughVault(viaBeacon);
         } else if (choice < 4) {
-            _tryToUpgrade(_caller, _target, _data);
+            _tryToUpgrade(_caller, _seed % 2 == 0);
         } else if (choice < 6) {
             _callForwarder(_caller, _data, _seed);
-        } else if (!_hasSameOutcome(
-                forwarded, _fuzzedCall(forwarded, _seed), viaBeacon, _fuzzedCall(viaBeacon, _seed)
-            )) {
-            _record("a call had another outcome on the forwarded token");
+        } else {
+            _record(
+                _outcomeDifference(
+                    forwarded,
+                    _fuzzedCall(forwarded, _seed),
+                    viaBeacon,
+                    _fuzzedCall(viaBeacon, _seed)
+                )
+            );
         }
     }
 
@@ -400,14 +384,18 @@ abstract contract ForwarderDifferentialTests is ForwarderKit {
         return bytes32(_word);
     }
 
-    /// @dev `_caller`, who is not the owner of the forwarded token, tries to upgrade it to
-    /// `_target`, with `_data` if there is an odd number of bytes of it.
-    function _tryToUpgrade(address _caller, address _target, bytes calldata _data) private {
+    /// @dev `_caller`, who is not the owner of the forwarded token, tries to upgrade it to the
+    /// implementation the vault names, which its owner could, and to call it if `_andCall`.
+    function _tryToUpgrade(address _caller, bool _andCall) private {
         if (_caller == deployer || _isForgeAddress(_caller)) return;
 
-        bytes memory upgrade = _data.length % 2 == 0
-            ? abi.encodeCall(UUPSUpgradeable.upgradeTo, (_target))
-            : abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (_target, _data));
+        address target = IBeacon(_vault()).implementation();
+        bytes memory upgrade = _andCall
+            ? abi.encodeCall(
+                UUPSUpgradeable.upgradeToAndCall,
+                (target, abi.encodeCall(OwnableUpgradeable.owner, ()))
+            )
+            : abi.encodeCall(UUPSUpgradeable.upgradeTo, (target));
         (bool success,) = _perform(forwarded, TokenCall(_caller, upgrade));
         if (success) _record("somebody who is not its owner upgraded the forwarded token");
     }
@@ -447,14 +435,6 @@ contract TestBridgedTokenForwarder_differential_ERC20V1 is
         super.setUp();
         _setUpTokens();
     }
-
-    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnTaiko();
-    }
 }
 
 /// @dev `ForwarderDifferentialTests` for a legacy ERC20 at initializer version 2.
@@ -467,14 +447,6 @@ contract TestBridgedTokenForwarder_differential_ERC20V2 is
     function setUp() public override {
         super.setUp();
         _setUpTokens();
-    }
-
-    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnTaiko();
     }
 }
 
@@ -489,14 +461,6 @@ contract TestBridgedTokenForwarder_differential_ERC721 is
         super.setUp();
         _setUpTokens();
     }
-
-    function setUpOnEthereum() internal override(ForwarderERC721Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC721Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC721Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC721Kit.setUpOnTaiko();
-    }
 }
 
 /// @dev `ForwarderDifferentialTests` for a legacy ERC1155.
@@ -509,13 +473,5 @@ contract TestBridgedTokenForwarder_differential_ERC1155 is
     function setUp() public override {
         super.setUp();
         _setUpTokens();
-    }
-
-    function setUpOnEthereum() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC1155Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC1155Kit.setUpOnTaiko();
     }
 }

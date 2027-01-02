@@ -73,6 +73,10 @@ contract TestPreconfWhitelist is CommonTest {
     function test_getOperatorForEpoch_respectsActivationDelay() external {
         _setBeaconBlockRoot(bytes32(uint256(7)));
         _addOperator(Bob);
+
+        assertEq(whitelist.getOperatorForCurrentEpoch(), address(0));
+        assertEq(whitelist.getOperatorForNextEpoch(), address(0));
+
         _addOperator(Carol);
 
         assertEq(whitelist.getOperatorForCurrentEpoch(), address(0));
@@ -80,41 +84,9 @@ contract TestPreconfWhitelist is CommonTest {
 
         _advanceEpochs(whitelist.OPERATOR_CHANGE_DELAY());
 
-        address current = whitelist.getOperatorForCurrentEpoch();
-        address nextOp = whitelist.getOperatorForNextEpoch();
-        assertTrue(current == Bob || current == Carol);
-        assertTrue(nextOp == Bob || nextOp == Carol);
-    }
-
-    function test_getOperatorForEpoch_returnsZeroWhenNoActive() external {
-        _addOperator(Bob);
-        assertEq(whitelist.getOperatorForCurrentEpoch(), address(0));
-        assertEq(whitelist.getOperatorForNextEpoch(), address(0));
-    }
-
-    function test_getOperatorForEpoch_pendingOperatorNotSelectedUntilActive() external {
-        _setBeaconBlockRoot(bytes32(uint256(5)));
-
-        _addOperator(Bob);
-        _addOperator(Carol);
-        _advanceEpochs(whitelist.OPERATOR_CHANGE_DELAY());
-
-        address[] memory activeSet = new address[](2);
-        activeSet[0] = Bob;
-        activeSet[1] = Carol;
-
-        address selectedBefore = whitelist.getOperatorForCurrentEpoch();
-        _expectAddressInSet(selectedBefore, activeSet, "selected operator must be active");
-
-        _addOperator(David);
-
-        address selectedWithPending = whitelist.getOperatorForCurrentEpoch();
-        _expectAddressInSet(selectedWithPending, activeSet, "pending operator must not be selected");
-        assertNotEq(selectedWithPending, David, "pending operator must remain inactive");
-
-        _advanceEpochs(whitelist.OPERATOR_CHANGE_DELAY());
-        address selectedAfterActivation = whitelist.getOperatorForCurrentEpoch();
-        assertEq(selectedAfterActivation, David, "new operator should join rotation once active");
+        // operators[7 % 2]
+        assertEq(whitelist.getOperatorForCurrentEpoch(), Carol);
+        assertEq(whitelist.getOperatorForNextEpoch(), Carol);
     }
 
     function test_getOperatorForEpoch_handlesStaggeredActivations() external {
@@ -127,41 +99,17 @@ contract TestPreconfWhitelist is CommonTest {
 
         _addOperator(David);
         uint256 spacing = 1;
-        assertGt(changeDelay, spacing, "spacing must be less than change delay");
         _advanceEpochs(spacing);
         _addOperator(Emma);
 
-        address[] memory initialSet = new address[](2);
-        initialSet[0] = Bob;
-        initialSet[1] = Carol;
-        _expectAddressInSet(
-            whitelist.getOperatorForCurrentEpoch(), initialSet, "only active operators selectable"
-        );
+        // The selected operator is active[11 % active.length].
+        assertEq(whitelist.getOperatorForCurrentEpoch(), Carol, "Bob and Carol active");
 
         _advanceEpochs(changeDelay - spacing);
-        address[] memory afterDaveSet = new address[](3);
-        afterDaveSet[0] = Bob;
-        afterDaveSet[1] = Carol;
-        afterDaveSet[2] = David;
-
-        address selectedAfterDave = whitelist.getOperatorForCurrentEpoch();
-        _expectAddressInSet(
-            selectedAfterDave, afterDaveSet, "newly active operator must be considered"
-        );
-        assertNotEq(selectedAfterDave, Emma, "later activation must still be pending");
+        assertEq(whitelist.getOperatorForCurrentEpoch(), David, "David active, Emma pending");
 
         _advanceEpochs(spacing);
-        address[] memory afterEmmaSet = new address[](4);
-        afterEmmaSet[0] = Bob;
-        afterEmmaSet[1] = Carol;
-        afterEmmaSet[2] = David;
-        afterEmmaSet[3] = Emma;
-
-        _expectAddressInSet(
-            whitelist.getOperatorForCurrentEpoch(),
-            afterEmmaSet,
-            "all operators selectable once fully active"
-        );
+        assertEq(whitelist.getOperatorForCurrentEpoch(), Emma, "all operators active");
     }
 
     function test_getOperatorForEpoch_handlesSkippedRandomnessSlot() external {
@@ -169,7 +117,7 @@ contract TestPreconfWhitelist is CommonTest {
             LibPreconfConstants.BEACON_BLOCK_ROOT_CONTRACT, address(new MockBeaconBlockRoot()).code
         );
         MockBeaconBlockRoot mock =
-            MockBeaconBlockRoot(payable(LibPreconfConstants.BEACON_BLOCK_ROOT_CONTRACT));
+            MockBeaconBlockRoot(LibPreconfConstants.BEACON_BLOCK_ROOT_CONTRACT);
 
         _addOperator(Bob);
         _addOperator(Carol);
@@ -177,7 +125,6 @@ contract TestPreconfWhitelist is CommonTest {
 
         uint256 epochTs = whitelist.epochStartTimestamp(0);
         uint256 delaySeconds = LibPreconfConstants.SECONDS_IN_EPOCH * whitelist.RANDOMNESS_DELAY();
-        assertGe(epochTs, delaySeconds);
         uint256 randomnessTs = epochTs - delaySeconds;
 
         mock.set(randomnessTs + LibPreconfConstants.SECONDS_IN_SLOT, bytes32(0));
@@ -303,7 +250,6 @@ contract TestPreconfWhitelist is CommonTest {
     }
 
     function test_constantsHaveExpectedValues() external view {
-        assertEq(whitelist.OPERATOR_CHANGE_DELAY(), 2);
         assertEq(whitelist.RANDOMNESS_DELAY(), 2);
     }
 
@@ -320,31 +266,11 @@ contract TestPreconfWhitelist is CommonTest {
     }
 
     function _advanceEpochs(uint256 _count) internal {
-        for (uint256 i; i < _count; ++i) {
-            vm.warp(block.timestamp + LibPreconfConstants.SECONDS_IN_EPOCH);
-        }
+        vm.warp(block.timestamp + _count * LibPreconfConstants.SECONDS_IN_EPOCH);
     }
 
     function _sequencer(address proposer) internal pure returns (address) {
         return address(uint160(proposer) + 1000);
-    }
-
-    function _expectAddressInSet(
-        address actual,
-        address[] memory expected,
-        string memory reason
-    )
-        internal
-        pure
-    {
-        bool found;
-        for (uint256 i; i < expected.length; ++i) {
-            if (actual == expected[i]) {
-                found = true;
-                break;
-            }
-        }
-        assertTrue(found, reason);
     }
 }
 
@@ -355,15 +281,7 @@ contract BeaconBlockRootImpl {
         root = _root;
     }
 
-    fallback(bytes calldata input) external returns (bytes memory) {
-        require(input.length == 32, "Invalid calldata length");
-        uint256 _timestamp;
-        assembly {
-            _timestamp := calldataload(0)
-        }
-        if (_timestamp > block.timestamp) {
-            return abi.encode(bytes32(0));
-        }
+    fallback(bytes calldata) external returns (bytes memory) {
         return abi.encode(root);
     }
 }

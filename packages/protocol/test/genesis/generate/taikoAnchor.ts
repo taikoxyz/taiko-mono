@@ -1,11 +1,12 @@
-import { Config, EtnaConfig, Result } from "./interface";
+import { Config, Result } from "./interface";
 const path = require("path");
 const { ethers } = require("ethers");
-// eslint-disable-next-line node/no-extraneous-require
-const linker = require("solc/linker");
-const { computeStorageSlots, getStorageLayout } = require("./utils");
+const {
+    computeStorageSlots,
+    getStorageLayout,
+    predeployAddress,
+} = require("./utils");
 const ARTIFACTS_PATH = path.join(__dirname, "../../../out/layer2");
-// const SHARED_ARTIFACTS_PATH = path.join(__dirname, "../../../out/shared");
 
 const IMPLEMENTATION_SLOT =
     "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
@@ -15,8 +16,7 @@ export async function deployTaikoAnchor(
     config: Config,
     result: Result,
 ): Promise<Result> {
-    const { contractOwner, l1ChainId, usesBeaconRoots, chainId, seedAccounts } =
-        config;
+    const { seedAccounts } = config;
 
     // An Etna network's L2 SignalService is the `EtnaSignalService`, which stores only state roots,
     // and its `usesBeaconRoots` immutable must be set: false keeps checkpoints as its only root
@@ -24,7 +24,7 @@ export async function deployTaikoAnchor(
     // word 0 or 1, so anything but a boolean is refused. Any other network keeps the
     // `SignalService`, which has no such flag.
     if (config.etna !== undefined) {
-        if (typeof usesBeaconRoots !== "boolean") {
+        if (typeof config.usesBeaconRoots !== "boolean") {
             throw new Error(
                 "genesis config: usesBeaconRoots must be a boolean",
             );
@@ -53,16 +53,7 @@ export async function deployTaikoAnchor(
     console.log({ bridgeInitialEtherBalance });
     console.log("\n");
 
-    const contractConfigs: any = await generateContractConfigs(
-        contractOwner,
-        l1ChainId,
-        usesBeaconRoots,
-        chainId,
-        config.contractAddresses,
-        config.param1559,
-        config.remoteSignalService,
-        config.etna,
-    );
+    const contractConfigs: any = await generateContractConfigs(config);
 
     const storageLayouts: any = {};
 
@@ -83,9 +74,6 @@ export async function deployTaikoAnchor(
                 ? bridgeInitialEtherBalance.toHexString()
                 : "0x0";
 
-        // since we enable storageLayout compiler output in hardhat.config.ts,
-        // rollup/artifacts/build-info will contain storage layouts, here
-        // reading it using smock package.
         let storageLayoutName = contractName;
         if (!contractConfig.isProxy)
             storageLayoutName = `${contractName.replace("Impl", "")}`;
@@ -130,16 +118,15 @@ export async function deployTaikoAnchor(
 
 // generateContractConfigs returns all L2 contracts address, deployedBytecode,
 // and initialized variables.
-async function generateContractConfigs(
-    contractOwner: string,
-    l1ChainId: number,
-    usesBeaconRoots: boolean | undefined,
-    chainId: number,
-    hardCodedAddresses: any,
-    param1559: any,
-    remoteSignalService: string,
-    etna: EtnaConfig | undefined,
-): Promise<any> {
+async function generateContractConfigs(config: Config): Promise<any> {
+    const {
+        contractOwner,
+        l1ChainId,
+        usesBeaconRoots,
+        chainId,
+        remoteSignalService,
+        etna,
+    } = config;
     const contractArtifacts: any = {
         // ============ Contracts ============
         // Shared Contracts
@@ -214,6 +201,12 @@ async function generateContractConfigs(
     contractArtifacts.RollupResolver = proxy;
 
     const addressMap: any = {};
+    for (const contractName of Object.keys(contractArtifacts)) {
+        addressMap[contractName] = predeployAddress(config, contractName);
+    }
+    // etna.ts checks and deploys it.
+    const bridgedTaikoToken = (config.contractAddresses as any)
+        ?.BridgedTaikoToken;
 
     const essentialContractReferencesMap: any = getImmutableReference(
         "EssentialContract",
@@ -250,546 +243,183 @@ async function generateContractConfigs(
         ["_authorizedSyncer", "_remoteSignalService"],
     );
     // EtnaSignalService declares `usesBeaconRoots`; SignalService has no such immutable.
-    const etnaSignalServiceReferencesMap: any = etna
-        ? getImmutableReference("EtnaSignalService", ["usesBeaconRoots"])
-        : undefined;
+    const etnaSignalServiceImmutables: Array<[any, any]> = etna
+        ? [
+              [
+                  getImmutableReference("EtnaSignalService", [
+                      "usesBeaconRoots",
+                  ]).usesBeaconRoots,
+                  usesBeaconRoots ? "0x01" : "0x00",
+              ],
+          ]
+        : [];
 
-    for (const [contractName, artifact] of Object.entries(contractArtifacts)) {
-        const bytecode = (artifact as any).bytecode;
-
-        if (
-            hardCodedAddresses &&
-            ethers.utils.isAddress(hardCodedAddresses[contractName])
-        ) {
-            addressMap[contractName] = hardCodedAddresses[contractName];
-        } else {
-            addressMap[contractName] = ethers.utils.getCreate2Address(
-                contractOwner,
-                ethers.utils.keccak256(
-                    ethers.utils.toUtf8Bytes(`${chainId}${contractName}`),
-                ),
-                ethers.utils.keccak256(ethers.utils.toUtf8Bytes(bytecode)),
-            );
-        }
-    }
-
-    console.log("pre-computed addresses:");
-    console.log(addressMap);
+    // A predeploy's address and its code with the immutables patched, as [reference, value] pairs.
+    const patched = (contractName: string, immutables: Array<[any, any]>) => ({
+        address: addressMap[contractName],
+        deployedBytecode: replaceImmutableValues(
+            contractArtifacts[contractName],
+            [
+                [uupsImmutableReferencesMap.__self, addressMap[contractName]],
+                ...immutables,
+            ].map(([{ id }, value]) => ({
+                id,
+                value: ethers.utils.hexZeroPad(value, 32),
+            })),
+        ).deployedBytecode.object,
+    });
+    const implementation = (
+        contractName: string,
+        immutables: Array<[any, any]> = [],
+    ) => ({
+        ...patched(contractName, immutables),
+        variables: {
+            _owner: contractOwner,
+        },
+    });
+    const proxied = (contractName: string, variables: any = {}) => ({
+        address: addressMap[contractName],
+        deployedBytecode: proxy.deployedBytecode.object,
+        variables: {
+            // EssentialContract
+            __reentry: 1, // _FALSE
+            __paused: 1, // _FALSE
+            // EssentialContract => UUPSUpgradeable => Initializable
+            _initialized: 1,
+            _initializing: false,
+            // EssentialContract => Ownable2StepUpgradeable
+            _owner: contractOwner,
+            ...variables,
+        },
+        slots: {
+            [IMPLEMENTATION_SLOT]: addressMap[`${contractName}Impl`],
+        },
+        isProxy: true,
+    });
+    const nameKey = (name: string) =>
+        ethers.utils.hexlify(ethers.utils.toUtf8Bytes(name));
+    const sharedResolver: [any, any] = [
+        essentialContractReferencesMap.__resolver,
+        addressMap.SharedResolver,
+    ];
 
     return {
         // Shared Contracts
-        SharedResolverImpl: {
-            address: addressMap.SharedResolverImpl,
-            deployedBytecode: replaceImmutableValue(
-                contractArtifacts.SharedResolverImpl,
-                uupsImmutableReferencesMap.__self.id,
-                ethers.utils.hexZeroPad(addressMap.SharedResolverImpl, 32),
-            ).deployedBytecode.object,
-            variables: {
-                _owner: contractOwner,
-            },
-        },
-        SharedResolver: {
-            address: addressMap.SharedResolver,
-            deployedBytecode:
-                contractArtifacts.SharedResolver.deployedBytecode.object,
-            variables: {
-                // EssentialContract
-                __reentry: 1, // _FALSE
-                __paused: 1, // _FALSE
-                // EssentialContract => UUPSUpgradeable => Initializable
-                _initialized: 1,
-                _initializing: false,
-                // EssentialContract => Ownable2StepUpgradeable
-                _owner: contractOwner,
-                // DefaultResolver
-                __addresses: {
-                    [chainId]: {
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("bridge"),
-                        )]: addressMap.Bridge,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("erc20_vault"),
-                        )]: addressMap.ERC20Vault,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("erc721_vault"),
-                        )]: addressMap.ERC721Vault,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("erc1155_vault"),
-                        )]: addressMap.ERC1155Vault,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("signal_service"),
-                        )]: addressMap.SignalService,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("taiko"),
-                        )]: addressMap.TaikoAnchor,
-                    },
+        SharedResolverImpl: implementation("SharedResolverImpl"),
+        SharedResolver: proxied("SharedResolver", {
+            __addresses: {
+                [chainId]: {
+                    [nameKey("bridge")]: addressMap.Bridge,
+                    [nameKey("erc20_vault")]: addressMap.ERC20Vault,
+                    [nameKey("erc721_vault")]: addressMap.ERC721Vault,
+                    [nameKey("erc1155_vault")]: addressMap.ERC1155Vault,
+                    [nameKey("signal_service")]: addressMap.SignalService,
+                    [nameKey("taiko")]: addressMap.TaikoAnchor,
                 },
             },
-            slots: {
-                [IMPLEMENTATION_SLOT]: addressMap.SharedResolverImpl,
-            },
-            isProxy: true,
-        },
-        BridgeImpl: {
-            address: addressMap.BridgeImpl,
-            deployedBytecode: linkContractLibs(
-                replaceImmutableValues(contractArtifacts.BridgeImpl, [
-                    {
-                        id: uupsImmutableReferencesMap.__self.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.BridgeImpl,
-                            32,
-                        ),
-                    },
-                    {
-                        id: essentialContractReferencesMap.__resolver.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.SharedResolver,
-                            32,
-                        ),
-                    },
-                    {
-                        id: bridgeReferencesMap.signalService.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.SignalService,
-                            32,
-                        ),
-                    },
-                ]),
-                addressMap,
-            ),
-            variables: {
-                _owner: contractOwner,
-            },
-        },
-        Bridge: {
-            address: addressMap.Bridge,
-            deployedBytecode: contractArtifacts.Bridge.deployedBytecode.object,
-            variables: {
-                // EssentialContract
-                __reentry: 1, // _FALSE
-                __paused: 1, // _FALSE
-                // EssentialContract => UUPSUpgradeable => Initializable
-                _initialized: 1,
-                _initializing: false,
-                // EssentialContract => Ownable2StepUpgradeable
-                _owner: contractOwner,
-            },
-            slots: {
-                [IMPLEMENTATION_SLOT]: addressMap.BridgeImpl,
-            },
-            isProxy: true,
-        },
-        ERC20VaultImpl: {
-            address: addressMap.ERC20VaultImpl,
-            deployedBytecode: linkContractLibs(
-                replaceImmutableValues(contractArtifacts.ERC20VaultImpl, [
-                    {
-                        id: uupsImmutableReferencesMap.__self.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.ERC20VaultImpl,
-                            32,
-                        ),
-                    },
-                    {
-                        id: essentialContractReferencesMap.__resolver.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.SharedResolver,
-                            32,
-                        ),
-                    },
-                    {
-                        id: baseVaultReferencesMap.implementation.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.BridgedERC20Impl,
-                            32,
-                        ),
-                    },
-                ]),
-                addressMap,
-            ),
-            variables: {
-                _owner: contractOwner,
-            },
-        },
-        ERC20Vault: {
-            address: addressMap.ERC20Vault,
-            deployedBytecode:
-                contractArtifacts.ERC20Vault.deployedBytecode.object,
-            variables: Object.assign(
-                {
-                    // EssentialContract
-                    __reentry: 1, // _FALSE
-                    __paused: 2, // _TRUE
-                    // EssentialContract => UUPSUpgradeable => Initializable
-                    _initialized: 1,
-                    _initializing: false,
-                    // EssentialContract => Ownable2StepUpgradeable
-                    _owner: contractOwner,
-                },
-                // ERC20Vault: on a new Etna network, TAIKO from L1 bridges to the bridged TAIKO
-                // predeploy, the staking token, instead of to a new BridgedERC20.
-                etna
-                    ? {
-                          bridgedToCanonical: {
-                              [hardCodedAddresses.BridgedTaikoToken]: {
-                                  chainId: l1ChainId,
-                                  addr: etna.l1TaikoToken,
-                                  decimals: 18,
-                                  symbol: "TAIKO",
-                                  name: "Taiko Token",
-                              },
+        }),
+        BridgeImpl: implementation("BridgeImpl", [
+            sharedResolver,
+            [bridgeReferencesMap.signalService, addressMap.SignalService],
+        ]),
+        Bridge: proxied("Bridge"),
+        ERC20VaultImpl: implementation("ERC20VaultImpl", [
+            sharedResolver,
+            [
+                baseVaultReferencesMap.implementation,
+                addressMap.BridgedERC20Impl,
+            ],
+        ]),
+        ERC20Vault: proxied("ERC20Vault", {
+            __paused: 2, // _TRUE
+            // ERC20Vault: on a new Etna network, TAIKO from L1 bridges to the bridged TAIKO
+            // predeploy, the staking token, instead of to a new BridgedERC20.
+            ...(etna
+                ? {
+                      bridgedToCanonical: {
+                          [bridgedTaikoToken]: {
+                              chainId: l1ChainId,
+                              addr: etna.l1TaikoToken,
+                              decimals: 18,
+                              symbol: "TAIKO",
+                              name: "Taiko Token",
                           },
-                          canonicalToBridged: {
-                              [l1ChainId]: {
-                                  [etna.l1TaikoToken]:
-                                      hardCodedAddresses.BridgedTaikoToken,
-                              },
+                      },
+                      canonicalToBridged: {
+                          [l1ChainId]: {
+                              [etna.l1TaikoToken]: bridgedTaikoToken,
                           },
-                      }
-                    : {},
-            ),
-            slots: {
-                [IMPLEMENTATION_SLOT]: addressMap.ERC20VaultImpl,
+                      },
+                  }
+                : {}),
+        }),
+        ERC721VaultImpl: implementation("ERC721VaultImpl", [
+            sharedResolver,
+            [
+                baseVaultReferencesMap.implementation,
+                addressMap.BridgedERC721Impl,
+            ],
+        ]),
+        ERC721Vault: proxied("ERC721Vault"),
+        ERC1155VaultImpl: implementation("ERC1155VaultImpl", [
+            sharedResolver,
+            [
+                baseVaultReferencesMap.implementation,
+                addressMap.BridgedERC1155Impl,
+            ],
+        ]),
+        ERC1155Vault: proxied("ERC1155Vault"),
+        // The bridged token implementations have no owner.
+        BridgedERC20: patched("BridgedERC20Impl", [
+            [bridgedERC20ReferencesMap.erc20Vault, addressMap.ERC20Vault],
+        ]),
+        BridgedERC721: patched("BridgedERC721Impl", [
+            [bridgedERC721ReferencesMap.erc721Vault, addressMap.ERC721Vault],
+        ]),
+        BridgedERC1155: patched("BridgedERC1155Impl", [
+            [bridgedERC1155ReferencesMap.erc1155Vault, addressMap.ERC1155Vault],
+        ]),
+        SignalServiceImpl: implementation("SignalServiceImpl", [
+            sharedResolver,
+            [
+                signalServiceReferencesMap._authorizedSyncer,
+                addressMap.TaikoAnchor,
+            ],
+            [
+                signalServiceReferencesMap._remoteSignalService,
+                remoteSignalService,
+            ],
+            ...etnaSignalServiceImmutables,
+        ]),
+        SignalService: proxied("SignalService"),
+        TaikoAnchorImpl: implementation("TaikoAnchorImpl", [
+            [
+                taikoAnchorReferencesMap.checkpointStore,
+                addressMap.SignalService,
+            ],
+            [
+                taikoAnchorReferencesMap.l1ChainId,
+                ethers.utils.hexlify(l1ChainId),
+            ],
+        ]),
+        TaikoAnchor: proxied("TaikoAnchor", {
+            // TaikoAnchor - _blockState will be initialized by first anchor call
+            _blockState: {
+                anchorBlockNumber: 0,
+                ancestorsHash: ethers.constants.HashZero,
             },
-            isProxy: true,
-        },
-        ERC721VaultImpl: {
-            address: addressMap.ERC721VaultImpl,
-            deployedBytecode: linkContractLibs(
-                replaceImmutableValues(contractArtifacts.ERC721VaultImpl, [
-                    {
-                        id: uupsImmutableReferencesMap.__self.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.ERC721VaultImpl,
-                            32,
-                        ),
-                    },
-                    {
-                        id: essentialContractReferencesMap.__resolver.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.SharedResolver,
-                            32,
-                        ),
-                    },
-                    {
-                        id: baseVaultReferencesMap.implementation.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.BridgedERC721Impl,
-                            32,
-                        ),
-                    },
-                ]),
-                addressMap,
-            ),
-            variables: {
-                _owner: contractOwner,
-            },
-        },
-        ERC721Vault: {
-            address: addressMap.ERC721Vault,
-            deployedBytecode:
-                contractArtifacts.ERC721Vault.deployedBytecode.object,
-            variables: {
-                // EssentialContract
-                __reentry: 1, // _FALSE
-                __paused: 1, // _FALSE
-                // EssentialContract => UUPSUpgradeable => Initializable
-                _initialized: 1,
-                _initializing: false,
-                // EssentialContract => Ownable2StepUpgradeable
-                _owner: contractOwner,
-            },
-            slots: {
-                [IMPLEMENTATION_SLOT]: addressMap.ERC721VaultImpl,
-            },
-            isProxy: true,
-        },
-        ERC1155VaultImpl: {
-            address: addressMap.ERC1155VaultImpl,
-            deployedBytecode: linkContractLibs(
-                replaceImmutableValues(contractArtifacts.ERC1155VaultImpl, [
-                    {
-                        id: uupsImmutableReferencesMap.__self.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.ERC1155VaultImpl,
-                            32,
-                        ),
-                    },
-                    {
-                        id: essentialContractReferencesMap.__resolver.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.SharedResolver,
-                            32,
-                        ),
-                    },
-                    {
-                        id: baseVaultReferencesMap.implementation.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.BridgedERC1155Impl,
-                            32,
-                        ),
-                    },
-                ]),
-                addressMap,
-            ),
-            variables: {
-                _owner: contractOwner,
-            },
-        },
-        ERC1155Vault: {
-            address: addressMap.ERC1155Vault,
-            deployedBytecode:
-                contractArtifacts.ERC1155Vault.deployedBytecode.object,
-            variables: {
-                // EssentialContract
-                __reentry: 1, // _FALSE
-                __paused: 1, // _FALSE
-                // EssentialContract => UUPSUpgradeable => Initializable
-                _initialized: 1,
-                _initializing: false,
-                // EssentialContract => Ownable2StepUpgradeable
-                _owner: contractOwner,
-            },
-            slots: {
-                [IMPLEMENTATION_SLOT]: addressMap.ERC1155VaultImpl,
-            },
-            isProxy: true,
-        },
-        BridgedERC20: {
-            address: addressMap.BridgedERC20Impl,
-            deployedBytecode: linkContractLibs(
-                replaceImmutableValues(contractArtifacts.BridgedERC20Impl, [
-                    {
-                        id: uupsImmutableReferencesMap.__self.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.BridgedERC20Impl,
-                            32,
-                        ),
-                    },
-                    {
-                        id: bridgedERC20ReferencesMap.erc20Vault.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.ERC20Vault,
-                            32,
-                        ),
-                    },
-                ]),
-                addressMap,
-            ),
-        },
-        BridgedERC721: {
-            address: addressMap.BridgedERC721Impl,
-            deployedBytecode: linkContractLibs(
-                replaceImmutableValues(contractArtifacts.BridgedERC721Impl, [
-                    {
-                        id: uupsImmutableReferencesMap.__self.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.BridgedERC721Impl,
-                            32,
-                        ),
-                    },
-                    {
-                        id: bridgedERC721ReferencesMap.erc721Vault.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.ERC721Vault,
-                            32,
-                        ),
-                    },
-                ]),
-                addressMap,
-            ),
-        },
-        BridgedERC1155: {
-            address: addressMap.BridgedERC1155Impl,
-            deployedBytecode: linkContractLibs(
-                replaceImmutableValues(contractArtifacts.BridgedERC1155Impl, [
-                    {
-                        id: uupsImmutableReferencesMap.__self.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.BridgedERC1155Impl,
-                            32,
-                        ),
-                    },
-                    {
-                        id: bridgedERC1155ReferencesMap.erc1155Vault.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.ERC1155Vault,
-                            32,
-                        ),
-                    },
-                ]),
-                addressMap,
-            ),
-        },
-        SignalServiceImpl: {
-            address: addressMap.SignalServiceImpl,
-            deployedBytecode: linkContractLibs(
-                replaceImmutableValues(contractArtifacts.SignalServiceImpl, [
-                    {
-                        id: uupsImmutableReferencesMap.__self.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.SignalServiceImpl,
-                            32,
-                        ),
-                    },
-                    {
-                        id: essentialContractReferencesMap.__resolver.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.SharedResolver,
-                            32,
-                        ),
-                    },
-                    {
-                        id: signalServiceReferencesMap._authorizedSyncer.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.TaikoAnchor,
-                            32,
-                        ),
-                    },
-                    {
-                        id: signalServiceReferencesMap._remoteSignalService.id,
-                        value: ethers.utils.hexZeroPad(remoteSignalService, 32),
-                    },
-                    ...(etna
-                        ? [
-                              {
-                                  id: etnaSignalServiceReferencesMap
-                                      .usesBeaconRoots.id,
-                                  value: ethers.utils.hexZeroPad(
-                                      usesBeaconRoots ? "0x01" : "0x00",
-                                      32,
-                                  ),
-                              },
-                          ]
-                        : []),
-                ]),
-                addressMap,
-            ),
-            variables: {
-                _owner: contractOwner,
-            },
-        },
-        SignalService: {
-            address: addressMap.SignalService,
-            deployedBytecode:
-                contractArtifacts.SignalService.deployedBytecode.object,
-            variables: {
-                // EssentialContract
-                __reentry: 1, // _FALSE
-                __paused: 1, // _FALSE
-                // EssentialContract => UUPSUpgradeable => Initializable
-                _initialized: 1,
-                _initializing: false,
-                // EssentialContract => Ownable2StepUpgradeable
-                _owner: contractOwner,
-            },
-            slots: {
-                [IMPLEMENTATION_SLOT]: addressMap.SignalServiceImpl,
-            },
-            isProxy: true,
-        },
-        TaikoAnchorImpl: {
-            address: addressMap.TaikoAnchorImpl,
-            deployedBytecode: linkContractLibs(
-                replaceImmutableValues(contractArtifacts.TaikoAnchorImpl, [
-                    {
-                        id: uupsImmutableReferencesMap.__self.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.TaikoAnchorImpl,
-                            32,
-                        ),
-                    },
-                    {
-                        id: taikoAnchorReferencesMap.checkpointStore.id,
-                        value: ethers.utils.hexZeroPad(
-                            addressMap.SignalService,
-                            32,
-                        ),
-                    },
-                    {
-                        id: taikoAnchorReferencesMap.l1ChainId.id,
-                        value: ethers.utils.hexZeroPad(
-                            ethers.utils.hexlify(l1ChainId),
-                            32,
-                        ),
-                    },
-                ]),
-                addressMap,
-            ),
-            variables: {
-                _owner: contractOwner,
-            },
-        },
-        TaikoAnchor: {
-            address: addressMap.TaikoAnchor,
-            deployedBytecode:
-                contractArtifacts.TaikoAnchor.deployedBytecode.object,
-            variables: {
-                // EssentialContract
-                __reentry: 1, // _FALSE
-                __paused: 1, // _FALSE
-                // EssentialContract => UUPSUpgradeable => Initializable
-                _initialized: 1,
-                _initializing: false,
-                _owner: contractOwner,
-                // TaikoAnchor - _blockState will be initialized by first anchor call
-                _blockState: {
-                    anchorBlockNumber: 0,
-                    ancestorsHash: ethers.constants.HashZero,
+        }),
+        RollupResolverImpl: implementation("RollupResolverImpl"),
+        RollupResolver: proxied("RollupResolver", {
+            __addresses: {
+                [chainId]: {
+                    [nameKey("taiko")]: addressMap.TaikoAnchor,
+                    [nameKey("bridge")]: addressMap.Bridge,
+                    [nameKey("signal_service")]: addressMap.SignalService,
                 },
             },
-            slots: {
-                [IMPLEMENTATION_SLOT]: addressMap.TaikoAnchorImpl,
-            },
-            isProxy: true,
-        },
-        RollupResolverImpl: {
-            address: addressMap.RollupResolverImpl,
-            deployedBytecode: replaceImmutableValue(
-                contractArtifacts.RollupResolverImpl,
-                uupsImmutableReferencesMap.__self.id,
-                ethers.utils.hexZeroPad(addressMap.RollupResolverImpl, 32),
-            ).deployedBytecode.object,
-            variables: {
-                _owner: contractOwner,
-            },
-        },
-        RollupResolver: {
-            address: addressMap.RollupResolver,
-            deployedBytecode:
-                contractArtifacts.RollupResolver.deployedBytecode.object,
-            variables: {
-                // EssentialContract
-                __reentry: 1, // _FALSE
-                __paused: 1, // _FALSE
-                // EssentialContract => UUPSUpgradeable => Initializable
-                _initialized: 1,
-                _initializing: false,
-                // EssentialContract => Ownable2StepUpgradeable
-                _owner: contractOwner,
-                // DefaultResolver
-                __addresses: {
-                    [chainId]: {
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("taiko"),
-                        )]: addressMap.TaikoAnchor,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("bridge"),
-                        )]: addressMap.Bridge,
-                        [ethers.utils.hexlify(
-                            ethers.utils.toUtf8Bytes("signal_service"),
-                        )]: addressMap.SignalService,
-                    },
-                },
-            },
-            slots: {
-                [IMPLEMENTATION_SLOT]: addressMap.RollupResolverImpl,
-            },
-            isProxy: true,
-        },
-        // Libraries
+        }),
+        // No contract calls this account. The devnet genesis of taiko-client-rs holds it.
         LibNetwork: {
             address: addressMap.LibNetwork,
             deployedBytecode:
@@ -798,126 +428,36 @@ async function generateContractConfigs(
     };
 }
 
-// linkContractLibs tries to link contract deployedBytecode to its libraries.
-// Ref: https://docs.soliditylang.org/en/latest/using-the-compiler.html#library-linking
-function linkContractLibs(artifact: any, addressMap: any) {
-    const linkedBytecode: string = linker.linkBytecode(
-        artifact.deployedBytecode.object,
-        getLinkLibs(
-            artifact,
-            linker.findLinkReferences(artifact.deployedBytecode.object),
-            addressMap,
-        ),
-    );
-
-    if (ethers.utils.toUtf8Bytes(linkedBytecode).includes("$__")) {
-        throw new Error("failed to link");
-    }
-
-    return linkedBytecode;
-}
-
-// getLinkLibs tries to get all linked libraries addresses from the given address map, and then
-// assembles a `libraries` param of `linker.linkBytecode(bytecode, libraries)`.
-function getLinkLibs(artifact: any, linkRefs: any, addressMap: any) {
-    const result: any = {};
-
-    Object.values(artifact.deployedBytecode.linkReferences).forEach(
-        (linkReference: any) => {
-            const contractName = Object.keys(linkReference)[0];
-            const linkRefKey: any = Object.keys(linkRefs).find(
-                (key) =>
-                    linkRefs[key][0].start ===
-                    linkReference[contractName][0].start + 1,
-            );
-
-            result[linkRefKey] = addressMap[contractName];
-        },
-    );
-
-    return result;
-}
-
 export function getImmutableReference(
     contractName: string,
     immutableValueNames: Array<string>,
-    artifactsPath = ARTIFACTS_PATH,
 ) {
-    const references: any = {};
     const artifactPath = path.join(
-        artifactsPath,
+        ARTIFACTS_PATH,
         `./${contractName}.sol/${contractName}.json`,
     );
 
     console.log(`Loading artifact from: ${artifactPath}`);
     const artifact = require(artifactPath);
 
-    if (!artifact.ast || !artifact.ast.nodes) {
-        console.error(`No AST found in artifact for ${contractName}`);
+    if (!artifact.ast?.nodes) {
         throw new Error(`No AST found in artifact for ${contractName}`);
     }
 
-    for (const immutableValueName of immutableValueNames) {
-        let found = false;
-        for (const node of artifact.ast.nodes) {
-            if (node.nodeType !== "ContractDefinition") continue;
-
-            // Search in the current contract and its base contracts
-            const searchInContract = (contractNode: any) => {
-                for (const subNode of contractNode.nodes || []) {
-                    if (subNode.name !== immutableValueName) continue;
-                    references[immutableValueName] = {
-                        name: immutableValueName,
-                        id: subNode.id,
-                    };
-                    found = true;
-                    console.log(
-                        `Found immutable reference for ${immutableValueName} with id ${subNode.id} in contract ${contractNode.name}`,
-                    );
-                    return true;
-                }
-                return false;
-            };
-
-            // Check current contract
-            if (searchInContract(node)) break;
-
-            // Check base contracts
-            if (node.baseContracts) {
-                for (const baseContract of node.baseContracts) {
-                    const baseContractName = baseContract.baseName.name;
-                    console.log(`Checking base contract: ${baseContractName}`);
-                    try {
-                        const baseArtifact = require(
-                            path.join(
-                                ARTIFACTS_PATH,
-                                `./${baseContractName}.sol/${baseContractName}.json`,
-                            ),
-                        );
-                        for (const baseNode of baseArtifact.ast.nodes) {
-                            if (
-                                baseNode.nodeType !== "ContractDefinition" ||
-                                baseNode.name !== baseContractName
-                            )
-                                continue;
-                            if (searchInContract(baseNode)) break;
-                        }
-                    } catch (e) {
-                        console.log(
-                            `Could not load base contract ${baseContractName}: ${e}`,
-                        );
-                    }
-                }
-            }
-        }
-        if (!found) {
-            console.error(
-                `Could not find immutable reference for ${immutableValueName} in ${contractName} or its base contracts`,
-            );
+    const contract = artifact.ast.nodes.find(
+        (node: any) =>
+            node.nodeType === "ContractDefinition" &&
+            node.name === contractName,
+    );
+    const references: any = {};
+    for (const name of immutableValueNames) {
+        const id = contract.nodes.find((node: any) => node.name === name)?.id;
+        if (id === undefined) {
             throw new Error(
-                `Could not find immutable reference for ${immutableValueName} in ${contractName} or its base contracts`,
+                `Could not find immutable reference for ${name} in ${contractName}`,
             );
         }
+        references[name] = { id };
     }
 
     return references;

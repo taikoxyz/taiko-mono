@@ -1,5 +1,0 @@
-node_modules/
-lib/
-contracts/layer1/automata-attestation/
-contracts/layer1/preconf/avs-mvp/
-test/shared/thirdparty/

@@ -9,13 +9,8 @@ This directory contains scripts to configure the SGX Verifier after deployment.
   local-report enforcement.
 - **[configure_sgx_verifier.sh](./configure_sgx_verifier.sh)** - Bash wrapper for easier usage.
 
-> **What changed:** TCB info and QE identity are **no longer configured on-chain by Taiko**. They
-> are sourced from Automata's on-chain PCCS through the DCAP attestation entrypoint. SGX
-> attestation is provided by the pinned `@automata-network/automata-dcap-attestation` dependency,
-> called via `IDcapAttestation`. As a result the old `--qeid` / `--tcb` flags and the
-> `ATTESTATION_ADDRESS` / `PEM_CERTCHAIN_ADDRESS` variables have been removed. The
-> MRENCLAVE/MRSIGNER allowlist now lives directly on `SgxVerifier` (previously on
-> `AutomataDcapV3Attestation`).
+> TCB info and QE identity are not configured here: the DCAP attestation entrypoint
+> (`IDcapAttestation`) reads them from Automata's on-chain PCCS.
 
 ## Quick Start
 
@@ -24,8 +19,8 @@ This directory contains scripts to configure the SGX Verifier after deployment.
 ```bash
 PRIVATE_KEY=$PRIVATE_KEY \
 FORK_URL=https://ethereum-hoodi-rpc.publicnode.com \
+SGX_VERIFIER_ADDRESS=0x... \
 ./script/layer1/verifiers/configure_sgx_verifier.sh \
-  --env tolba-pacaya \
   --mrsigner $LATEST_MRSIGNER \
   --mrenclave $LATEST_MRENCLAVE
 ```
@@ -38,7 +33,9 @@ For more control, use the forge script directly:
 PRIVATE_KEY=$PRIVATE_KEY \
 SGX_VERIFIER_ADDRESS=0x... \
 SET_MRENCLAVE=true \
-MRENCLAVE=0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef \
+MRENCLAVE=0x... \
+SET_MRSIGNER=true \
+MRSIGNER=0x... \
 forge script script/layer1/verifiers/ConfigureSgxVerifier.s.sol:ConfigureSgxVerifier \
   --fork-url https://ethereum-hoodi-rpc.publicnode.com \
   --broadcast \
@@ -93,53 +90,18 @@ one MRENCLAVE and one MRSIGNER are trusted, no instance can register. Toggle it:
 --toggle-check
 ```
 
-## Predefined Environments
-
-Use `--env` to load a predefined `SGX_VERIFIER_ADDRESS`:
-
-### Development Networks
-
-- `dev-ontake` / `dev-ontake-sgxreth`
-- `dev-pacaya` / `dev-pacaya-sgxreth`
-- `dev-sgxgeth` / `dev-pacaya-sgxgeth`
-- `dev-shasta` / `dev-shasta-sgxreth`
-- `dev-shasta-sgxgeth`
-
-### Tolba Testnet
-
-- `tolba-pacaya` / `tolba-pacaya-sgxreth`
-- `tolba-pacaya-sgxgeth`
-- `tolba-shasta` / `tolba-shasta-sgxreth`
-- `tolba-shasta-sgxgeth`
-
-### Transition
-
-- `transition-shasta-sgxreth`
-- `transition-shasta-sgxgeth`
-
-### Mainnet
-
-- `mainnet` / `mainnet-ontake` / `mainnet-ontake-sgxreth`
-- `mainnet-pacaya` / `mainnet-pacaya-sgxreth`
-- `mainnet-sgxgeth` / `mainnet-pacaya-sgxgeth`
-
-Example:
-
-```bash
---env tolba-pacaya
-```
-
-This automatically sets `SGX_VERIFIER_ADDRESS`.
-
 ## Environment Variables
 
 ### Required
 
 - `PRIVATE_KEY` - Private key for signing transactions
 - `FORK_URL` - RPC URL for the target network
-- `SGX_VERIFIER_ADDRESS` - SgxVerifier contract address (or supply via `--env`)
+- `SGX_VERIFIER_ADDRESS` - SgxVerifier contract address
 
 ### Optional
+
+These apply only when you run the Forge script directly. The Bash wrapper overrides them; use its
+`--unset-mrenclave` and `--unset-mrsigner` options instead.
 
 - `MRENCLAVE_ENABLE` - Set to `false` to untrust instead of trust (default: `true`)
 - `MRSIGNER_ENABLE` - Set to `false` to untrust instead of trust (default: `true`)
@@ -156,18 +118,7 @@ SGX_VERIFIER_ADDRESS=0x... \
   --mrenclave 0x...
 ```
 
-### Example 2: Trust both MRENCLAVE and MRSIGNER on a known network
-
-```bash
-PRIVATE_KEY=$PRIVATE_KEY \
-FORK_URL=https://ethereum-hoodi-rpc.publicnode.com \
-./script/layer1/verifiers/configure_sgx_verifier.sh \
-  --env tolba-pacaya \
-  --mrenclave 0x... \
-  --mrsigner 0x...
-```
-
-### Example 3: Register an SGX instance from a raw quote
+### Example 2: Register an SGX instance from a raw quote
 
 ```bash
 PRIVATE_KEY=$PRIVATE_KEY \
@@ -175,22 +126,6 @@ FORK_URL=https://ethereum-hoodi-rpc.publicnode.com \
 SGX_VERIFIER_ADDRESS=0x... \
 ./script/layer1/verifiers/configure_sgx_verifier.sh \
   --quote 0x<rawQuoteHex>
-```
-
-### Example 4: Using the Forge Script Directly
-
-```bash
-PRIVATE_KEY=$PRIVATE_KEY \
-SGX_VERIFIER_ADDRESS=0x... \
-SET_MRENCLAVE=true \
-SET_MRSIGNER=true \
-MRENCLAVE=0x... \
-MRSIGNER=0x... \
-forge script script/layer1/verifiers/ConfigureSgxVerifier.s.sol:ConfigureSgxVerifier \
-  --fork-url https://ethereum-hoodi-rpc.publicnode.com \
-  --broadcast \
-  --legacy \
-  -vvv
 ```
 
 ## Troubleshooting
@@ -208,7 +143,8 @@ forge script ... --gas-limit 10000000
 Ensure the private key corresponds to:
 
 - The owner of `SgxVerifier` (for MRENCLAVE/MRSIGNER configuration and the local-report toggle)
-- Any account with ETH (for instance registration via `registerInstance`)
+- The `registrar` of `SgxVerifier`, or any account if the `registrar` is `address(0)` (for instance
+  registration via `registerInstance`)
 
 ## Contract Functions Called
 
@@ -218,10 +154,6 @@ The script interacts with these `SgxVerifier` functions:
 - `setMrSigner(bytes32 _mrSigner, bool _trusted)` - Configure trusted MRSIGNER
 - `toggleLocalReportCheck()` - Toggle MRENCLAVE/MRSIGNER allowlist enforcement
 - `registerInstance(bytes _rawQuote)` - Register an SGX instance from a raw Intel DCAP quote
-
-> Note: TCB info and QE identity are no longer configured on-chain by Taiko; they are sourced from
-> Automata's on-chain PCCS. SGX attestation is provided by the pinned
-> `@automata-network/automata-dcap-attestation` dependency, called via `IDcapAttestation`.
 
 ## See Also
 

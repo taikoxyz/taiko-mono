@@ -1,25 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import { TestBridge2Base } from "./TestBridge2Base.sol";
+import { TestBridge2MerkleProofBase } from "./TestBridge2MerkleProofBase.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
-import { RLPWriter } from "@optimism/packages/contracts-bedrock/src/libraries/rlp/RLPWriter.sol";
 import { VmSafe } from "forge-std/src/Vm.sol";
-import { console2 } from "forge-std/src/console2.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
-import { ForkRouter } from "src/shared/fork-router/ForkRouter.sol";
-import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { ISignalService } from "src/shared/signal/ISignalService.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
-
-/// @dev A recipient that rejects every Ether transfer, so a delivery to it fails.
-contract RecipientRejectingEther {
-    /// @notice Rejects every Ether transfer.
-    receive() external payable {
-        revert("rejected");
-    }
-}
 
 /// @dev A signal service whose `verifySignalReceived` never reverts: it vouches for every signal,
 /// one from the zero address included. Everything else is the real `SignalService`.
@@ -44,50 +32,17 @@ contract SignalService_AcceptingEverything is SignalService {
     { }
 }
 
-/// @dev The real `ForkRouter` with the one decision it leaves to its subclasses filled in: calls
-/// to a single selector go to the old fork, everything else goes to the new fork.
-contract ForkRouter_RoutingOneSelectorToOldFork is ForkRouter {
-    bytes4 private immutable _oldForkSelector;
-
-    /// @notice Creates the router.
-    /// @param _oldFork The fork that serves `_selector`.
-    /// @param _newFork The fork that serves every other call.
-    /// @param _selector The selector routed to the old fork.
-    constructor(
-        address _oldFork,
-        address _newFork,
-        bytes4 _selector
-    )
-        ForkRouter(_oldFork, _newFork)
-    {
-        _oldForkSelector = _selector;
-    }
-
-    /// @inheritdoc ForkRouter
-    function shouldRouteToOldFork(bytes4 _selector) public view override returns (bool) {
-        return _selector == _oldForkSelector;
-    }
-}
-
 /// @dev `verifySignalReceived` returns nothing, so a call that executes no code looks the same as
 /// a successful verification. The bridge therefore follows every verification that passes with a
 /// control: the same signal, claimed to come from the zero address, without a proof. A signal
 /// service that verifies rejects it, and one that accepts it is not trusted with the first answer
 /// either. These tests pin that control: what it stops, that it is all the bridge adds to a claim
 /// or a recall, that it lets nothing through the real verification rejects, and what it costs.
-/// @dev The fixture is the one of `Bridge2_signalCacheMerkleProof.t.sol`: two real bridges and two
-/// UNMODIFIED `SignalService` contracts behind their proxies, attesting to each other's storage
-/// through real merkle proofs. A broken signal service is one of these proxies, repointed. The
-/// proof builder is copied from that file, which documents how the single-leaf tries come about.
+/// @dev A broken signal service is one of the two proxies of the fixture, repointed.
 /// @dev Messages go from Ethereum to Taiko: `processMessage` runs on the Taiko bridge against the
 /// message signal sent on Ethereum, `recallMessage` on the Ethereum bridge against the failure
 /// signal sent on Taiko.
-contract TestBridge2_signalServiceControl is TestBridge2Base {
-    uint256 private constant VALUE = 1 ether;
-
-    /// @dev No proof at all, which a signal service accepts only for a cached signal.
-    bytes private constant EMPTY_PROOF = "";
-
+contract TestBridge2_signalServiceControl is TestBridge2MerkleProofBase {
     /// @dev EIP-1967 implementation slot.
     bytes32 private constant IMPLEMENTATION_SLOT =
         0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
@@ -96,33 +51,11 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
     /// there to catch a control that starts doing real work, not to pin a number.
     uint256 private constant MAX_CONTROL_CALL_GAS = 5000;
 
-    SignalService private tSignalService;
-    Bridge private taikoBridge;
-    RecipientRejectingEther private rejectingRecipient;
-
-    /// @dev An address without code, for a proxy, a fork router or a bridge to point at.
+    /// @dev An address without code, for a proxy or a bridge to point at.
     address private noCode;
 
-    /// @dev The remote block the next checkpoint is saved for.
-    uint48 private nextCheckpointBlock = 100;
-
-    /// @dev Deploys the Taiko bridge and points two unmodified signal services at each other.
     function setUpOnTaiko() internal override {
-        // Both signal services are the unmodified contract. Each attests to the storage of the
-        // other, and takes its checkpoints from this test in place of the inbox or the anchor.
-        tSignalService = deploySignalService(address(this), address(eSignalService), deployer);
-        eSignalService.upgradeTo(
-            address(new SignalService(address(this), address(tSignalService), address(0)))
-        );
-
-        taikoBridge = deployBridge(
-            address(
-                new Bridge(address(resolver), address(tSignalService), address(0), address(0), true)
-            )
-        );
-        vm.deal(address(taikoBridge), 10_000 ether);
-
-        rejectingRecipient = new RecipientRejectingEther();
+        super.setUpOnTaiko();
         noCode = makeAddr("no code");
     }
 
@@ -165,36 +98,6 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.NEW);
         assertEq(address(eBridge).balance, bridgeBalance);
         assertEq(Bob.balance, 0);
-    }
-
-    /// @notice The production topology, proxy -> fork router -> fork, with the fork that serves
-    /// `verifySignalReceived` at an address without code. The router's constructor does not check
-    /// its forks for code and the proxy's upgrade check passes, so this state is one upgrade away.
-    /// The bridge delivers nothing against it.
-    function test_processMessage_RevertWhen_ForkRouterRoutesVerificationToForkWithoutCode() public {
-        (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
-        bytes memory proof = _checkpointAndProveMessageSignal(hash);
-        address implementation = _implementationOf(tSignalService);
-
-        _routeVerificationToForkWithoutCode(tSignalService);
-        _assertNothingProcessable(sent, proof);
-
-        // The router is upgradeable by the same owner, which repairs the signal service.
-        vm.prank(deployer);
-        tSignalService.upgradeTo(implementation);
-        _assertOnlyGenuineMessageProcessable(sent, proof);
-    }
-
-    /// @notice Behind the same router `isSignalSent` still runs the real signal service, so a
-    /// recall reaches the signal check, and stops there: Bob does not get a message refunded that
-    /// did not fail on Taiko.
-    function test_recallMessage_RevertWhen_ForkRouterRoutesVerificationToForkWithoutCode() public {
-        (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
-
-        _routeVerificationToForkWithoutCode(eSignalService);
-        assertTrue(eSignalService.isSignalSent(address(eBridge), hash));
-
-        _assertNotRecallable(sent, hash);
     }
 
     // ---------------------------------------------------------------
@@ -352,9 +255,9 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
     /// @notice A signal service that rejects the control has only shown that it verifies. What it
     /// verified still has to pass: bytes that are no proof, the proof of another message, no proof
     /// for a signal that is not cached, and any proof while the signal service is paused are all
-    /// rejected, and cost the message nothing.
+    /// rejected, and cost the message nothing. Here Bob bridges Ether to himself.
     function test_processMessage_RevertWhen_ProofInvalidOrMissingOrSignalServicePaused() public {
-        (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
+        (IBridge.Message memory sent, bytes32 hash) = _send(Bob);
         (, bytes32 otherHash) = _send(Zachary);
         bytes memory proof = _checkpointAndProveMessageSignal(hash);
         bytes memory otherProof = _checkpointAndProveMessageSignal(otherHash);
@@ -373,13 +276,19 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
 
         assertTrue(taikoBridge.messageStatus(hash) == IBridge.Status.NEW);
         assertEq(address(taikoBridge).balance, bridgeBalance);
-        assertEq(Zachary.balance, 0);
+        assertEq(Bob.balance, 0);
 
         assertTrue(taikoBridge.isMessageReceived(sent, proof));
         vm.prank(Carol);
         (IBridge.Status status,) = taikoBridge.processMessage(sent, proof);
         assertTrue(status == IBridge.Status.DONE);
-        assertEq(Zachary.balance, VALUE);
+        assertEq(Bob.balance, VALUE);
+
+        // The proof stays valid; the message status is what rejects a second claim.
+        assertTrue(taikoBridge.isMessageReceived(sent, proof));
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(Carol);
+        taikoBridge.processMessage(sent, proof);
     }
 
     /// @notice The same for a recall: none of these gets a message refunded, and its genuine
@@ -410,6 +319,10 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
         eBridge.recallMessage(sent, proof);
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RECALLED);
         assertEq(Bob.balance, VALUE);
+        assertTrue(eBridge.isMessageFailed(sent, proof));
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(Carol);
+        eBridge.recallMessage(sent, proof);
     }
 
     // ---------------------------------------------------------------
@@ -438,9 +351,6 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
         }
         uint256 controlGas = gasBefore - gasleft();
 
-        // The call itself, and the same with what this contract spends on issuing and catching it.
-        console2.log("control call gas, callee:", vm.lastCallGas().gasTotalUsed);
-        console2.log("control call gas, caller:", controlGas);
         assertTrue(rejected, "the signal service accepted the control");
         assertLt(controlGas, MAX_CONTROL_CALL_GAS);
     }
@@ -448,33 +358,6 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
     // ---------------------------------------------------------------
     // Private Functions
     // ---------------------------------------------------------------
-
-    /// @dev Bob sends 1 ether from Ethereum to `_to` on Taiko, leaving him with no Ether. The
-    /// message carries a gas limit, so a relayer may process it as well, but no fee.
-    function _send(address _to) private returns (IBridge.Message memory sent_, bytes32 hash_) {
-        IBridge.Message memory message = _l1ToL2Message(Bob, VALUE);
-        message.to = _to;
-        message.gasLimit = 1_000_000;
-
-        vm.deal(Bob, VALUE);
-        vm.prank(Bob);
-        (hash_, sent_) = eBridge.sendMessage{ value: VALUE }(message);
-    }
-
-    /// @dev Bob's message fails on Taiko for good: its recipient rejects it and Bob gives up on it,
-    /// which makes the Taiko bridge send the failure signal a recall on Ethereum has to verify.
-    function _sendAndFailOnTaiko() private returns (IBridge.Message memory sent_, bytes32 hash_) {
-        (sent_, hash_) = _send(address(rejectingRecipient));
-        bytes memory proof = _checkpointAndProveMessageSignal(hash_);
-
-        vm.chainId(taikoChainId);
-        vm.prank(Carol);
-        (IBridge.Status status,) = taikoBridge.processMessage(sent_, proof);
-        assertTrue(status == IBridge.Status.RETRIABLE);
-        vm.prank(Bob);
-        taikoBridge.failMessage(sent_);
-        vm.chainId(ethereumChainId);
-    }
 
     /// @dev A message for the Taiko bridge that nobody sent on Ethereum, paying 1,000 ether of the
     /// bridge's Ether to Emma, who as its owner needs no relayer.
@@ -488,24 +371,7 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
     /// upgrade refuses such a target, so the slot is written directly, the way a genesis
     /// allocation naming a wrong address would leave it.
     function _pointAtAddressWithoutCode(SignalService _signalService) private {
-        assertEq(noCode.code.length, 0);
         _setImplementation(_signalService, noCode);
-    }
-
-    /// @dev Upgrades the proxy of `_signalService` to a fork router that sends
-    /// `verifySignalReceived` to an address without code and every other call to the
-    /// implementation the proxy ran until now.
-    function _routeVerificationToForkWithoutCode(SignalService _signalService) private {
-        assertEq(noCode.code.length, 0);
-        address router = address(
-            new ForkRouter_RoutingOneSelectorToOldFork({
-                _oldFork: noCode,
-                _newFork: _implementationOf(_signalService),
-                _selector: ISignalService.verifySignalReceived.selector
-            })
-        );
-        vm.prank(deployer);
-        _signalService.upgradeTo(router);
     }
 
     /// @dev Upgrades the proxy of `_signalService` to an implementation that accepts every signal.
@@ -524,7 +390,6 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
     /// @dev Deploys a funded bridge on Taiko, behind a proxy, whose signal service is an address
     /// without code.
     function _deployBridgeOnSignalServiceWithoutCode() private returns (Bridge bridge_) {
-        assertEq(noCode.code.length, 0);
         address implementation =
             address(new Bridge(address(resolver), noCode, address(0), address(0), true));
         bridge_ = Bridge(
@@ -736,96 +601,5 @@ contract TestBridge2_signalServiceControl is TestBridge2Base {
         vm.store(
             address(_signalService), IMPLEMENTATION_SLOT, bytes32(uint256(uint160(_implementation)))
         );
-    }
-
-    /// @dev The slot in which the Ethereum signal service holds the signal of a message sent by
-    /// the Ethereum bridge.
-    function _messageSignalSlot(bytes32 _hash) private view returns (bytes32) {
-        return eSignalService.getSignalSlot(ethereumChainId, address(eBridge), _hash);
-    }
-
-    /// @dev Checkpoints Ethereum on the Taiko signal service and returns the proof that the
-    /// Ethereum bridge sent the message.
-    function _checkpointAndProveMessageSignal(bytes32 _hash) private returns (bytes memory proof_) {
-        ICheckpointStore.Checkpoint memory checkpoint;
-        (checkpoint, proof_) = _prove(eSignalService, _messageSignalSlot(_hash));
-        tSignalService.saveCheckpoint(checkpoint);
-    }
-
-    /// @dev Checkpoints Taiko on the Ethereum signal service and returns the proof that the Taiko
-    /// bridge sent the failure signal of the message.
-    function _checkpointAndProveFailureSignal(bytes32 _hash) private returns (bytes memory proof_) {
-        bytes32 slot = tSignalService.getSignalSlot(
-            taikoChainId, address(taikoBridge), eBridge.signalForFailedMessage(_hash)
-        );
-        ICheckpointStore.Checkpoint memory checkpoint;
-        (checkpoint, proof_) = _prove(tSignalService, slot);
-        eSignalService.saveCheckpoint(checkpoint);
-    }
-
-    /// @dev Builds the merkle proof that `_remote` holds its current value in `_slot`, and the
-    /// checkpoint to verify it against: the root of a state trie whose only account is `_remote`,
-    /// which in turn has `_slot` as the only entry of its storage trie.
-    function _prove(
-        SignalService _remote,
-        bytes32 _slot
-    )
-        private
-        returns (ICheckpointStore.Checkpoint memory checkpoint_, bytes memory proof_)
-    {
-        address account = address(_remote);
-
-        // Storage trie: keccak256(slot) => rlp(value).
-        (bytes32 storageRoot, bytes memory storageLeaf) = _singleLeafTrie(
-            keccak256(abi.encodePacked(_slot)),
-            RLPWriter.writeUint(uint256(vm.load(account, _slot)))
-        );
-
-        // State trie: keccak256(address) => rlp([nonce, balance, storageRoot, codeHash]).
-        bytes[] memory fields = new bytes[](4);
-        fields[0] = RLPWriter.writeUint(vm.getNonce(account));
-        fields[1] = RLPWriter.writeUint(account.balance);
-        fields[2] = RLPWriter.writeBytes(abi.encodePacked(storageRoot));
-        fields[3] = RLPWriter.writeBytes(abi.encodePacked(account.codehash));
-        (bytes32 stateRoot, bytes memory accountLeaf) =
-            _singleLeafTrie(keccak256(abi.encodePacked(account)), RLPWriter.writeList(fields));
-
-        checkpoint_ = ICheckpointStore.Checkpoint({
-            blockNumber: nextCheckpointBlock++,
-            blockHash: keccak256(abi.encode("block", stateRoot)),
-            stateRoot: stateRoot
-        });
-
-        // `chainId` and `cacheOption` are not read by the signal service and stay zero.
-        ISignalService.HopProof[] memory hops = new ISignalService.HopProof[](1);
-        hops[0].blockId = checkpoint_.blockNumber;
-        hops[0].rootHash = stateRoot;
-        hops[0].accountProof = new bytes[](1);
-        hops[0].accountProof[0] = accountLeaf;
-        hops[0].storageProof = new bytes[](1);
-        hops[0].storageProof[0] = storageLeaf;
-        proof_ = abi.encode(hops);
-    }
-
-    /// @dev A secure trie holding a single entry is one leaf node, which is also its root: the RLP
-    /// list of the entry's hex-prefix encoded path and its value. The path is the whole hashed
-    /// key, 64 nibbles, so its prefix byte is 0x20: a leaf with an even number of nibbles.
-    /// @param _hashedKey The keccak256 hash of the entry's key.
-    /// @param _value The entry's value, RLP encoded.
-    /// @return root_ The root hash of the trie.
-    /// @return leaf_ The trie's only node, which is the whole proof of the entry.
-    function _singleLeafTrie(
-        bytes32 _hashedKey,
-        bytes memory _value
-    )
-        private
-        pure
-        returns (bytes32 root_, bytes memory leaf_)
-    {
-        bytes[] memory node = new bytes[](2);
-        node[0] = RLPWriter.writeBytes(abi.encodePacked(hex"20", _hashedKey));
-        node[1] = RLPWriter.writeBytes(_value);
-        leaf_ = RLPWriter.writeList(node);
-        root_ = keccak256(leaf_);
     }
 }

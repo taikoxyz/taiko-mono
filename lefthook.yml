@@ -14,9 +14,6 @@ pre-commit:
       # Not `pnpm fmt:sol`: it formats the whole package, including files that are not staged.
       # Git sets GIT_DIR for linked worktree hooks, so git add needs the worktree root here.
       run: forge fmt {staged_files} && pnpm solhint 'contracts/**/*.sol' && git --work-tree=../.. add -- {staged_files}
-    protocol_ts:
-      glob: "packages/protocol/**.{ts}"
-      run: pnpm -F protocol eslint && git add {staged_files}
     repo:
       glob: "**.{json,md,yaml,yml}"
       run: pnpm prettier {staged_files} --write && git add {staged_files}

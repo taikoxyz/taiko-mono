@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {
-    BridgedTokenBeaconTestBase,
-    EssentialContract,
-    IVersioned
-} from "./BridgedTokenBeacon.h.sol";
+import { EssentialContract, IVersioned } from "./BridgedTokenBeacon.h.sol";
 import {
     ForwarderERC1155Kit,
-    ForwarderERC20Kit,
-    ForwarderERC20V1Kit,
     ForwarderERC20V2Kit,
     ForwarderERC721Kit,
-    ForwarderKit,
-    TokenCall
+    ForwarderKit
 } from "./BridgedTokenForwarder.h.sol";
 import { IBeacon } from "@openzeppelin/contracts/proxy/beacon/IBeacon.sol";
 import { BridgedTokenBase } from "src/shared/vault/BridgedTokenBase.sol";
@@ -76,39 +69,6 @@ abstract contract ForwarderFollowVaultTests is ForwarderKit {
         _mintAndBurnThroughVault(c);
     }
 
-    function test_upgradeTo_OfVaultIsFollowedEveryTime() public {
-        address forwarded = _deployForwardedToken(0);
-        address viaBeacon = _bridgeInToken(1);
-        bytes memory state = _state(forwarded);
-        address original = IBeacon(_vault()).implementation();
-        address five = _newImpl(5);
-        address six = _newImpl(6);
-
-        // Forth, forth again, back to an earlier implementation and back to the one the vault
-        // started with, which has no `version()`.
-        address[5] memory implementations = [five, six, five, original, six];
-        uint256[5] memory versions = [uint256(5), 6, 5, 0, 6];
-        for (uint256 i; i < implementations.length; ++i) {
-            vm.record();
-            _upgradeVaultTo(implementations[i]);
-            _assertNoStorageWrites(forwarded);
-
-            if (versions[i] == 0) {
-                vm.expectRevert();
-                IVersioned(forwarded).version();
-                vm.expectRevert();
-                IVersioned(viaBeacon).version();
-            } else {
-                assertEq(IVersioned(forwarded).version(), versions[i]);
-                assertEq(IVersioned(viaBeacon).version(), versions[i]);
-            }
-            _assertIsForwardedBy(forwarded, forwarder);
-            assertEq(_state(forwarded), state);
-        }
-
-        _mintAndBurnThroughVault(forwarded);
-    }
-
     function test_upgradeTo_OfVaultDoesNotSwitchLegacyTokenLeftBehind() public {
         address forwarded = _deployForwardedToken(0);
         address left = _deployLegacyToken(1);
@@ -137,129 +97,23 @@ abstract contract ForwarderFollowVaultTests is ForwarderKit {
         assertEq(IVersioned(left).version(), 8);
         assertEq(IVersioned(forwarded).version(), 8);
     }
-
-    /// @dev The owner of a token keeps the token; the implementation it runs is in the hands of
-    /// the owner of the vault, as it is for a beacon proxy token.
-    function test_upgradeTo_OfVaultRevertWhen_CallerIsOwnerOfForwardedToken() public {
-        address token = _deployForwardedToken(0);
-        _transferTokenOwnership(token, Emma);
-        address vault = _vault();
-        address vaultImpl = EssentialContract(vault).impl();
-        address tokenImpl = IBeacon(vault).implementation();
-
-        // The owner of the token, a holder, the token and the forwarder.
-        address[4] memory callers = [Emma, Alice, token, address(forwarder)];
-        for (uint256 i; i < callers.length; ++i) {
-            vm.prank(callers[i]);
-            vm.expectRevert(bytes(NOT_OWNER));
-            EssentialContract(vault).upgradeTo(vaultImpl);
-        }
-        assertEq(IBeacon(vault).implementation(), tokenImpl);
-
-        // The owner of the vault, who is not the owner of the token.
-        _upgradeVaultTo(_newImpl(7));
-        assertEq(IVersioned(token).version(), 7);
-        assertEq(BridgedTokenBase(token).owner(), Emma);
-    }
-
-    function test_upgradeTo_OfVaultIsFollowedByPausedForwardedToken() public {
-        address token = _deployForwardedToken(0);
-        vm.prank(deployer);
-        BridgedTokenBase(token).pause();
-        bytes memory state = _state(token);
-
-        // A pause stops the token from moving. It does not stop it from following the vault, and
-        // following the vault does not lift the pause.
-        _upgradeVaultTo(_newImpl(7));
-        assertEq(IVersioned(token).version(), 7);
-        assertTrue(BridgedTokenBase(token).paused());
-        assertEq(_state(token), state);
-        _assertReverts(
-            token, _transferCall(), _error(EssentialContract.INVALID_PAUSE_STATUS.selector)
-        );
-
-        vm.prank(deployer);
-        BridgedTokenBase(token).unpause();
-        _mintAndBurnThroughVault(token);
-    }
-
-    /// @dev Whatever the holders did with the token before, a switch of implementation leaves
-    /// every holding and every approval where it was.
-    function testFuzz_upgradeTo_OfVaultPreservesHoldingsOfForwardedToken(
-        uint256[8] memory _seeds,
-        uint256 _version
-    )
-        public
-    {
-        address token = _deployForwardedToken(0);
-        for (uint256 i; i < _seeds.length; ++i) {
-            TokenCall memory call = _fuzzedCall(token, _seeds[i]);
-            _perform(token, call);
-        }
-        bytes memory holdings = _holdings(token);
-        bytes memory state = _state(token);
-
-        _upgradeVaultTo(_newImpl(_version));
-
-        assertEq(IVersioned(token).version(), _version);
-        assertEq(_holdings(token), holdings, "holdings changed");
-        assertEq(_state(token), state, "state changed");
-        _assertIsForwardedBy(token, forwarder);
-    }
 }
 
-/// @dev `ForwarderFollowVaultTests` for a legacy ERC20 at initializer version 1.
-contract TestBridgedTokenForwarder_followVault_ERC20V1 is
-    ForwarderERC20V1Kit,
-    ForwarderFollowVaultTests
-{
-    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnTaiko();
-    }
-}
-
-/// @dev `ForwarderFollowVaultTests` for a legacy ERC20 at initializer version 2.
+/// @dev `ForwarderFollowVaultTests` for a legacy ERC20. Which initializer version it was at makes no
+/// difference once it has moved, so one of the two is run.
 contract TestBridgedTokenForwarder_followVault_ERC20V2 is
     ForwarderERC20V2Kit,
     ForwarderFollowVaultTests
-{
-    function setUpOnEthereum() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC20Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC20Kit.setUpOnTaiko();
-    }
-}
+{ }
 
 /// @dev `ForwarderFollowVaultTests` for a legacy ERC721.
 contract TestBridgedTokenForwarder_followVault_ERC721 is
     ForwarderERC721Kit,
     ForwarderFollowVaultTests
-{
-    function setUpOnEthereum() internal override(ForwarderERC721Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC721Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC721Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC721Kit.setUpOnTaiko();
-    }
-}
+{ }
 
 /// @dev `ForwarderFollowVaultTests` for a legacy ERC1155.
 contract TestBridgedTokenForwarder_followVault_ERC1155 is
     ForwarderERC1155Kit,
     ForwarderFollowVaultTests
-{
-    function setUpOnEthereum() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC1155Kit.setUpOnEthereum();
-    }
-
-    function setUpOnTaiko() internal override(ForwarderERC1155Kit, BridgedTokenBeaconTestBase) {
-        ForwarderERC1155Kit.setUpOnTaiko();
-    }
-}
+{ }

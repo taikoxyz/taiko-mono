@@ -2,7 +2,11 @@ import { ethers } from "ethers";
 import { Result } from "./interface";
 const path = require("path");
 const ARTIFACTS_PATH = path.join(__dirname, "../../../out/shared");
-const { computeStorageSlots, getStorageLayout } = require("./utils");
+const {
+    computeStorageSlots,
+    getStorageLayout,
+    predeployAddress,
+} = require("./utils");
 
 export const TOKEN_NAME = "RegularERC20";
 export const TOKEN_SYMBOL = "RGL";
@@ -14,7 +18,7 @@ export async function deployERC20(
     config: any,
     result: Result,
 ): Promise<Result> {
-    const { contractOwner, chainId, seedAccounts } = config;
+    const { seedAccounts } = config;
 
     const alloc: any = {};
     const storageLayouts: any = {};
@@ -25,21 +29,7 @@ export async function deployERC20(
 
     artifact.contractName = "RegularERC20";
 
-    let address: string;
-    if (
-        config.contractAddresses &&
-        ethers.utils.isAddress(config.contractAddresses[artifact.contractName])
-    ) {
-        address = config.contractAddresses[artifact.contractName];
-    } else {
-        address = ethers.utils.getCreate2Address(
-            contractOwner,
-            ethers.utils.keccak256(
-                ethers.utils.toUtf8Bytes(`${chainId}${artifact.contractName}`),
-            ),
-            ethers.utils.keccak256(ethers.utils.toUtf8Bytes(artifact.bytecode)),
-        );
-    }
+    const address = predeployAddress(config, artifact.contractName);
 
     const variables = {
         _name: TOKEN_NAME,

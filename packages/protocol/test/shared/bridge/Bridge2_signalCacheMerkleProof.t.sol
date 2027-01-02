@@ -1,65 +1,23 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import { TestBridge2Base } from "./TestBridge2Base.sol";
-import { RLPWriter } from "@optimism/packages/contracts-bedrock/src/libraries/rlp/RLPWriter.sol";
+import { TestBridge2MerkleProofBase } from "./TestBridge2MerkleProofBase.sol";
+import { Vm } from "forge-std/src/Vm.sol";
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
 import { ICheckpointStore } from "src/shared/signal/ICheckpointStore.sol";
 import { ISignalService } from "src/shared/signal/ISignalService.sol";
 import { SignalService } from "src/shared/signal/SignalService.sol";
 
-/// @dev A recipient that rejects every Ether transfer, so a delivery to it fails.
-contract EtherRejectingRecipient {
-    /// @notice Rejects every Ether transfer.
-    receive() external payable {
-        revert("rejected");
-    }
-}
-
-/// @dev The end-to-end counterpart of `Bridge2_signalCache.t.sol`: the same read-only signal check,
-/// driven through two real bridges and two UNMODIFIED `SignalService` contracts with real merkle
-/// proofs, checkpoints saved through `saveCheckpoint`, and the production received-signal cache.
-/// @dev The proofs are built here rather than captured from a chain. Each one is taken against
-/// the state root of a minimal world state: the remote signal service is its only account, and
-/// the proven signal slot is that account's only storage slot. A trie with a single entry is one
-/// leaf node, so both the account proof and the storage proof are one node long. The slot's value,
-/// and the account's nonce, balance and code hash, are read from the remote signal service as it
-/// really is in the test EVM. `SignalService.t.sol` covers a multi-node proof captured on a chain.
-contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
-    uint256 private constant VALUE = 1 ether;
-
-    /// @dev No proof at all, which a signal service accepts only for a cached signal.
-    bytes private constant EMPTY_PROOF = "";
-
+/// @dev The bridge checks signals read-only: `processMessage` and `recallMessage` call the signal
+/// service's `verifySignalReceived`, never `proveSignalReceived`, so they leave its received-signal
+/// cache unwritten. Both move the message out of NEW in the same call and nothing verifies the
+/// signal again, so the message status is the replay protection, with or without a cache entry.
+/// An empty proof is still accepted for a signal that someone cached beforehand by calling the
+/// signal service's `proveSignalReceived` directly.
+contract TestBridge2_signalCacheMerkleProof is TestBridge2MerkleProofBase {
     /// @dev The slot of `Bridge.messageStatus`, see `Bridge_Layout.sol`.
     uint256 private constant MESSAGE_STATUS_SLOT = 252;
-
-    SignalService private tSignalService;
-    Bridge private taikoBridge;
-    EtherRejectingRecipient private rejectingRecipient;
-
-    /// @dev The remote block the next checkpoint is saved for.
-    uint48 private nextCheckpointBlock = 100;
-
-    /// @dev Deploys the Taiko bridge and points two unmodified signal services at each other.
-    function setUpOnTaiko() internal override {
-        // Both signal services are the unmodified contract. Each attests to the storage of the
-        // other, and takes its checkpoints from this test in place of the inbox or the anchor.
-        tSignalService = deploySignalService(address(this), address(eSignalService), deployer);
-        eSignalService.upgradeTo(
-            address(new SignalService(address(this), address(tSignalService), address(0)))
-        );
-
-        taikoBridge = deployBridge(
-            address(
-                new Bridge(address(resolver), address(tSignalService), address(0), address(0), true)
-            )
-        );
-        vm.deal(address(taikoBridge), 10_000 ether);
-
-        rejectingRecipient = new EtherRejectingRecipient();
-    }
 
     // ---------------------------------------------------------------
     // processMessage
@@ -116,8 +74,8 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
     }
 
     /// @notice The production cache path: David proves the signal to the signal service himself,
-    /// which caches it, and the message is then claimed without a proof. The claim does not write
-    /// the signal service either.
+    /// which caches it, and the message is then claimed without a proof, once. The cached signal
+    /// vouches for no other message. The claim does not write the signal service either.
     function test_processMessage_EmptyProofSucceedsWhenSignalCachedBeforehand() public {
         (IBridge.Message memory sent, bytes32 hash) = _send(Zachary);
         bytes memory proof = _checkpointAndProveMessageSignal(hash);
@@ -130,18 +88,36 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         vm.prank(David);
         tSignalService.proveSignalReceived(ethereumChainId, address(eBridge), hash, proof);
 
+        sent.value = 2 * VALUE;
+        vm.expectRevert(Bridge.B_SIGNAL_NOT_RECEIVED.selector);
+        vm.prank(Carol);
+        taikoBridge.processMessage(sent, EMPTY_PROOF);
+        sent.value = VALUE;
+
         vm.expectCall(
             address(tSignalService),
             abi.encodeWithSelector(ISignalService.proveSignalReceived.selector),
             0
         );
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
+        vm.expectEmit();
+        emit Bridge.MessageProcessed(hash, sent, Bridge.ProcessingStats(0, 0, 0, true));
         vm.record();
         vm.prank(Carol);
-        (IBridge.Status status,) = taikoBridge.processMessage(sent, EMPTY_PROOF);
+        (IBridge.Status status, IBridge.StatusReason reason) =
+            taikoBridge.processMessage(sent, EMPTY_PROOF);
         _assertReadButNotWritten(tSignalService);
 
         assertTrue(status == IBridge.Status.DONE);
+        assertTrue(reason == IBridge.StatusReason.INVOCATION_OK);
         assertEq(Zachary.balance, VALUE);
+
+        // The signal is still cached; the message status is what rejects a second claim.
+        assertTrue(taikoBridge.isMessageReceived(sent, EMPTY_PROOF));
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(Carol);
+        taikoBridge.processMessage(sent, EMPTY_PROOF);
     }
 
     /// @notice The fixture's proofs are not accepted for just anything: one is rejected until the
@@ -174,6 +150,87 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         (IBridge.Status status,) = taikoBridge.processMessage(sent, proof);
         assertTrue(status == IBridge.Status.DONE);
         assertEq(Zachary.balance, VALUE);
+    }
+
+    /// @notice `ProcessingStats.numCacheOps` stays in the event for ABI compatibility and is always
+    /// zero, and no per-cache-operation refund is deducted any more: the relayer is paid for all
+    /// of the gas the bridge measured.
+    function test_processMessage_ReportsZeroCacheOpsAndChargesFeeOnAllMeasuredGas() public {
+        (IBridge.Message memory sent, bytes32 hash) = _send(Zachary, 0.01 ether);
+        bytes memory proof = _checkpointAndProveMessageSignal(hash);
+        vm.chainId(taikoChainId);
+
+        // A tripwire, not a stand-in: the bridge never calls `proveSignalReceived`, so the cache
+        // operations a signal service would report from it can reach neither the stats nor the
+        // fee. The verification the bridge does perform stays the real one.
+        vm.mockCall(
+            address(tSignalService),
+            abi.encodeWithSelector(ISignalService.proveSignalReceived.selector),
+            abi.encode(uint256(3))
+        );
+
+        // Below the 10 gwei per gas the message offers, so the fee is the mean of the message's
+        // price and the base fee for the measured gas, and both terms scale with that gas.
+        vm.fee(4 gwei);
+        uint256 carolBalance = Carol.balance;
+
+        vm.recordLogs();
+        vm.prank(Carol);
+        (IBridge.Status status,) = taikoBridge.processMessage(sent, proof);
+        Bridge.ProcessingStats memory stats = _processingStats(hash);
+
+        assertTrue(status == IBridge.Status.DONE);
+        assertEq(stats.numCacheOps, 0);
+        assertEq(stats.proofSize, proof.length);
+        assertTrue(stats.processedByRelayer);
+        assertGt(stats.gasUsedInFeeCalc, taikoBridge.GAS_OVERHEAD());
+
+        uint256 gasCharged = stats.gasUsedInFeeCalc;
+        uint256 maxFee = gasCharged * sent.fee / sent.gasLimit;
+        uint256 baseFee = gasCharged * block.basefee;
+        uint256 expectedFee = (maxFee + baseFee) / 2;
+        // Guard the branch this test is about: the mean applies and the cap does not.
+        assertLt(baseFee, maxFee);
+        assertLt(expectedFee, sent.fee);
+
+        assertEq(Carol.balance - carolBalance, expectedFee);
+        assertEq(Bob.balance, sent.fee - expectedFee);
+        assertEq(Zachary.balance, VALUE);
+    }
+
+    /// @notice A message parked as RETRIABLE has left NEW as well, with its value still in the
+    /// bridge. It cannot be processed again, and the retry that delivers it does not consult the
+    /// signal service.
+    function test_retryMessage_DeliversRetriableMessageWithoutCachedSignal() public {
+        (IBridge.Message memory sent, bytes32 hash) = _send(address(rejectingRecipient));
+        bytes memory proof = _checkpointAndProveMessageSignal(hash);
+        vm.chainId(taikoChainId);
+
+        vm.prank(Carol);
+        (IBridge.Status status,) = taikoBridge.processMessage(sent, proof);
+        assertTrue(status == IBridge.Status.RETRIABLE);
+        assertEq(address(rejectingRecipient).balance, 0);
+
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(Carol);
+        taikoBridge.processMessage(sent, proof);
+
+        rejectingRecipient.setToFail(false);
+        vm.expectCall(
+            address(tSignalService),
+            abi.encodeWithSelector(ISignalService.verifySignalReceived.selector),
+            0
+        );
+        vm.expectCall(
+            address(tSignalService),
+            abi.encodeWithSelector(ISignalService.proveSignalReceived.selector),
+            0
+        );
+        vm.prank(Carol);
+        taikoBridge.retryMessage(sent, false);
+
+        assertTrue(taikoBridge.messageStatus(hash) == IBridge.Status.DONE);
+        assertEq(address(rejectingRecipient).balance, VALUE);
     }
 
     // ---------------------------------------------------------------
@@ -217,10 +274,15 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
             taikoChainId, address(taikoBridge), failureSignal, EMPTY_PROOF
         );
         assertFalse(eBridge.isMessageFailed(sent, EMPTY_PROOF));
+
+        // A second recall is rejected for the message status, before the signal is checked.
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        eBridge.recallMessage(sent, EMPTY_PROOF);
+        assertEq(Bob.balance, VALUE);
     }
 
     /// @notice The production cache path for a recall: once David has proven the failure signal to
-    /// the signal service, the message is recalled without a proof, again without a write.
+    /// the signal service, the message is recalled without a proof, once and again without a write.
     function test_recallMessage_EmptyProofSucceedsWhenSignalCachedBeforehand() public {
         (IBridge.Message memory sent, bytes32 hash) = _sendAndFailOnTaiko();
         bytes32 failureSignal = eBridge.signalForFailedMessage(hash);
@@ -238,6 +300,8 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
             abi.encodeWithSelector(ISignalService.proveSignalReceived.selector),
             0
         );
+        vm.expectEmit();
+        emit IBridge.MessageStatusChanged(hash, IBridge.Status.RECALLED);
         vm.record();
         vm.prank(Carol);
         eBridge.recallMessage(sent, EMPTY_PROOF);
@@ -245,129 +309,16 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
 
         assertTrue(eBridge.messageStatus(hash) == IBridge.Status.RECALLED);
         assertEq(Bob.balance, VALUE);
+        assertTrue(eBridge.isMessageFailed(sent, EMPTY_PROOF));
+
+        vm.expectRevert(Bridge.B_INVALID_STATUS.selector);
+        vm.prank(Carol);
+        eBridge.recallMessage(sent, EMPTY_PROOF);
     }
 
     // ---------------------------------------------------------------
     // Private Functions
     // ---------------------------------------------------------------
-
-    /// @dev Bob sends 1 ether from Ethereum to `_to` on Taiko, leaving him with no Ether. The
-    /// message carries a gas limit, so a relayer may process it as well, but no fee.
-    function _send(address _to) private returns (IBridge.Message memory sent_, bytes32 hash_) {
-        IBridge.Message memory message = _l1ToL2Message(Bob, VALUE);
-        message.to = _to;
-        message.gasLimit = 1_000_000;
-
-        vm.deal(Bob, VALUE);
-        vm.prank(Bob);
-        (hash_, sent_) = eBridge.sendMessage{ value: VALUE }(message);
-    }
-
-    /// @dev Bob's message fails on Taiko for good: its recipient rejects it and Bob gives up on it,
-    /// which makes the Taiko bridge send the failure signal a recall on Ethereum has to verify.
-    function _sendAndFailOnTaiko() private returns (IBridge.Message memory sent_, bytes32 hash_) {
-        (sent_, hash_) = _send(address(rejectingRecipient));
-        bytes memory proof = _checkpointAndProveMessageSignal(hash_);
-
-        vm.chainId(taikoChainId);
-        vm.prank(Carol);
-        (IBridge.Status status,) = taikoBridge.processMessage(sent_, proof);
-        assertTrue(status == IBridge.Status.RETRIABLE);
-        vm.prank(Bob);
-        taikoBridge.failMessage(sent_);
-        vm.chainId(ethereumChainId);
-    }
-
-    /// @dev The slot in which the Ethereum signal service holds the signal of a message sent by
-    /// the Ethereum bridge.
-    function _messageSignalSlot(bytes32 _hash) private view returns (bytes32) {
-        return eSignalService.getSignalSlot(ethereumChainId, address(eBridge), _hash);
-    }
-
-    /// @dev Checkpoints Ethereum on the Taiko signal service and returns the proof that the
-    /// Ethereum bridge sent the message.
-    function _checkpointAndProveMessageSignal(bytes32 _hash) private returns (bytes memory proof_) {
-        ICheckpointStore.Checkpoint memory checkpoint;
-        (checkpoint, proof_) = _prove(eSignalService, _messageSignalSlot(_hash));
-        tSignalService.saveCheckpoint(checkpoint);
-    }
-
-    /// @dev Checkpoints Taiko on the Ethereum signal service and returns the proof that the Taiko
-    /// bridge sent the failure signal of the message.
-    function _checkpointAndProveFailureSignal(bytes32 _hash) private returns (bytes memory proof_) {
-        bytes32 slot = tSignalService.getSignalSlot(
-            taikoChainId, address(taikoBridge), eBridge.signalForFailedMessage(_hash)
-        );
-        ICheckpointStore.Checkpoint memory checkpoint;
-        (checkpoint, proof_) = _prove(tSignalService, slot);
-        eSignalService.saveCheckpoint(checkpoint);
-    }
-
-    /// @dev Builds the merkle proof that `_remote` holds its current value in `_slot`, and the
-    /// checkpoint to verify it against: the root of a state trie whose only account is `_remote`,
-    /// which in turn has `_slot` as the only entry of its storage trie.
-    function _prove(
-        SignalService _remote,
-        bytes32 _slot
-    )
-        private
-        returns (ICheckpointStore.Checkpoint memory checkpoint_, bytes memory proof_)
-    {
-        address account = address(_remote);
-
-        // Storage trie: keccak256(slot) => rlp(value).
-        (bytes32 storageRoot, bytes memory storageLeaf) = _singleLeafTrie(
-            keccak256(abi.encodePacked(_slot)),
-            RLPWriter.writeUint(uint256(vm.load(account, _slot)))
-        );
-
-        // State trie: keccak256(address) => rlp([nonce, balance, storageRoot, codeHash]).
-        bytes[] memory fields = new bytes[](4);
-        fields[0] = RLPWriter.writeUint(vm.getNonce(account));
-        fields[1] = RLPWriter.writeUint(account.balance);
-        fields[2] = RLPWriter.writeBytes(abi.encodePacked(storageRoot));
-        fields[3] = RLPWriter.writeBytes(abi.encodePacked(account.codehash));
-        (bytes32 stateRoot, bytes memory accountLeaf) =
-            _singleLeafTrie(keccak256(abi.encodePacked(account)), RLPWriter.writeList(fields));
-
-        checkpoint_ = ICheckpointStore.Checkpoint({
-            blockNumber: nextCheckpointBlock++,
-            blockHash: keccak256(abi.encode("block", stateRoot)),
-            stateRoot: stateRoot
-        });
-
-        // `chainId` and `cacheOption` are not read by the signal service and stay zero.
-        ISignalService.HopProof[] memory hops = new ISignalService.HopProof[](1);
-        hops[0].blockId = checkpoint_.blockNumber;
-        hops[0].rootHash = stateRoot;
-        hops[0].accountProof = new bytes[](1);
-        hops[0].accountProof[0] = accountLeaf;
-        hops[0].storageProof = new bytes[](1);
-        hops[0].storageProof[0] = storageLeaf;
-        proof_ = abi.encode(hops);
-    }
-
-    /// @dev A secure trie holding a single entry is one leaf node, which is also its root: the RLP
-    /// list of the entry's hex-prefix encoded path and its value. The path is the whole hashed
-    /// key, 64 nibbles, so its prefix byte is 0x20: a leaf with an even number of nibbles.
-    /// @param _hashedKey The keccak256 hash of the entry's key.
-    /// @param _value The entry's value, RLP encoded.
-    /// @return root_ The root hash of the trie.
-    /// @return leaf_ The trie's only node, which is the whole proof of the entry.
-    function _singleLeafTrie(
-        bytes32 _hashedKey,
-        bytes memory _value
-    )
-        private
-        pure
-        returns (bytes32 root_, bytes memory leaf_)
-    {
-        bytes[] memory node = new bytes[](2);
-        node[0] = RLPWriter.writeBytes(abi.encodePacked(hex"20", _hashedKey));
-        node[1] = RLPWriter.writeBytes(_value);
-        leaf_ = RLPWriter.writeList(node);
-        root_ = keccak256(leaf_);
-    }
 
     /// @dev Asserts that everything recorded since `vm.record()` consulted `_signalService` without
     /// writing a single one of its storage slots.
@@ -375,5 +326,25 @@ contract TestBridge2_signalCacheMerkleProof is TestBridge2Base {
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(_signalService));
         assertGt(reads.length, 0, "signal service was not consulted");
         assertEq(writes.length, 0, "signal service storage was written");
+    }
+
+    /// @dev The stats the Taiko bridge reported for `_hash` in the logs recorded since
+    /// `vm.recordLogs()`.
+    function _processingStats(bytes32 _hash)
+        private
+        returns (Bridge.ProcessingStats memory stats_)
+    {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            if (
+                logs[i].emitter == address(taikoBridge)
+                    && logs[i].topics[0] == Bridge.MessageProcessed.selector
+                    && logs[i].topics[1] == _hash
+            ) {
+                (, stats_) = abi.decode(logs[i].data, (IBridge.Message, Bridge.ProcessingStats));
+                return stats_;
+            }
+        }
+        revert("MessageProcessed not found");
     }
 }

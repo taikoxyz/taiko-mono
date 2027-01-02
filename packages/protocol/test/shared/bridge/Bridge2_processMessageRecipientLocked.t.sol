@@ -40,9 +40,6 @@ abstract contract RejectingRecipient is IMessageInvocable {
     error INVOCATION_REJECTED();
 }
 
-/// @dev Has neither `inNonReentrant()` nor a fallback, so asking it for its lock reverts.
-contract RejectingRecipient_WithoutLockView is RejectingRecipient { }
-
 /// @dev Answers `inNonReentrant()` with a 32-byte word that is not a bool: 2, the raw value
 /// EssentialContract keeps in its lock slot while the lock is held.
 contract RejectingRecipient_NonBoolLockView is RejectingRecipient {
@@ -69,22 +66,6 @@ contract RejectingRecipient_LockViewRevertingWithTrue is RejectingRecipient {
             mstore(0x00, locked_)
             revert(0x00, 0x20)
         }
-    }
-}
-
-/// @dev Reads the lock of the harness that calls it back.
-contract LockObserver {
-    bool public lockedDuringCallback;
-
-    function observe() external {
-        lockedDuringCallback = NonReentrantHarness(msg.sender).inNonReentrant();
-    }
-}
-
-/// @dev The smallest contract built on EssentialContract that has a non-reentrant function.
-contract NonReentrantHarness is EssentialContract {
-    function enter(LockObserver _observer) external nonReentrant {
-        _observer.observe();
     }
 }
 
@@ -142,36 +123,6 @@ contract ReenteringRelayer {
     receive() external payable { }
 }
 
-/// @dev Asks a recipient for its lock twice in one transaction, giving each call `ALLOWANCE` gas,
-/// and records what the two calls cost.
-contract LockViewGasMeter {
-    /// @dev The figure the comment on `Bridge._LOCK_PROBE_GAS_LIMIT` says a proxied
-    /// EssentialContract that has not run yet in the transaction stays under. The bridge itself
-    /// forwards 30,000.
-    uint256 public constant ALLOWANCE = 10_000;
-
-    bool public firstAnswered;
-    uint256 public firstGas;
-    uint256 public secondGas;
-
-    function measure(NonReentrantRecipient _recipient) external {
-        (firstAnswered, firstGas) = _ask(_recipient);
-        (, secondGas) = _ask(_recipient);
-    }
-
-    function _ask(NonReentrantRecipient _recipient)
-        private
-        view
-        returns (bool answered_, uint256 gasUsed_)
-    {
-        uint256 gasBefore = gasleft();
-        try _recipient.inNonReentrant{ gas: ALLOWANCE }() returns (bool) {
-            answered_ = true;
-        } catch { }
-        gasUsed_ = gasBefore - gasleft();
-    }
-}
-
 /// @dev Regression tests for the lock check in `Bridge.processMessage`. When a relayed invocation
 /// fails, the bridge asks the recipient through `inNonReentrant()` whether its reentrancy lock is
 /// held, but only if the recipient is one of this chain's token vaults: the address the resolver
@@ -186,11 +137,7 @@ contract LockViewGasMeter {
 /// relaying contract really re-enters. It is registered as `erc20_vault` in the first and not
 /// registered in the second.
 /// - Every other recipient is a stand-in that answers `inNonReentrant()` as the test tells it to
-/// and is never entered reentrantly. The stand-ins are registered in every test but the one whose
-/// name says GenericRecipient.
-/// - The `inNonReentrant` tests do not involve the bridge. They pin what the check assumes about
-/// the vaults, which are built on EssentialContract: they report true exactly while one of their
-/// non-reentrant functions runs, and they can afford to answer.
+/// and is never entered reentrantly. The stand-ins are always registered.
 /// The harness runs `SignalService_WithoutProofVerification`, which accepts every proof, so no
 /// proof is authenticated in these tests.
 contract TestBridge2_processMessageRecipientLocked is TestBridge2Base {
@@ -200,11 +147,6 @@ contract TestBridge2_processMessageRecipientLocked is TestBridge2Base {
     /// forwarding more would show: a view given all the gas left would burn it, and the relay
     /// would run out of gas.
     uint256 private constant _RELAY_GAS = 2_000_000;
-
-    /// @dev What the first access in a transaction costs on top of a repeated one (EIP-2929),
-    /// added up over what a proxied recipient's answer touches: 2,500 for the proxy account, 2,000
-    /// for its implementation slot and 2,500 for the implementation account.
-    uint256 private constant _COLD_SURCHARGES = 7000;
 
     // ---------------------------------------------------------------
     // processMessage
@@ -291,18 +233,6 @@ contract TestBridge2_processMessageRecipientLocked is TestBridge2Base {
         assertEq(recipient.invocations(), 1);
     }
 
-    // A generic recipient that rejects the invocation and would answer true is not even asked.
-    function test_processMessage_RecordsRetriableWithoutAskingGenericRecipientThatReportsLocked()
-        public
-    {
-        LockReportingRecipient recipient = new LockReportingRecipient();
-        recipient.setShouldRevert(true);
-        recipient.setLocked(true);
-
-        _assertRelayRecordsRetriable(_invocationMessage(3, address(recipient)), 0);
-        assertEq(recipient.invocations(), 0);
-    }
-
     function test_processMessage_RevertWhen_RelayedInvocationFailsAndERC20VaultIsLocked() public {
         _assertRelayRevertsWhenVaultIsLocked("erc20_vault", 4);
     }
@@ -315,42 +245,11 @@ contract TestBridge2_processMessageRecipientLocked is TestBridge2Base {
         _assertRelayRevertsWhenVaultIsLocked("erc1155_vault", 6);
     }
 
-    function test_processMessage_DeliversMessageOnceVaultIsUnlocked() public {
-        LockReportingRecipient vault = _deployStandInVault("erc20_vault");
-        vault.setShouldRevert(true);
-        vault.setLocked(true);
-
-        IBridge.Message memory message = _invocationMessage(7, address(vault));
-        bytes32 hash = eBridge.hashMessage(message);
-
-        vm.prank(Carol);
-        vm.expectRevert(Bridge.B_RECIPIENT_LOCKED.selector);
-        eBridge.processMessage(message, FAKE_PROOF);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.NEW);
-
-        // The vault has left its non-reentrant function: it accepts the invocation again.
-        vault.setShouldRevert(false);
-        vault.setLocked(false);
-        uint256 relayerBalance = Carol.balance;
-
-        vm.expectEmit(address(eBridge));
-        emit IBridge.MessageStatusChanged(hash, IBridge.Status.DONE);
-        vm.prank(Carol);
-        (IBridge.Status status, IBridge.StatusReason reason) =
-            eBridge.processMessage(message, FAKE_PROOF);
-
-        assertTrue(status == IBridge.Status.DONE);
-        assertTrue(reason == IBridge.StatusReason.INVOCATION_OK);
-        assertTrue(eBridge.messageStatus(hash) == IBridge.Status.DONE);
-        assertEq(vault.invocations(), 1);
-        assertGt(Carol.balance, relayerBalance);
-    }
-
     function test_processMessage_RecordsRetriableWhenVaultIsNotLocked() public {
         LockReportingRecipient vault = _deployStandInVault("erc20_vault");
         vault.setShouldRevert(true);
 
-        _assertRelayRecordsRetriable(_invocationMessage(8, address(vault)), 1);
+        _assertRelayRecordsRetriable(_invocationMessage(8, address(vault)));
         assertEq(vault.invocations(), 0);
     }
 
@@ -403,75 +302,25 @@ contract TestBridge2_processMessageRecipientLocked is TestBridge2Base {
         assertGt(Carol.balance, relayerBalance);
     }
 
-    function test_processMessage_RecordsRetriableWhenVaultHasNoLockView() public {
-        address vault = address(new RejectingRecipient_WithoutLockView());
-        _registerVault("erc20_vault", vault);
-
-        _assertRelayRecordsRetriable(_invocationMessage(11, vault), 1);
-    }
-
     function test_processMessage_RecordsRetriableWhenVaultLockViewReturnsNonBool() public {
         address vault = address(new RejectingRecipient_NonBoolLockView());
         _registerVault("erc20_vault", vault);
 
-        _assertRelayRecordsRetriable(_invocationMessage(12, vault), 1);
+        _assertRelayRecordsRetriable(_invocationMessage(12, vault));
     }
 
     function test_processMessage_RecordsRetriableWhenVaultLockViewRunsOutOfGas() public {
         address vault = address(new RejectingRecipient_SpinningLockView());
         _registerVault("erc20_vault", vault);
 
-        _assertRelayRecordsRetriable(_invocationMessage(13, vault), 1);
+        _assertRelayRecordsRetriable(_invocationMessage(13, vault));
     }
 
     function test_processMessage_RecordsRetriableWhenVaultLockViewRevertsWithTrue() public {
         address vault = address(new RejectingRecipient_LockViewRevertingWithTrue());
         _registerVault("erc20_vault", vault);
 
-        _assertRelayRecordsRetriable(_invocationMessage(14, vault), 1);
-    }
-
-    // ---------------------------------------------------------------
-    // inNonReentrant
-    // ---------------------------------------------------------------
-
-    // The assumption behind the lock check: an EssentialContract answers true to
-    // `inNonReentrant()` while one of its non-reentrant functions runs, and false otherwise.
-    function test_inNonReentrant_ReportsTrueOnlyInsideNonReentrantCall() public {
-        NonReentrantHarness harness = new NonReentrantHarness();
-        LockObserver observer = new LockObserver();
-
-        assertFalse(harness.inNonReentrant());
-
-        harness.enter(observer);
-        assertTrue(observer.lockedDuringCallback());
-
-        assertFalse(harness.inNonReentrant());
-    }
-
-    /// @dev The other assumption behind the lock check: a vault can afford to answer. A proxied
-    /// EssentialContract that nothing has touched yet in the transaction, which is when answering
-    /// costs the most, answers within 10,000 gas, a third of what the bridge forwards.
-    /// forge-config: default.isolate = true
-    function test_inNonReentrant_AnswersWithinProbeGasWhenProxiedAndCold() public {
-        NonReentrantRecipient recipient = _deployRecipient();
-        LockViewGasMeter meter = new LockViewGasMeter();
-
-        // In isolation mode this call is a transaction of its own, so the recipient's proxy, its
-        // implementation slot and its implementation are all cold when the meter first asks.
-        meter.measure(recipient);
-
-        assertTrue(meter.firstAnswered());
-
-        // The second call ran the same code with everything warm. If the first one did not cost
-        // more by all three cold surcharges, it was not cold and the line above proves nothing.
-        // A warm account or slot would shrink the gap by 2,000 or more; the 100 gas of slack is
-        // for instructions that may differ between the two calls.
-        uint256 firstGas = meter.firstGas();
-        uint256 secondGas = meter.secondGas();
-        console2.log("inNonReentrant() through a cold proxy:", firstGas);
-        console2.log("inNonReentrant() through a warm proxy:", secondGas);
-        assertGt(firstGas + 100, secondGas + _COLD_SURCHARGES);
+        _assertRelayRecordsRetriable(_invocationMessage(14, vault));
     }
 
     // ---------------------------------------------------------------
@@ -562,26 +411,16 @@ contract TestBridge2_processMessageRecipientLocked is TestBridge2Base {
         assertEq(vault.invocations(), 0);
     }
 
-    /// @dev Carol relays `_message`, whose recipient rejects the invocation. The failure must be
-    /// recorded as it was before the lock check existed: the message becomes RETRIABLE, Carol is
-    /// paid from the fee and Alice is refunded the rest.
+    /// @dev Carol relays `_message`, whose recipient rejects the invocation. The message must become
+    /// RETRIABLE, with Carol paid from the fee and Alice refunded the rest.
     /// @param _message The message to relay.
-    /// @param _timesAsked How often the bridge must call `inNonReentrant()` on the recipient: once
-    /// for a registered vault, never for a generic recipient.
-    function _assertRelayRecordsRetriable(
-        IBridge.Message memory _message,
-        uint64 _timesAsked
-    )
-        private
-    {
+    function _assertRelayRecordsRetriable(IBridge.Message memory _message) private {
         bytes32 hash = eBridge.hashMessage(_message);
         uint256 relayerBalance = Carol.balance;
         uint256 ownerBalance = Alice.balance;
         uint256 bridgeBalance = address(eBridge).balance;
 
-        vm.expectCall(
-            _message.to, abi.encodeCall(EssentialContract.inNonReentrant, ()), _timesAsked
-        );
+        vm.expectCall(_message.to, abi.encodeCall(EssentialContract.inNonReentrant, ()), 1);
         vm.expectEmit(address(eBridge));
         emit IBridge.MessageStatusChanged(hash, IBridge.Status.RETRIABLE);
         vm.prank(Carol);

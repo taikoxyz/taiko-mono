@@ -257,41 +257,15 @@ policy **fails closed**.
 
 ---
 
-## 6. Summary table (for building transactions)
-
-`setEnclaveAttributePolicy(bytes32 _mrEnclave, bytes16 _mask, bytes16 _expected)` — `onlyOwner` on
-`SecureSgxVerifier`. `_mrEnclave` is build-specific (fetch per release, §5); `_mask` / `_expected`
-come from the profile you pick:
-
-| Profile | `_mask` | `_expected` | When to use / why |
-| --- | --- | --- | --- |
-| **A — Strict FLAGS (default)** | `0xffffffffffffffff0000000000000000` | `0x05000000000000000000000000000000` | Standard production prover build. Requires `INIT(0x01) \| MODE64BIT(0x04)`; forces all other FLAGS bits (forbidden floor, CET, KSS, AEX_NOTIFY, reserved) to 0; XFRM unchecked. Matches the repo's tested pin. |
-| **B — Strict FLAGS + KSS** | `0xffffffffffffffff0000000000000000` | `0x85000000000000000000000000000000` | Same as A, but the build enables KSS → also requires `KSS(0x80)`. |
-| **C — Strict FLAGS + CET** | `0xffffffffffffffff0000000000000000` | `0x45000000000000000000000000000000` | Same as A, but the build enables CET → also requires `CET(0x40)`. |
-| **F — Strict FLAGS + AEX-Notify** | `0xffffffffffffffff0000000000000000` | `0x05040000000000000000000000000000` | Same as A, but the build enables AEX-Notify → also requires `AEX_NOTIFY(0x04` in byte 1`)`. Profile A would reject such a quote. |
-| **D — Forbidden-floor only** | `0x32000000000000000000000000000000` | `0x00000000000000000000000000000000` | Permissive bootstrap only. Re-states the floor (DEBUG/PROVISION/EINITTOKEN clear); checks nothing else. Not for production. |
-| **E — Strict FLAGS + exact XFRM** | `0xffffffffffffffffff00000000000000` | `0x05000000000000000700000000000000` | A + pins XFRM low byte to `x87 \| SSE \| AVX (0x07)`. Homogeneous hardware only (brittle across CPUs). |
-
-Optional set-bits combine by OR-ing into `_expected`: `KSS(0x80)` / `CET(0x40)` in byte 0,
-`AEX_NOTIFY(0x04)` in byte 1 (e.g. KSS + AEX-Notify → `0x85040000000000000000000000000000`).
-
-Per-enclave rows to fill in (use Profile A unless the build enables KSS / CET / AEX-Notify):
-
-| `_mrEnclave` | Enclave | `_mask` | `_expected` |
-| --- | --- | --- | --- |
-| `0x<RAIKO_SGXRETH_MRENCLAVE>` | Raiko SGX‑reth prover | `0xffffffffffffffff0000000000000000` | `0x05000000000000000000000000000000` |
-| `0x<SGXGETH_MRENCLAVE>` | SGX‑geth prover | `0xffffffffffffffff0000000000000000` | `0x05000000000000000000000000000000` |
-
-Pin the **same** `MRENCLAVE` on the allowlist too (`setMrEnclave`) — an `MRENCLAVE` with no attribute
-policy **fails closed**.
+## 6. Removing a pin
 
 To retire a build's pin (registration for it then fails closed) use
-`removeEnclaveAttributePolicy(bytes32)`, callable by the owner or the `registrar`.
+`removeEnclaveAttributePolicy(bytes32)`, callable by the owner or the `registrar` (only the owner can set a pin).
 
 > [!NOTE]
-> Removing a pin only blocks **future** registrations; already-registered instances of that
-> `MRENCLAVE` keep verifying until they expire (`INSTANCE_EXPIRY`, 90 days). To revoke them
-> immediately, also call `deleteInstances(uint256[])`. See the verifier's Daybreak audit note.
+> Removing a pin also revokes, at once, every instance already registered under that `MRENCLAVE`:
+> none of them can verify a proof again, even after a new pin is set. Register new instances after
+> you set a new pin.
 
 ---
 
@@ -307,4 +281,3 @@ To retire a build's pin (registration for it then fails closed) use
 - In-repo: [`SecureSgxVerifier.sol`](../../../contracts/layer1/verifiers/SecureSgxVerifier.sol) ·
   [`SgxVerifier.sol`](../../../contracts/layer1/verifiers/SgxVerifier.sol) ·
   [`SgxVerifier.t.sol`](../../../test/layer1/verifiers/SgxVerifier.t.sol) (`STRICT_MASK`/`STRICT_EXPECTED`)
-```

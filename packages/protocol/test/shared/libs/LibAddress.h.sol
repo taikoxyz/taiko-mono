@@ -15,15 +15,6 @@ contract CalldataReceiver {
             result = true;
         }
     }
-
-    // Reverts
-    receive() external payable {
-        revert();
-    }
-
-    fallback() external payable {
-        revert();
-    }
 }
 
 /// @notice The reason we call LibAddress.sendEther this way is - and not directly inside of a
