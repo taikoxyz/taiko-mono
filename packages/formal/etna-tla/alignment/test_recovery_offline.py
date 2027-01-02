@@ -26,7 +26,7 @@ def history(depth=1, timing=1):
             c, h, signing, pair if h > 9 else 3, pair, signing, pair if h == 12 else 3,
             disk, disk - 4, pair, el, info, 0 if 1 <= phase <= 3 else c,
             int(phase == 5), info - 4 if info else 0, (3 if info == 8 else pair) if info else 0,
-            wait, 0))
+            wait, 0, 9 if phase == 5 and timing == 2 else 0))
     return tuple(rows)
 
 
@@ -37,8 +37,10 @@ def wait(away=2, mask=1):
 
 def output(rows, markers="", roles="0 1 2 3"):
     sync = f"ETNA-SYNC {roles.split()[2]} {11 if rows[0].timing else 10} false false\n"
+    short = rows[0].timing == 2
+    handshake = f"ETNA-HANDSHAKE {roles.split()[2]} {8 if short else 9} 9 9 {9 if short else 0}\n"
     return (f"ETNA-WORKSPACE {Path('crates/lander').resolve()}\n{markers}"
-            f"{sync}ETNA-ROSTER {roles}\nETNA {json.dumps([r[:-2] for r in rows])}\n"
+            f"{sync}{handshake}ETNA-ROSTER {roles}\nETNA {json.dumps([r[:-3] for r in rows])}\n"
             "test result: ok. 1 passed; 0 failed; 0 ignored;\n")
 
 
@@ -116,6 +118,29 @@ class OfflineTest(unittest.TestCase):
             offline.observe(Path("."), "bin", {}, (1, 1))
 
     @patch.object(offline, "run_case")
+    def test_handshake_must_match_this_reopen_and_saved_comet_state(self, run):
+        for timing, reply, applied in ((1, 9, 0), (2, 8, 9)):
+            rows = history(1, timing)
+            text = output(rows, wait())
+            sync = "ETNA-SYNC 2 11 false false\n"
+            marker = f"ETNA-HANDSHAKE 2 {reply} 9 9 {applied}\n"
+            for bad in ("", marker * 2, marker.replace(" 2 ", " 1 "),
+                        marker.replace(f" {reply} ", " 7 ", 1),
+                        marker.replace(" 9 9 ", " 8 9 "), marker.replace(" 9 9 ", " 9 8 "),
+                        marker[:-2] + ("0\n" if applied else "9\n"), marker.rstrip() + " 0\n"):
+                run.return_value = text.replace(marker, bad)
+                with self.subTest(timing=timing, marker=bad), self.assertRaises(SystemExit):
+                    offline.observe(Path("."), "bin", {}, (1, timing))
+            run.return_value = text.replace(sync + marker, marker + sync)
+            with self.assertRaises(SystemExit):
+                offline.observe(Path("."), "bin", {}, (1, timing))
+            for field in ("disk", "info"):
+                changed = rows[:4] + (rows[4]._replace(**{field: 7}),) + rows[5:]
+                run.return_value = output(changed, wait())
+                with self.assertRaises(SystemExit):
+                    offline.observe(Path("."), "bin", {}, (1, timing))
+
+    @patch.object(offline, "run_case")
     def test_inputs_cannot_change_while_the_peer_is_away(self, run):
         rows = history()
         for altered in [history(0), rows[:3] + (rows[3]._replace(timing=2),) + rows[4:]]:
@@ -141,7 +166,9 @@ class OfflineTest(unittest.TestCase):
             self.assertEqual((reopened.disk, reopened.anchor, reopened.selected), (9, 5, selected))
             self.assertEqual((reopened.info, reopened.open_anchor, reopened.open_keys), (8, 4, 3))
             self.assertEqual((reopened.target, rows[5].voters, rows[6].prior), (7, selected, selected))
+            self.assertEqual([r.replayed for r in rows], [0, 0, 0, 0, 0, 9, 0])
             controls = set(offline.controls({(depth, 2): rows}))
+            self.assertIn(rows[:5] + (rows[5]._replace(replayed=0),) + rows[6:], controls)
             for keys in (5, 6, 9, 10, 12):
                 changed = rows[:4] + (reopened._replace(open_keys=keys),) + rows[5:]
                 self.assertIn(changed, controls)

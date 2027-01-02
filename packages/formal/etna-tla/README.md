@@ -70,8 +70,9 @@ active, even though the number of running nodes stays the same.
 states through 9 but give it an execution client that stops at 8.
 When only the first update survives, the file at 9 selects A and C
 for 11. The [reopened app](TLA.md#which-state-does-c-report-if-its-el-ends-at-8)
-reports 8 and the A, B pair for 10. Replaying 9 restores the selection
-for 11. The next block confirms that A and C signed.
+reports 8 and the A, B pair for 10. CometBFT has already saved its
+state at 9. Its handshake replays block 9 on the app, restoring the
+selection for 11. Block 12 confirms that A and C signed 11.
 
 **Does retrying a proof let the next block through?**
 In [one small example](TLA.md#what-releases-the-height-limit-after-a-proof-retry),

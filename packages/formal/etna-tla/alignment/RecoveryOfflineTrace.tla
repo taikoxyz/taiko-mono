@@ -4,8 +4,8 @@ EXTENDS RecoveryRosterTrace
 \* The same two L1 writes, optional replacement and H+2 pipeline.
 \* AB signs 10 while C is stopped at 9. Return at checkpoint 6 (0),
 \* at 7 (1), or at 7 with a replacement EL ending at block 8 (2).
-VARIABLES timing, mode, peer, prevotes, history
-offlineVars == <<vars,timing,mode,peer,prevotes,history>>
+VARIABLES timing, mode, peer, prevotes, replayed, history
+offlineVars == <<vars,timing,mode,peer,prevotes,replayed,history>>
 Plan == <<depth,timing>>
 Late == timing # 0
 C == 3
@@ -15,7 +15,7 @@ OfflineInit ==
     /\ Init /\ timing \in 0..2
     /\ Exporting \/ Plan \in {SubSeq(s[1],1,2) : s \in Logs}
     /\ mode = "run" /\ peer = Live(8,4,3,0)
-    /\ prevotes = {} /\ history = <<>>
+    /\ prevotes = {} /\ replayed = 0 /\ history = <<>>
 
 \* The base model stores one observation per block after the two writes.
 \* A stopped validator does not learn a new checkpoint by seeing time pass.
@@ -100,7 +100,8 @@ Record(q,after) ==
                        IF q = 4 THEN Block(peer.reply)[9] ELSE 0,
                        IF q = 4 THEN Block(peer.reply)[14] ELSE 0,
                        IF waiting THEN Keys(prevotes) ELSE 0,
-                       IF waiting THEN Keys(votes) ELSE 0>>
+                       IF waiting THEN Keys(votes) ELSE 0,
+                       IF q = 5 THEN replayed ELSE 0>>
     IN /\ history' = Append(history,r)
        /\ mode' = after /\ UNCHANGED <<vars,peer,prevotes>>
 OfflineNext ==
@@ -120,6 +121,10 @@ OfflineNext ==
          [] mode = "eleven" -> Record(6,"run")
          [] mode = "twelve" -> Record(7,"done")
          [] OTHER -> FALSE
+    \* Comet saved both block and state at 9. Applying a height already
+    \* on disk belongs to the handshake. Higher blocks come from peers.
+    /\ replayed' = IF mode = "sync" /\ peer.el <= peer.disk /\ peer'.cursor > peer.cursor
+                   THEN peer.el ELSE replayed
     /\ Exporting \/ history' = history \/ \E log \in Logs :
          Len(history') <= Len(log) /\ history' = SubSeq(log,1,Len(history'))
 
@@ -138,7 +143,8 @@ OfflineExpected(k) ==
                  IF q \in 1..3 THEN 0 ELSE c,Flag(q = 5),
                  IF q = 4 THEN el-4 ELSE 0,
                  IF q # 4 THEN 0 ELSE IF el = 8 THEN 3 ELSE Survivor,
-                 IF stalled /\ q = 3 THEN <<8,1>>[depth+1] ELSE 0,0>>
+                 IF stalled /\ q = 3 THEN <<8,1>>[depth+1] ELSE 0,0,
+                 IF q = 5 /\ timing = 2 THEN 9 ELSE 0>>
 OfflineOrder ==
     /\ RosterOrder
     /\ prevotes \subseteq Present /\ votes \subseteq prevotes
@@ -148,6 +154,8 @@ OfflineOrder ==
     /\ peer.disk <= tip /\ peer.el <= tip /\ peer.cursor <= peer.disk
     /\ peer.el < peer.disk => timing = 2 /\ peer.el = 8 /\ peer.disk = 9
     /\ peer.cursor < peer.disk => timing = 2 /\ peer.cursor = 8 /\ peer.disk = 9
+    /\ replayed # 0 => timing = 2 /\ replayed = 9 /\ peer.cursor >= replayed
+    /\ peer.disk > 9 /\ timing = 2 => replayed = 9
     /\ peer.el <= peer.cursor+1 /\ (mode = "sync" => peer.cursor <= peer.el)
     /\ peer.stored+4 = peer.disk /\ peer.target <= peer.disk
     /\ peer.disk >= 9 => peer.selected = Survivor

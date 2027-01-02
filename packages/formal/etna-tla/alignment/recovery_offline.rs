@@ -135,7 +135,7 @@ impl Trial {
         g: &mut Generations,
         phase: u64,
         route: u64,
-    ) -> Result<()> {
+    ) -> Result<(u64, B256)> {
         let slot = self.roles.0[2];
         let down = (1..=4).contains(&phase);
         let [
@@ -233,7 +233,7 @@ impl Trial {
             reopened_anchor,
             reopened_selection,
         ]);
-        Ok(())
+        Ok((reply, latest.hash))
     }
 
     async fn follow(mut self, f: &ContractFixture, g: &mut Generations) -> Result<Vec<Record>> {
@@ -263,20 +263,28 @@ impl Trial {
             }
         }
 
-        self.record(f, g, 4, 0).await?;
+        let (reply, before) = self.record(f, g, 4, 0).await?;
         let n = &g.current;
         ensure!(
-            finalized(f).await? == pin &&
+            self.saved.tip().last_height == 9 &&
+                finalized(f).await? == pin &&
                 fs::read(n.signing_state_path(slot))? == signed &&
                 fs::read(&wal)? == prefix,
             "moved finalized pin, WAL or stopped signing state"
         );
+        let log = replay::CometLog::new(n, slot)?;
         let launch = Launch::start(n, slot).await?;
         ensure!(launch.route == 1, "expected direct validator launch");
         let tip = 10 + u64::from(self.timing != 0);
         // Allow C to catch up before asking for H+1 validators.
         ready(f, n, tip).await?;
         wait_for_consensus(n, slot, tip).await?;
+        let [info, store, state, applied] = log.saved(
+            reply,
+            &alloy_primitives::hex::encode_upper(before),
+            &alloy_primitives::hex::encode_upper(self.saved.tip().parent.hash),
+        )?;
+        println!("ETNA-HANDSHAKE {slot} {info} {store} {state} {applied}");
         let engine = n.formal_el(&f.l2, slot).engine()?;
         for h in 9..=tip {
             let copy = n.peers[slot].envelope(h).await?;

@@ -1020,11 +1020,12 @@ Run [the offline comparison](TLA.md#what-if-c-misses-block-10) with
 Repeat with `--revision b37ac70235fff34831ef2c4d5a7269c0fc69fab7`.
 Each direction uses nine fresh networks per revision. For each
 replacement depth, return early, late, or late with a shorter EL.
-These runs give 63 observations. The reverse check rejects 1,512
+These runs give 63 observations. The reverse check rejects 1,575
 omissions or changed fields, 1,935 substitutions of a different
-pair and 12 substitutions of the sole prevoter. Giving each complete
-history the other eight input pairs adds 72 checks. This includes
-swapping the two late runs, whose outputs differ only at reopening.
+pair and 12 substitutions of the sole prevoter. Nine more checks
+toggle the handshake replay while preserving the pre-launch response.
+Giving each complete history the other eight input pairs adds 72 checks.
+These include swapping late runs that differ at reopening and handshake.
 
 The [model](alignment/RecoveryOfflineTrace.tla) reuses the membership
 transitions and tracks C's newest saved state, running app, EL head
@@ -1033,8 +1034,11 @@ stops C's app and CometBFT. If C is needed at 11 and is still away
 when checkpoint 7 finalizes, it checks two readings on each live peer
 before reopening C.
 In the [shorter EL run](TLA.md#which-state-does-c-report-if-its-el-ends-at-8),
-the app resumes at 8 with a file still present for 9. Both late
-returns match checkpoint 7 and confirm the same signers at 11.
+the app resumes at 8 with a file still present for 9. Both Comet
+stores report 9. The [handshake log](alignment/recovery_view_replay.rs)
+must show one application of 9 with the shorter EL and none with
+the original EL. Both late returns match checkpoint 7 and confirm
+the same signers at 11.
 The experiment does not establish a time bound, progress with half
 of the voting power offline, or recovery after loss of signing state.
 
@@ -1203,7 +1207,7 @@ or a different violation fails the check.
 | RecoveryWeightTrace    |      11 | Accept exactly two thirds                    | `WeightOrder`       |
 | RecoveryThresholdTrace |      17 | Activate the new set one block early         | `ThresholdOrder`    |
 | RecoveryRosterTrace    |      17 | Count departed keys                          | `RosterOrder`       |
-| RecoveryOfflineTrace   |      22 | Read the newest file instead of ABCI state   | `OfflineOrder`      |
+| RecoveryOfflineTrace   |      25 | Count normal catch-up as handshake replay    | `OfflineOrder`      |
 | RecoveryStoreTrace     |      44 | Reuse a saved response before the app save   | `StoreOrder`        |
 | PeerHeadTrace          |       7 | Publish the checkpoint before head selection | `HeadOrder`         |
 | PeerPoolTrace          |       8 | Remove only the mined hash                   | `PeerImportOrder`   |
@@ -1231,7 +1235,7 @@ or a different violation fails the check.
 | LiveSwitchTrace        |       8 | Trust the landing before finality            | `HandoffOrder`      |
 | UnzenStartTrace        |       5 | Trust the first attempted slot read          | `SwitchOrder`       |
 
-These 850 changes exercise 66 projections. The 68 baseline runs include
+These 853 changes exercise 66 projections. The 68 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change

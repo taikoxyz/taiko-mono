@@ -4,7 +4,7 @@ from collections import namedtuple
 import json
 import shutil
 
-from check import HERE, tlc
+from check import HERE, run, tlc
 from devnet import run_case
 from publication import parse
 import recovery_joint as joint
@@ -18,7 +18,7 @@ SCENARIO = "RecoveryOffline"
 Sample = namedtuple("Sample", "depth timing step phase head settled receipts checkpoint tip "
                     "signing active queued voters prior disk anchor selected latest info target route "
                     "open_anchor open_keys")
-Row = namedtuple("Row", (*Sample._fields, "prevotes", "precommits"))
+Row = namedtuple("Row", (*Sample._fields, "prevotes", "precommits", "replayed"))
 NATIVE = {(depth, timing): f"{case}_{name}" for depth, name in roster.NATIVE.items()
           for timing, case in enumerate(("early", "late", "short"))}
 EARLY = (0, 1, 2, 4, 5, 6, 7)
@@ -36,14 +36,17 @@ def index(histories):
 
 def controls(logs):
     yield from joint.controls(logs, Row._fields[2:])
-    # A complete trace from the other late return can differ only at
-    # reopening. It must still be rejected under the wrong input pair.
+    # The late returns agree on votes but differ at reopening and handshake.
     for plan in logs:
         for source, rows in logs.items():
             if source != plan:
                 yield tuple(row._replace(depth=plan[0], timing=plan[1]) for row in rows)
     for rows in logs.values():
         for i, row in enumerate(rows):
+            if row.phase == 5:
+                # Preserve Info and all votes, change only the handshake replay.
+                other = row._replace(replayed=0 if row.replayed else 9)
+                yield rows[:i] + (other,) + rows[i+1:]
             for name in ("signing", "active", "queued", "voters", "prior", "selected", "open_keys", "prevotes"):
                 actual = getattr(row, name)
                 if (name == "prevotes" and actual == 0) or (name == "open_keys" and row.phase != 4):
@@ -115,15 +118,27 @@ def observe(client, executable, pins, plan, *, driven=False):
     roles = "3 2 1 0" if driven else "0 1 2 3"
     away = int(roles.split()[2])
     votes = wait_votes(output, away, plan)
-    markers = [s for s in output.splitlines() if s.startswith(("ETNA-WAIT", "ETNA-SYNC", "ETNA-ROSTER"))]
+    markers = [s for s in output.splitlines()
+               if s.startswith(("ETNA-WAIT", "ETNA-SYNC", "ETNA-HANDSHAKE", "ETNA-ROSTER"))]
     tip = 10 if plan[1] == 0 else 11
     catchup = [f"ETNA-SYNC {away} {tip} {initial} false" for initial in ("false", "true")]
-    if (len(markers) != 2 + int(bool(votes[0])) or markers[-2] not in catchup or
+    if (len(markers) != 3 + int(bool(votes[0])) or markers[-3] not in catchup or
             markers[-1] != f"ETNA-ROSTER {roles}"):
         raise SystemExit(f"Unexpected sync or validator assignment at {plan}")
-    print(markers[-2], flush=True)
+    # The pre-launch ABCI call and the subsequent Comet handshake must
+    # describe the same app. In this fixture both Comet stores saved 9.
+    opened = [r for r in logs[0] if r.phase == 4]
+    if len(opened) != 1 or opened[0].info not in (8, 9) or opened[0].disk != 9:
+        raise SystemExit(f"Expected one reopened app at {plan}")
+    info = opened[0].info
+    prefix, _, applied = markers[-2].rpartition(" ")
+    if (prefix != f"ETNA-HANDSHAKE {away} {info} 9 9" or
+            applied != ("9" if info == 8 else "0")):
+        raise SystemExit(f"Handshake disagrees with the reopened app at {plan}")
+    print(*markers[-3:-1], sep="\n", flush=True)
     print(f"{name} {plan}, A/B/C/D = {roles}", flush=True)
-    return tuple(Row(*r, *(votes if r.phase == 3 else (0, 0))) for r in logs[0])
+    return tuple(Row(*r, *(votes if r.phase == 3 else (0, 0)),
+                     int(applied) if r.phase == 5 else 0) for r in logs[0])
 
 
 def main():
@@ -132,6 +147,10 @@ def main():
     start = sources()
     model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
     with joint.network(revision, extend=setup) as args:
+        client, executable, _ = args
+        for case in ("views::replay::handshake_order", "views::replay::saved_handshake_order"):
+            if "1 passed" not in run([executable, "--exact", case], client):
+                raise SystemExit(f"Missing handshake check {case}")
         native = index(observe(*args, plan) for plan in NATIVE)
         driven = index(observe(*args, plan, driven=True) for plan in sorted(model))
     if sources() != start:

@@ -3413,8 +3413,9 @@ A separate status read checks C's validator address. The fixture
 compares the execution envelope of each missed block and all five
 retained app states with an online peer. The
 [model](alignment/RecoveryOfflineTrace.tla) advances C's EL and app
-separately during catch-up. The comparison samples their endpoints.
-It does not observe every intermediate write or model round retries.
+separately during catch-up. The comparison checks the handshake and
+the resulting states. It does not observe every intermediate write
+or model round retries.
 
 [COMM-4.3-20](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L219)
 requires fallback holders to stay online. This exercise deliberately
@@ -3447,7 +3448,31 @@ before serving ABCI. In the model, `peer.disk` stays at 9 while
 `Open` sets `peer.cursor` to 8. The [startup observer](alignment/recovery_roster.rs)
 compares the running app's fallback hash with the L1 list at its own
 anchor and checks the saved files separately. The two reported pairs
-refer to different heights. Replaying 9 restores the selection for 11.
+refer to different heights.
+
+**Which component replays 9?** Look for `ETNA-HANDSHAKE` at phase 5.
+The [observer](alignment/recovery_view_replay.rs) reads complete
+consensus messages from this launch. The first field identifies C's
+physical slot. Read the other four fields as follows.
+
+| EL on return | App height from Comet's Info call | Comet block store | Comet state | Block applied during handshake (`replayed`) |
+| ------------ | --------------------------------: | ----------------: | ----------: | ------------------------------------------: |
+| Original     |                                 9 |                 9 |           9 |                                    0 (none) |
+| Shorter      |                                 8 |                 9 |           9 |                                           9 |
+
+The [handshaker](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L402-L416)
+already has the state at 9. When the app reports 8, Comet
+[applies 9 to the app](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/replay.go#L482-L516).
+The completion message pairs the **initial** Info height with the
+**resulting** app hash. Check both hashes against the retained files.
+In [the interrupted decision](#can-a-precommit-before-it-can-apply-the-block),
+the app also reports 8 but Comet state is still at 8. That path
+replays the last block to advance Comet state too.
+
+In `OfflineNext`, applying the block already on disk records a
+handshake replay. Applying later blocks during catch-up leaves that
+record alone. Only phase 5 exports it. Replaying 9 restores the
+selection for 11.
 After catch-up, C's execution headers from 9 through the tip must match
 the envelopes on an online peer. Block 12 confirms the same votes for
 11 with either EL. This test keeps the original CometBFT home and a
