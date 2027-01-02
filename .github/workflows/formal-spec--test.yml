@@ -21,7 +21,7 @@ on:
       - "go.sum"
       - ".github/workflows/formal-spec--test.yml"
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "packages/formal/derivation/**"
       - "packages/formal/scripts/**"
@@ -37,8 +37,11 @@ on:
       - "go.sum"
       - ".github/workflows/formal-spec--test.yml"
 
+# A run that ready_for_review starts gets its own group, so it does not cancel an active draft run.
+# It does not wait for that run either: two runs in a row can take longer than the 30 minutes that
+# Merge Gatekeeper allows.
 concurrency:
-  group: formal-spec-test-${{ github.ref }}
+  group: formal-spec-test-${{ github.event.action == 'ready_for_review' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
