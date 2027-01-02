@@ -48,10 +48,30 @@ TraceNext ==
        IN /\ post' = ApplyBond(post,h,Miss(h),Deposit(h),Rule,Single,FALSE)
           /\ IF Observed(h) THEN history' = Append(history,Sample(h,post')) /\ Compatible'
              ELSE UNCHANGED history
+\* The uninterrupted run starts with two units at 121. Its three
+\* 10% charges leave 1.8, 1.62 and 1.458 units. The third also frees
+\* the seat. A full store sees the balance before any user top-up.
+LongBalance(h) ==
+    CASE h < 3721 -> 2000000000 [] h < 7321 -> 1800000000
+      [] h < 10921 -> 1620000000 [] OTHER -> 1458000000
+StoredStake(h) ==
+    CASE h < 128 -> InitialStake
+      [] mode = 8 -> IF h < 10921 THEN LongBalance(h) ELSE 0
+      [] mode \in {2,7} -> 1800000000
+      [] mode = 4 -> Unit
+      [] OTHER -> 0
 Accounting ==
     LET h == post.height
         added == (IF h >= 128 THEN Deposit(128) ELSE 0) + (IF h >= 129 THEN Deposit(129) ELSE 0)
     IN /\ post.full = IF h < 128 THEN 121 ELSE (h \div 128) * 128
+       /\ post.seats.total = StoredStake(post.full)
+       /\ post.seats.power = post.seats.total \div Unit
+       /\ mode = 8 =>
+            /\ post.bond.eff = LongBalance(h)
+            /\ post.bond.count = IF h < 10921 THEN h-121 ELSE 0
+            /\ post.bond.held = (h < 10921)
+       /\ (mode \in {3,4,6} /\ h >= 128) =>
+            post.bond.paid = IF mode = 4 THEN 111111112 ELSE 100000001
        \* An input row covers the interval ending at its sample. Compression
        \* must preserve each bit and every top-up inside that interval.
        /\ (h > 121 /\ ~Observed(h)) => (Miss(h) = Miss(h+1) /\ Deposit(h) = 0)

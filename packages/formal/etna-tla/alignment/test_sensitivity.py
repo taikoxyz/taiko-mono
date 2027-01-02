@@ -17,6 +17,13 @@ REPLAY_VARIANTS = [
 
 
 class SensitivityTest(unittest.TestCase):
+    def test_staking_probes_cover_each_projection_of_the_registration_lifecycle(self):
+        for module in ("BondTrace", "SeatRaceTrace", "ForfeitTrace",
+                       "WithdrawalTrace", "RegistrationTrace"):
+            with self.subTest(module=module):
+                self.assertIn(module, SUITES)
+                self.assertIn(module, sensitivity.BASELINES)
+
     def test_progress_probes_change_one_rule_in_each_temporal_module(self):
         modules = {p.stem for p in check.HERE.glob("*Trace.cfg")
                    if any(line.startswith("PROPERT") for line in p.read_text().splitlines())}

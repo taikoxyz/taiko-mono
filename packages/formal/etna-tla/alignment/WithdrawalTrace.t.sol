@@ -8,6 +8,7 @@ import { DelegateController } from "src/layer2/governance/DelegateController.sol
 import { Bridge } from "src/shared/bridge/Bridge.sol";
 import { IBridge } from "src/shared/bridge/IBridge.sol";
 import { Controller } from "src/shared/governance/Controller.sol";
+import { SignalService } from "src/shared/signal/SignalService.sol";
 import { Layer2Test } from "test/layer2/Layer2Test.sol";
 import { EtnaStakingTestBase } from "test/layer2/etna/EtnaStakingTestBase.sol";
 import { TestERC20 } from "test/mocks/TestERC20.sol";
@@ -112,6 +113,14 @@ contract WithdrawalTraceTest is Layer2Test, EtnaStakingTestBase {
         );
         assertEq(staking.owner(), address(controller));
         assertEq(staking.forfeitBps(), cfg.forfeitBps);
+        if (vm.envOr("ETNA_STAKING_PAUSED", false)) {
+            // Start from the owner's pause, without consuming a governance message.
+            vm.prank(address(controller));
+            staking.pause();
+            assertTrue(staking.paused());
+        }
+        assertFalse(bridge.paused());
+        assertFalse(SignalService(address(bridge.signalService())).paused());
         vm.roll(EXIT - 1);
         vm.warp(_time(EXIT - 1));
         assertEq(_register(3, vm.addr(3), MIN_STAKE), 0);
@@ -241,6 +250,8 @@ contract WithdrawalTraceTest is Layer2Test, EtnaStakingTestBase {
         assertEq(token.totalSupply(), 2 * MIN_STAKE);
         assertEq(token.balanceOf(address(staking)), a.effStake + b.effStake);
         assertEq(row[11] + row[12] + row[13] + row[14], 20);
-        console2.log("WITHDRAW", vm.toString(abi.encode(row)));
+        console2.log(
+            staking.paused() ? "WITHDRAW_PAUSED" : "WITHDRAW", vm.toString(abi.encode(row))
+        );
     }
 }

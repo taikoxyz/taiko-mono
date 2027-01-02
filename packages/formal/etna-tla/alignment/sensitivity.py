@@ -6,10 +6,12 @@ from functools import partial
 from pathlib import Path
 
 import anchor_rpc
+import bond
 import charge
 import check
 import cutover
 import delivery
+import forfeit
 import handover_delay
 import host_restart
 import interrupted
@@ -21,6 +23,8 @@ import peer_gap
 import pending
 import persistence
 import promotion
+import registration
+import seat_race
 import proof_pair
 import proof_service
 import proof_success
@@ -179,6 +183,10 @@ BASELINES = {
     "LiveSwitchTrace": (live_switch.Row, partial(live_switch.index, expected=live_switch.DRIVEN)),
     "ChargeTrace": (charge.Row, charge.group),
     "OverlapTrustTrace": (overlap_trust.Row, overlap_trust.group),
+    "BondTrace": (bond.Row, bond.histories),
+    "SeatRaceTrace": (seat_race.Row, seat_race.histories),
+    "ForfeitTrace": (forfeit.Row, partial(forfeit.index, expected=forfeit.SCHEDULES)),
+    "RegistrationTrace": (registration.Row, partial(registration.index, expected=registration.DRIVEN)),
     "WithdrawalTrace": (withdrawal.Row, partial(withdrawal.index, expected=withdrawal.DRIVEN)),
     "DeliveryTrace": (delivery.Row, delivery.group),
     "PeerGapTrace": (peer_gap.Row, event_baseline(peer_gap.index, gap_events)),
@@ -1015,6 +1023,37 @@ SUITES = {
          "Settle(ticket.tip) /\\ UNCHANGED sent\n    /\\ UNCHANGED <<cfg,p,chain"),
         ("resume without catching up", "online' = TRUE /\\ replica' = Applied",
          "online' = TRUE /\\ replica' = replica"),
+    )),
+    "BondTrace": ("Bond", "Accounting", (
+        ("ignore long-run misses", "post,h,Miss(h),Deposit(h),Rule",
+         "post,h,IF mode = 8 THEN FALSE ELSE Miss(h),Deposit(h),Rule"),
+        ("record released stake", "IF bond.held THEN", "IF TRUE THEN"),
+        ("release one block late", "10800 [] mode = 5", "10801 [] mode = 5"),
+        ("charge one block early", "THEN 3600 ELSE 3", "THEN 3599 ELSE 3"),
+        ("drop the user deposit", "Deposit(h),Rule", "0,Rule"),
+        ("discard voting power", r"bond.eff \div Unit", "0"),
+    )),
+    "SeatRaceTrace": ("SeatRace", "Accounting", (
+        ("reverse the two claims", "Claim(r,3+action)", "Claim(r,6-action)"),
+        ("fund a failed claim", "IF empty = {} THEN r ELSE", "IF empty = {} THEN funded ELSE"),
+        ("leave a vacancy in the live set", "!.live[first] = k", "!.live[first] = 0"),
+        ("store seats before charging", "Store(AfterCharge(r.live,bond)", "Store(r.live"),
+    )),
+    "ForfeitTrace": ("Forfeit", "Accounting", (
+        ("repeat the deduction", "IF r.forfeited THEN", "IF FALSE THEN"),
+        ("reject at expiry", "TimeAt(r.height) > deadline", "TimeAt(r.height) >= deadline"),
+        ("overwrite an earlier exit", "IF @ = 0 THEN r.height ELSE @", "r.height"),
+        ("consume the flag on transfer failure", "a = 5 -> [r EXCEPT !.outcome = 6]",
+         "a = 5 -> [r EXCEPT !.outcome = 6, !.forfeited = TRUE]"),
+        ("activate one block early", "!.signing = post.following", "!.signing = post.queued"),
+    )),
+    "RegistrationTrace": ("Registration", "RegistrationOrder", (
+        ("forget a retained registration", "i = 4 -> prefix", "i = 4 -> Base"),
+        ("retain the old forfeiture flag", "i = 4 -> prefix", "i = 4 -> [prefix EXCEPT !.flag = st.flag]"),
+        ("retain the old bond count", "i = 4 -> prefix", "i = 4 -> [prefix EXCEPT !.count = st.count]"),
+        ("retain the old sink balance", "i = 4 -> prefix", "i = 4 -> [prefix EXCEPT !.sink = st.sink]"),
+        ("reject at the first block deadline", "t <= Deadline", "t < Deadline"),
+        ("skip an available id", "s.count+1", "s.count+1+Bit(~old)"),
     )),
     "WithdrawalTrace": ("Forfeit", "WithdrawalOrder", (
         ("consume an out-of-order message", "id = st.last+1", "id >= st.last+1"),

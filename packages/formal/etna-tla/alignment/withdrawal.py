@@ -1,12 +1,11 @@
 """Compare governance delivery and withdrawal at the original exit deadline."""
 
 import argparse
-import json
 import os
 from collections import namedtuple
 from pathlib import Path
 
-from bond import forge_rows
+from bond import forge_rows, staking_histories
 from check import REVISION, ROOT, protocol, run, tlc
 from restart import compare
 
@@ -57,10 +56,11 @@ def environment(model):
 def observe(work, model=None):
     modes = NATIVE if model is None else DRIVEN
     tests = {f"test_withdrawal{i}()": mode for i, mode in enumerate(sorted(modes), 1)}
-    output = run(["forge", "test", "--offline", "-vv", "--json", "--match-contract",
-                  "^WithdrawalTraceTest$"], work, env=environment(model), timeout=300)
-    suite = json.loads(output)["alignment/WithdrawalTrace.t.sol:WithdrawalTraceTest"]
-    return index(forge_rows(suite["test_results"], tests, "WITHDRAW", Row), modes)
+
+    def observations(results, paused):
+        return index(forge_rows(results, tests, "WITHDRAW", Row, paused=paused), modes)
+
+    return staking_histories(work, environment(model), MODULE, observations)
 
 
 def controls(logs):

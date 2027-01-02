@@ -1,7 +1,9 @@
 """Disjoint schedules for the L2 delivery and withdrawal comparison."""
 
+import json
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import withdrawal as runner
@@ -18,6 +20,20 @@ def schedule(mode):
     ][route]
     return tuple(runner.Row(mode, step, slot, action, *([0] * 12))
                  for step, (slot, action) in enumerate([(0, 1), *commands], 1))
+
+
+def output(modes, paused=False, error=None):
+    tests = {}
+    label = "WITHDRAW_PAUSED" if paused else "WITHDRAW"
+    for i, mode in enumerate(sorted(modes), 1):
+        lines = [label + " 0x" + "".join(f"{x:064x}" for x in row) for row in schedule(mode)]
+        if i == 1:
+            if error == "partial":
+                lines.pop(1)
+            elif error == "changed":
+                lines[1] = lines[1][:-1] + "1"
+        tests[f"test_withdrawal{i}()"] = {"status": "Success", "decoded_logs": lines}
+    return json.dumps({"alignment/WithdrawalTrace.t.sol:WithdrawalTraceTest": {"test_results": tests}})
 
 
 class Withdrawal(unittest.TestCase):
@@ -61,3 +77,20 @@ class Withdrawal(unittest.TestCase):
                 for field in row._fields:
                     changed = row._replace(**{field: getattr(row, field) + 1})
                     self.assertIn(rows[:i]+(changed,)+rows[i+1:], controls)
+
+    @patch.dict(os.environ, {"ETNA_WITHDRAW_STEPS": "stale", "ETNA_STAKING_PAUSED": "stale"})
+    def test_same_withdrawal_routes_while_paused(self):
+        for modes in (runner.NATIVE, runner.DRIVEN):
+            logs = {mode: schedule(mode) for mode in modes}
+            model = None if modes == runner.NATIVE else logs
+            with patch("bond.run", side_effect=[output(modes), output(modes, True)]) as run:
+                self.assertEqual(runner.observe(Path("."), model), logs)
+            envs = [call.kwargs["env"] for call in run.call_args_list]
+            self.assertEqual([env["ETNA_STAKING_PAUSED"] for env in envs], ["false", "true"])
+            steps = runner.environment(model).get("ETNA_WITHDRAW_STEPS")
+            self.assertEqual([env.get("ETNA_WITHDRAW_STEPS") for env in envs], [steps, steps])
+            for error in ("absent", "partial", "changed"):
+                pair = [output(modes), output(modes, error != "absent", error)]
+                with self.subTest(modes=modes, error=error), patch("bond.run", side_effect=pair), \
+                        self.assertRaises(SystemExit):
+                    runner.observe(Path("."), model)

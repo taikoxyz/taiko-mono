@@ -45,6 +45,11 @@ contract BondTraceTest is EtnaStakingTestBase {
             cfg.missReleaseLimit = mode == 5 ? 6 : 7;
         }
         staking = _deploy(cfg, VP_UNIT);
+        if (vm.envOr("ETNA_STAKING_PAUSED", false)) {
+            vm.prank(STAKING_OWNER);
+            staking.pause();
+            assertTrue(staking.paused());
+        }
         vm.roll(120);
         uint256 id = _register(1, vm.addr(1), amount);
         _blockStart(0, 0);
@@ -162,6 +167,6 @@ contract BondTraceTest is EtnaStakingTestBase {
             row[11] = members[0].power;
             assertGt(row[11], 0);
         }
-        console2.log(string.concat("BOND ", vm.toString(abi.encode(row))));
+        console2.log(staking.paused() ? "BOND_PAUSED" : "BOND", vm.toString(abi.encode(row)));
     }
 }

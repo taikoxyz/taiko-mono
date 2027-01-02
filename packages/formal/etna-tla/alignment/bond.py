@@ -27,8 +27,9 @@ def histories(traces):
     return logs
 
 
-def forge_rows(results, tests, label, row_type):
+def forge_rows(results, tests, label, row_type, *, paused=False):
     """Decode each named test's fixed-width ABI rows in execution order."""
+    expected = label + "_PAUSED" if paused else label
     if results.keys() != tests.keys():
         raise SystemExit(f"Unexpected {label} tests {results.keys() ^ tests.keys()}")
     traces = []
@@ -40,9 +41,9 @@ def forge_rows(results, tests, label, row_type):
         for line in test["decoded_logs"]:
             if not line.startswith(label):
                 continue
-            match = re.fullmatch(rf"{label} 0x([0-9a-fA-F]{{{len(row_type._fields) * 64}}})", line)
+            match = re.fullmatch(rf"{expected} 0x([0-9a-fA-F]{{{len(row_type._fields) * 64}}})", line)
             if not match:
-                raise SystemExit(f"Malformed {label} observation in mode {mode}")
+                raise SystemExit(f"Expected {expected} observation in mode {mode}")
             data = match[1]
             row = row_type(*(int(data[i:i+64], 16) for i in range(0, len(data), 64)))
             if row.mode != mode:
@@ -52,8 +53,25 @@ def forge_rows(results, tests, label, row_type):
     return traces
 
 
-def observations(results):
-    return histories(forge_rows(results, TESTS, "BOND", Row))
+def staking_histories(work, env, module, observe, *flags):
+    """Run the same inputs twice, checking the proxy's pause state in every row."""
+    command = ["forge", "test", "--offline", "-vv", "--json", *flags,
+               "--match-contract", f"^{module}Test$"]
+
+    def sample(paused):
+        settings = {**env, "ETNA_STAKING_PAUSED": "true" if paused else "false"}
+        output = run(command, work, env=settings, timeout=300)
+        suite = json.loads(output)[f"alignment/{module}.t.sol:{module}Test"]
+        return observe(suite["test_results"], paused)
+
+    regular, paused = sample(False), sample(True)
+    if regular != paused:
+        raise SystemExit(f"{module} histories differ with staking paused")
+    return regular
+
+
+def observations(results, paused=False):
+    return histories(forge_rows(results, TESTS, "BOND", Row, paused=paused))
 
 
 def forge(work, model=None):
@@ -68,10 +86,7 @@ def forge(work, model=None):
             str(x) for key in sorted(model) for row in model[key]
             for x in (row.mode, row.step, row.bit, row.deposit))
     # Forge accounts for all 10,887 block starts in a single test transaction.
-    output = run(["forge", "test", "--offline", "-vv", "--json", "--block-gas-limit",
-                  "250000000", "--match-contract", "^BondTraceTest$"], work, env=env, timeout=300)
-    suite = json.loads(output)["alignment/BondTrace.t.sol:BondTraceTest"]
-    return observations(suite["test_results"])
+    return staking_histories(work, env, "BondTrace", observations, "--block-gas-limit", "250000000")
 
 
 def controls_at(trace, i):

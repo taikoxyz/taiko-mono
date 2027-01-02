@@ -13,13 +13,19 @@ def emit(row):
     return "BOND 0x" + "".join(f"{x:064x}" for x in row)
 
 
-def results():
+def results(paused=False):
     cases = {}
     for mode, *heights in bond.SCHEDULES:
         lines = [emit(bond.Row(mode, h, 1, 0, 5, 1, 1234, 567, h, 121, 2000, 2))
                  for h in heights]
+        if paused:
+            lines = [line.replace("BOND ", "BOND_PAUSED ") for line in lines]
         cases[f"test_bond{mode}()"] = {"status": "Success", "decoded_logs": ["setup", *lines]}
     return cases
+
+
+def output(cases):
+    return json.dumps({"alignment/BondTrace.t.sol:BondTraceTest": {"test_results": cases}})
 
 
 class BondTests(unittest.TestCase):
@@ -60,19 +66,40 @@ class BondTests(unittest.TestCase):
                     rows[-1] = emit(row._replace(**{error: 2}))
                 bond.observations(cases)
 
-    @patch.dict(os.environ, {"ETNA_BOND_STEPS": "stale"})
+    @patch.dict(os.environ, {"ETNA_BOND_STEPS": "stale", "ETNA_STAKING_PAUSED": "stale"})
     def test_only_actions_cross_into_forge_and_native_is_independent(self):
         cases = results()
         logs = bond.observations(cases)
-        output = json.dumps({"alignment/BondTrace.t.sol:BondTraceTest": {"test_results": cases}})
-        with patch.object(bond, "run", return_value=output) as run:
+        pair = [output(cases), output(results(True))]
+        with patch.object(bond, "run", side_effect=pair * 2) as run:
             self.assertEqual(bond.forge(Path("."), logs), logs)
-            steps = run.call_args.kwargs["env"]["ETNA_BOND_STEPS"]
+            self.assertEqual(bond.forge(Path(".")), logs)
+            envs = [call.kwargs["env"] for call in run.call_args_list]
+            self.assertEqual([env["ETNA_STAKING_PAUSED"] for env in envs], ["false", "true"] * 2)
+            steps = envs[0]["ETNA_BOND_STEPS"]
+            self.assertEqual(envs[1]["ETNA_BOND_STEPS"], steps)
             self.assertEqual([int(x) for x in steps.split(",")],
                              [v for mode, *heights in sorted(bond.SCHEDULES) for h in heights
                               for v in (mode, h, 1, 0)])
-            self.assertEqual(bond.forge(Path(".")), logs)
-            self.assertNotIn("ETNA_BOND_STEPS", run.call_args.kwargs["env"])
+            for env in envs[2:]:
+                self.assertNotIn("ETNA_BOND_STEPS", env)
+
+    def test_require_the_same_complete_bond_history_while_paused(self):
+        baseline = output(results())
+        for error in ("absent", "partial", "mixed", "changed", "reversed"):
+            paused = results(error != "absent")
+            lines = paused["test_bond8()"]["decoded_logs"]
+            if error == "partial":
+                lines.pop(3)
+            elif error == "mixed":
+                lines.append(lines[3].replace("BOND_PAUSED ", "BOND "))
+            elif error == "changed":
+                lines[3] = lines[3][:-1] + "3"
+            pair = [baseline, output(paused)]
+            with self.subTest(error=error), patch.object(
+                    bond, "run", side_effect=pair[::-1] if error == "reversed" else pair
+            ), self.assertRaises(SystemExit):
+                bond.forge(Path("."))
 
     def test_controls_change_each_field_or_length(self):
         logs = bond.observations(results())
