@@ -46,6 +46,7 @@ import recovery_store
 import recovery_engine
 import recovery_views
 import recovery_branch
+import recovery_threshold
 import recovery_weight
 import recovery_return
 import recovery_catchup
@@ -151,6 +152,7 @@ def reference_baseline(histories):
 BASELINES = {
     "RecoveryViewsTrace": (recovery_views.Row, recovery_views.index),
     "RecoveryBranchTrace": (recovery_branch.Row, recovery_branch.index),
+    "RecoveryThresholdTrace": (recovery_threshold.Row, recovery_threshold.index),
     "RecoveryWeightTrace": (recovery_weight.Row, recovery_weight.index),
     "RecoveryReturnTrace": (recovery_return.Row, recovery_return.index),
     "RecoveryCatchupTrace": (recovery_catchup.Row, recovery_catchup.grid),
@@ -219,6 +221,25 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryThresholdTrace": ("RecoveryThreshold", "ThresholdOrder", (
+        ("use the pending threshold", "IF Final >= 3 THEN Pending", "IF head >= 3 THEN Pending"),
+        ("keep the replaced update", "IF first = 1 THEN mode", "IF first # 0 THEN mode"),
+        ("force fallback at equality", "BelowMinimum == Settled = 2", r"BelowMinimum == Settled \in {0,2}"),
+        ("ignore the ordinary increase", "BelowMinimum == Settled = 2", "BelowMinimum == FALSE"),
+        ("report a forced switch as low stake", "IF Settled = 3 THEN 2", "IF Settled = 3 THEN 1"),
+        ("ignore a lower minimum", "anchor' = Settled", "anchor' = (IF Settled = 1 THEN 0 ELSE Settled)"),
+        ("skip the sibling", 'replace = 1 -> "swap"', 'FALSE -> "swap"'),
+        ("never select fallback", "queued' = Flag(Reason # 0)", "queued' = 0"),
+        ("activate one block early", "active' = queued", "active' = Flag(Reason # 0)"),
+        ("keep the previous signers", "signing' = active", "signing' = signing"),
+        ("count B after stopping", "Flag(ReadyA) + Flag(online)", "Flag(ReadyA) + 1"),
+        ("use the proposal's queued power", "IF active = 1 THEN 2", "IF queued = 1 THEN 2"),
+        ("carry candidate power into fallback", "IF active = 1 THEN 2", "IF active = 1 THEN 5"),
+        ("vote before polling", "view + 4 > tip", "view + 4 >= tip"),
+        ("apply beyond the local pin", "app < view+4", "TRUE"),
+        ("omit the local block", "tip,app,stored,anchor,", "tip,app,app,anchor,"),
+        ("omit A's vote", "12 + Flag(ReadyA)", "12"),
+    )),
     "RecoveryWeightTrace": ("RecoveryWeight", "WeightOrder", (
         ("accept exactly two thirds", "3 * Sum(v) > 2", "3 * Sum(v) >= 2"),
         ("count keys instead of power", "3 * Sum(v) > 2 * Sum(Peers)",
@@ -1280,6 +1301,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryThresholdTrace": "WF_vars(Next)",
     "RecoveryWeightTrace": "WF_vars(Next)",
     "RecoveryViewsTrace": "WF_vars(Next)",
     "RecoveryBranchTrace": "WF_branchVars(BranchNext)",
@@ -1321,6 +1343,13 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryThresholdTrace":
+        yield "never replace X", "Final < 3", "FALSE"
+        yield "stop landing", "-> Land", "-> FALSE"
+        yield "leave A at checkpoint six", "delayed' = FALSE", "FALSE"
+        yield "stop before the first new vote", r"Decide \/ Poll", r"(Decide /\ tip < 10) \/ Poll"
+        yield "withhold the block", r"\/ Store \/", r"\/ FALSE \/"
+        yield "freeze A's application", r"\/ Apply \/", r"\/ FALSE \/"
     if module == "RecoveryWeightTrace":
         yield "withhold B's update", "released' = TRUE", "FALSE"
         yield "stop deciding", r'Decide \/ Observe', r'FALSE \/ Observe'

@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) struct Ballots {
     pub wait: Option<[[u64; 4]; 2]>,
+    pub fallback_from: Option<u64>,
     decisions: BTreeMap<u64, Decision>,
     candidate: Option<Vec<(abci::key::ConsensusKey, u64)>>,
 }
@@ -18,11 +19,16 @@ struct Decision {
 
 impl Ballots {
     pub fn new(candidate: Option<Vec<(abci::key::ConsensusKey, u64)>>) -> Self {
-        Self { wait: None, decisions: BTreeMap::new(), candidate }
+        Self { wait: None, fallback_from: None, decisions: BTreeMap::new(), candidate }
     }
 
-    fn signing(&self, f: &ContractFixture) -> Vec<(abci::key::ConsensusKey, u64)> {
-        self.candidate.clone().unwrap_or_else(|| f.fallback_keys.validator_set())
+    fn signing(&self, f: &ContractFixture, h: u64) -> Vec<(abci::key::ConsensusKey, u64)> {
+        if let Some(keys) = &self.candidate &&
+            self.fallback_from.is_none_or(|first| h < first)
+        {
+            return keys.clone();
+        }
+        f.fallback_keys.validator_set()
     }
 
     pub async fn record(
@@ -51,7 +57,7 @@ impl Ballots {
         let keys = n.cmt.signing_set(h).await?;
         ensure!(
             keys.len() == 4 &&
-                keys == self.signing(f) &&
+                keys == self.signing(f, h) &&
                 (self.candidate.is_some() || keys.iter().all(|k| k.1 == 1)),
             "G1 signing power"
         );
@@ -89,7 +95,7 @@ impl Ballots {
         a: usize,
         h: u64,
     ) -> Result<u64> {
-        let expected = self.signing(f);
+        let expected = self.signing(f, h);
         let decision = self.decisions.get_mut(&h).context("no earlier decision")?;
         if decision.carried.is_none() {
             let (id, votes) = bootstrap::confirmed_as(f, n, 0, h, &expected).await?;

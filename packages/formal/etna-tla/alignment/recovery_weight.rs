@@ -13,20 +13,16 @@ struct Trial {
 
 // Read the app file and the matching canonical EL state. When Comet
 // already stored a decision the app can still be waiting at its limit.
-async fn local(
+pub(super) async fn local(
     f: &ContractFixture,
     n: &ContractConsensus,
     i: usize,
     view: &View,
     pin: Pin,
     tip: u64,
-    members: &Set,
+    checkpoint_signers: &Set,
 ) -> Result<[u64; 3]> {
-    let c = if tip == 10 {
-        checkpoint_as(f, n, pin, members).await?
-    } else {
-        checkpoint(f, n, pin).await?
-    };
+    let c = checkpoint_as(f, n, pin, checkpoint_signers).await?;
     wait_until("local Comet block", LIMIT, POLL, || async {
         n.check_apps()?;
         Ok((stored(n, i).await? == tip).then_some(()))
@@ -86,9 +82,11 @@ impl Trial {
         let unit = weight(a)?;
         ensure!(unit == weight(b)? && unit > 0, "two light readers");
         let [(va, pa), (vb, pb)] = readers;
+        let fallback = f.fallback_keys.validator_set();
+        let signers = if tip == 10 { &roster } else { &fallback };
         let (la, lb) = tokio::try_join!(
-            local(f, n, a, va, pa, tip, &roster),
-            local(f, n, b, vb, pb, tip, &roster)
+            local(f, n, a, va, pa, tip, signers),
+            local(f, n, b, vb, pb, tip, signers)
         )?;
         for i in [0, 3] {
             target(n, i, slot.pin, c).await?;
@@ -200,13 +198,35 @@ impl Trial {
     }
 }
 
-async fn exercise(heavy: u64, replace: u64, a: usize) -> Result<()> {
-    ensure!(replace <= 1 && matches!(a, 1 | 2), "weighted inputs");
+pub(super) async fn run_candidate<T>(
+    heavy: u64,
+    test: impl AsyncFnOnce(&ContractFixture, &mut ContractConsensus, Set) -> Result<T>,
+) -> Result<T> {
     println!("\nETNA-WORKSPACE {}", env!("CARGO_MANIFEST_DIR"));
     let f = ContractFixture::deploy_config(4, 4).await?;
     let result: Result<_> = async {
         set_interval_mining(&f.anvil.provider, 1).await?;
         let (mut g, members) = weight_setup::recover(&f, heavy).await?;
+        let report = test(&f, &mut g.current, members).await;
+        let current = g.current.stop().await;
+        let old = g.old.stop().await;
+        let report = report?;
+        current?;
+        old?;
+        Ok(report)
+    }
+    .await;
+    let el = f.l2.stop().await;
+    let l1 = f.anvil.stop().await;
+    let result = result?;
+    el?;
+    l1?;
+    Ok(result)
+}
+
+async fn exercise(heavy: u64, replace: u64, a: usize) -> Result<()> {
+    ensure!(replace <= 1 && matches!(a, 1 | 2), "weighted inputs");
+    let (rows, evidence) = run_candidate(heavy, async |f, n, members| {
         let mut trial = Trial {
             a,
             heavy,
@@ -215,20 +235,10 @@ async fn exercise(heavy: u64, replace: u64, a: usize) -> Result<()> {
             members,
             rows: Vec::new(),
         };
-        let report = trial.follow(&f, &mut g.current).await;
-        let current = g.current.stop().await;
-        let old = g.old.stop().await;
-        let evidence = report?;
-        current?;
-        old?;
+        let evidence = trial.follow(f, n).await?;
         Ok((trial.rows, evidence))
-    }
-    .await;
-    let el = f.l2.stop().await;
-    let l1 = f.anvil.stop().await;
-    let (rows, evidence) = result?;
-    el?;
-    l1?;
+    })
+    .await?;
     println!("ETNA-ROLES {a} {}", 3 - a);
     println!("ETNA-BALLOTS {evidence}");
     println!("ETNA {}", serde_json::to_string(&rows)?);

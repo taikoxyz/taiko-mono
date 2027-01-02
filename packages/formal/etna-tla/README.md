@@ -42,6 +42,13 @@ seven they can decide while both A and B still see checkpoint 4.
 All four peers are honest. A delay in reading L1 can leave too little
 power to make progress.
 
+**When does an L1 change affect a vote?**
+[Follow a threshold change from L1 to block 11](TLA.md#which-block-first-votes-with-the-new-powers).
+Block 9 first reads the change. Block 10 still uses the candidate.
+If the new minimum exceeds the total, C and D have only half the power
+at 11. If an empty sibling replaces the update before finality, the
+same two validators keep five of seven units and can decide 11 alone.
+
 **Does retrying a proof let the next block through?**
 In [one small example](TLA.md#what-releases-the-height-limit-after-a-proof-retry),
 the prover is busy, then a transaction reverts. The lander resends the

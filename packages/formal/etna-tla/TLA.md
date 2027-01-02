@@ -3213,6 +3213,63 @@ The weights stay fixed during the L1 replacement. These cases model
 delayed reads by honest validators. They assume no faulty voting power
 and make no claim about the time to reach a decision.
 
+#### Which block first votes with the new powers?
+
+Keep the [four registrations](#can-the-same-two-validators-decide-without-b)
+with powers 1, 1, 2 and 3. At block 8 the last checkpoint is 4.
+The Inbox minimum equals the total stake S. Change the minimum in
+an L1 block X. Either keep X or replace it with an empty sibling Y
+while X is still two blocks ahead of the finalized tip.
+
+```sh
+python3 alignment/recovery_threshold.py "$TLA2TOOLS_JAR" --traces
+```
+
+At first only the latest Inbox reads the new value. On Y the receipt
+disappears and both Inbox reads return S. After the landing of 5 is
+final, the unsettled limit forces block 9 to move its anchor. This is
+the first L2 block that can read X or Y. The [Inbox setter](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L363-L367)
+does not update CometBFT directly. Follow the [app's selection](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L206-L253)
+and [validator updates](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/finalize.rs#L78-L94).
+The signing power changes at 11 under [COMM-4.3-19](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L210-L218).
+
+| Minimum in X          | L1 choice | Decision at 9 for block 11    | C and D at 11 | With A still at checkpoint 6 |
+| --------------------- | --------- | ----------------------------- | ------------: | ---------------------------- |
+| S minus one base unit | Keep X    | Candidate                     |           5/7 | Decide 11                    |
+| S plus one base unit  | Keep X    | Fallback, stake below minimum |           2/4 | Wait at 10                   |
+| Maximum uint256       | Keep X    | Forced fallback               |           2/4 | Wait at 10                   |
+| Any of the three      | Replace X | Candidate at equality         |           5/7 | Decide 11                    |
+
+Stop B after block 10. Let C and D see checkpoint 7 while A still sees 6. When fallback applies, the signed logs must show A prevoting nil
+and C and D prevoting the same block in a common round before A moves.
+Once A reads 7, A, C and D decide 11. With the candidate, A can store
+11 while its app and execution client are still at 10. Both paths
+continue to 12 to check the commit included by the successor.
+
+**Which evidence distinguishes the two fallback paths?** The
+[L1 observer](alignment/recovery_threshold_l1.rs) checks the receipt,
+block identities and minimum at both canonical pins. It reads the
+stored reason as well as the minimum in the anchor. For an ordinary
+increase the app records S. For the maximum it records no total.
+The [network observer](alignment/recovery_threshold.rs) compares CometBFT
+at the tip and its successor with the app states that selected them.
+The current app supplies the set two heights ahead. These keys are
+the same in both sets, so compare their individual powers. CometBFT
+sorts the validators by power and then by address. The [WAL reader](alignment/testdata/view_votes.go)
+requires a stable index within each height. The [observer](alignment/recovery_view_votes.rs)
+matches it to that height's validator list, including votes written
+after the end marker. A key can change index between blocks 10 and 11.
+
+In [RecoveryThresholdTrace](alignment/RecoveryThresholdTrace.tla),
+`Decide` shifts the two scheduled sets forward. A's poll, block storage
+and application can interleave with a decision. `ThresholdOrder` checks
+each observation against the input schedule. `ThresholdProgress`
+assumes that the scheduled steps, including A's release, eventually
+run. The [driver](alignment/recovery_threshold.py) sends only the
+minimum choice and the replacement bit. Native runs use separate
+networks and swap A and B. The model compares observations at the
+boundaries of a wait. Signed round and commit checks run separately.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the

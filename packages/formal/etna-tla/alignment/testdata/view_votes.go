@@ -51,6 +51,7 @@ func readViewVotes(args []string) (*viewHistory, error) {
 	decoder := consensus.NewWALDecoder(wal)
 	previous, end := int64(-1), int64(-1)
 	seen := make(map[[3]int64]*cmtproto.Vote)
+	indices := make(map[int64]int32)
 	rows := []viewVote{}
 	for {
 		entry, err := decoder.Decode()
@@ -92,9 +93,14 @@ func readViewVotes(args []string) (*viewHistory, error) {
 		if err != nil || vote.ValidateBasic() != nil || vote.Verify(args[1], pub) != nil {
 			return nil, fmt.Errorf("invalid local vote at %d", v.Height)
 		}
-		if v.ValidatorIndex >= 4 || len(rows) > 0 && rows[0].Index != v.ValidatorIndex {
-			return nil, errors.New("inconsistent local validator index")
+		// CometBFT sorts validators by power and then address. The same
+		// key can move between heights. Rust also checks each index against
+		// the RPC validator list for the height of the vote.
+		priorIndex, known := indices[v.Height]
+		if v.ValidatorIndex < 0 || v.ValidatorIndex >= 4 || (known && priorIndex != v.ValidatorIndex) {
+			return nil, fmt.Errorf("inconsistent local validator index at %d", v.Height)
 		}
+		indices[v.Height] = v.ValidatorIndex
 		slot := [3]int64{v.Height, int64(v.Round), int64(v.Type)}
 		if prior := seen[slot]; prior != nil {
 			if !reflect.DeepEqual(prior, v) {

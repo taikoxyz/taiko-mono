@@ -60,6 +60,7 @@ PROGRESS = {
     "RecoveryViewsTrace": "ViewsProgress",
     "RecoveryBranchTrace": "BranchProgress",
     "RecoveryWeightTrace": "WeightProgress",
+    "RecoveryThresholdTrace": "ThresholdProgress",
     "RecoveryLagTrace": "LagProgress",
     "LanderReorgTrace": "LanderProgress",
     "ProofSuccessTrace": "SuccessProgress",

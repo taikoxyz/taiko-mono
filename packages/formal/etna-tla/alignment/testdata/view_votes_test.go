@@ -121,7 +121,7 @@ func TestViewVotes(t *testing.T) {
 	reject()
 	next.ValidatorIndex++
 	vote("", next)
-	reject()
+	reject() // A new round at the same height must keep the index.
 	other = v
 	other.BlockID = block.BlockID
 	vote("", sign(other))
@@ -161,12 +161,22 @@ func TestViewVotes(t *testing.T) {
 	run(`{"end":9,"votes":[` + nine + `]}`)
 	end(10)
 	vote("", sign(other)) // A queued self-vote can reach the WAL after end 10.
-	for h := int64(11); h <= 12; h++ {
-		other.Height = h
-		vote("", sign(other))
-		end(h)
-	}
+	// A change in voting power can reorder the same keys at 11.
+	moved := other
+	moved.Height = 11
+	moved.ValidatorIndex = 0
+	vote("", sign(moved))
+	n = buf.Len()
+	late := other
+	late.Round++
+	late.ValidatorIndex = moved.ValidatorIndex
+	vote("", sign(late))
+	reject() // A late vote still uses the index at 10.
+	end(11)
+	moved.Height = 12
+	vote("", sign(moved))
+	end(12)
 	run(`{"end":12,"votes":[` + nine + `,` +
 		`{"height":10,"round":3,"kind":"prevote","block":` + nilID + `,"index":2,"after":10},` +
-		`{"height":11,"round":3,"kind":"prevote","block":` + nilID + `,"index":2,"after":10}]}`)
+		`{"height":11,"round":3,"kind":"prevote","block":` + nilID + `,"index":0,"after":10}]}`)
 }
