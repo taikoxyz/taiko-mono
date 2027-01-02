@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.4](https://github.com/taikoxyz/taiko-mono/compare/fork-diff-v0.7.3...fork-diff-v0.7.4) (2027-01-02)
+
+
+### Chores
+
+* **repo:** remove unused Go, npm and Rust dependencies ([#22614](https://github.com/taikoxyz/taiko-mono/issues/22614)) ([86b4da4](https://github.com/taikoxyz/taiko-mono/commit/86b4da4cf9223bf231c7716ce6948a3d29b202db))
+
+
+### Workflow
+
+* **repo:** deploy the bridge UI and fork-diff to production with Vercel OIDC ([#22592](https://github.com/taikoxyz/taiko-mono/issues/22592)) ([ff9b532](https://github.com/taikoxyz/taiko-mono/commit/ff9b53268964d346439501935370ede99c9be081))
+
 ## [0.7.3](https://github.com/taikoxyz/taiko-mono/compare/fork-diff-v0.7.2...fork-diff-v0.7.3) (2026-09-24)
 
 
