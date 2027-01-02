@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.22.2](https://github.com/taikoxyz/taiko-mono/compare/bridge-ui-v2.22.1...bridge-ui-v2.22.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **bridge-ui:** show terminal message status regardless of processability ([#22653](https://github.com/taikoxyz/taiko-mono/issues/22653)) ([7e69709](https://github.com/taikoxyz/taiko-mono/commit/7e697095a3ceae1386b6a7ff859aa9135773ee3a))
+
+
+### Chores
+
+* **deps:** update npm packages and adapt bridge-ui to viem 2.58 ([#22649](https://github.com/taikoxyz/taiko-mono/issues/22649)) ([8d82534](https://github.com/taikoxyz/taiko-mono/commit/8d82534074536f62dbdc6590378ae59d75ed2b9a))
+* **repo:** remove unused Go, npm and Rust dependencies ([#22614](https://github.com/taikoxyz/taiko-mono/issues/22614)) ([86b4da4](https://github.com/taikoxyz/taiko-mono/commit/86b4da4cf9223bf231c7716ce6948a3d29b202db))
+
 ## [2.22.1](https://github.com/taikoxyz/taiko-mono/compare/bridge-ui-v2.22.0...bridge-ui-v2.22.1) (2026-12-28)
 
 
