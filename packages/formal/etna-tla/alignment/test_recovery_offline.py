@@ -1,0 +1,170 @@
+"""An incoming validator can miss a decision made by the old pair."""
+
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import recovery_offline as offline
+
+
+def history(depth=1, timing=1):
+    late = int(timing != 0)
+    pair = (12, 5, 3)[depth]
+    phases = [0, 1, 2, 3, 4, 5, 7] if late else [0, 1, 2, 4, 5, 6, 7]
+    rows = []
+    for step, phase in enumerate(phases):
+        c = [5, 5, 6, 7, 6 + late, 6 + late, 7, 8][phase]
+        h = c + 4 - int(phase in (3, 4) and late and depth != 2)
+        disk = 9 if phase < 5 else h
+        signing = pair if h >= 11 else 3
+        wait = (8, 1, 0)[depth] if phase == 3 else 0
+        el = disk - int(timing == 2 and phase == 4)
+        info = el if phase == 4 else 0
+        rows.append(offline.Row(
+            depth, timing, step, phase, 4 * c - 12, 4 * c - 14, (3, 1, 0)[depth],
+            c, h, signing, pair if h > 9 else 3, pair, signing, pair if h == 12 else 3,
+            disk, disk - 4, pair, el, info, 0 if 1 <= phase <= 3 else c,
+            int(phase == 5), info - 4 if info else 0, (3 if info == 8 else pair) if info else 0,
+            wait, 0))
+    return tuple(rows)
+
+
+def wait(away=2, mask=1):
+    sample = [[slot, 11, 0, mask, 0] for slot in range(4) if slot != away]
+    return f"ETNA-WAIT {json.dumps([sample, sample])}\n"
+
+
+def output(rows, markers="", roles="0 1 2 3"):
+    sync = f"ETNA-SYNC {roles.split()[2]} {11 if rows[0].timing else 10} false false\n"
+    return (f"ETNA-WORKSPACE {Path('crates/lander').resolve()}\n{markers}"
+            f"{sync}ETNA-ROSTER {roles}\nETNA {json.dumps([r[:-2] for r in rows])}\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored;\n")
+
+
+class OfflineTest(unittest.TestCase):
+    def test_each_schedule_and_both_sides_of_the_reopen_are_mandatory(self):
+        grid = [history(d, t) for d in range(3) for t in range(3)]
+        self.assertEqual(len(offline.index(grid)), 9)
+        for i, rows in enumerate(grid):
+            rest = grid[:i] + grid[i + 1:]
+            for bad in [rest, grid + [rows], rest + [rows[::-1]]]:
+                with self.assertRaises(SystemExit):
+                    offline.index(bad)
+            for k, row in enumerate(rows):
+                shorter = rows[:k] + rows[k + 1:]
+                numbered = tuple(r._replace(step=j) for j, r in enumerate(shorter))
+                for new in (numbered, rows[:k] + (row._replace(phase=9),) + rows[k + 1:]):
+                    with self.assertRaises(SystemExit):
+                        offline.index(rest + [new])
+
+    @patch.object(offline, "run_case")
+    def test_native_and_driven_assignments(self, run):
+        for depth in range(3):
+            for timing in (0, 1, 2):
+                rows = history(depth, timing)
+                for driven, slot, mapping in [(False, 2, "0 1 2 3"), (True, 1, "3 2 1 0")]:
+                    markers = wait(slot, (8, 1)[depth]) if timing and depth < 2 else ""
+                    run.return_value = output(rows, markers, mapping)
+                    got = offline.observe(Path("."), "bin", {}, (depth, timing), driven=driven)
+                    self.assertEqual(got, rows)
+                    case, variable, schedule = run.call_args.args[-3:]
+                    name = ("early", "late", "short")[timing] + "_" + ("keep", "replace_one", "replace_two")[depth]
+                    self.assertEqual(case, "views::roster::offline::" + ("driven" if driven else name))
+                    self.assertEqual(variable, "ETNA_JOINT_INPUTS")
+                    self.assertEqual(schedule, [depth, timing] if driven else None)
+
+    @patch.object(offline, "run_case")
+    def test_missing_spurious_or_misattributed_wait(self, run):
+        for rows, markers, mapping in [
+            (history(), "", "0 1 2 3"), (history(), wait() * 2, "0 1 2 3"),
+            (history(), wait(), "3 2 1 0"), (history(), wait(1), "0 1 2 3"),
+            (history(2), wait(), "0 1 2 3"), (history(1, 0), wait(), "0 1 2 3"),
+            (history(), wait(2, 4), "0 1 2 3"), (history(), wait(2, 8), "0 1 2 3"),
+        ]:
+            run.return_value = output(rows, markers, mapping)
+            with self.assertRaises(SystemExit):
+                offline.observe(Path("."), "bin", {}, rows[0][:2])
+        for markers in ["ETNA-WAIT [\n", "ETNA-WAIT []\n",
+                        wait().replace("1, 0]", "true, 0]")]:
+            run.return_value = output(history(), markers)
+            with self.assertRaises(SystemExit):
+                offline.observe(Path("."), "bin", {}, (1, 1))
+
+    def test_wait_evidence_covers_every_live_peer_twice(self):
+        for sample in range(2):
+            for slot in range(3):
+                for field in range(5):
+                    data = json.loads(wait().split(" ", 1)[1])
+                    data[sample][slot][field] += 1
+                    with self.subTest(sample=sample, slot=slot, field=field), self.assertRaises(SystemExit):
+                        offline.wait_votes(f"ETNA-WAIT {json.dumps(data)}\n", 2, (1, 1))
+
+    @patch.object(offline, "run_case")
+    def test_exactly_one_sync_at_the_catchup_height_after_the_wait(self, run):
+        text = output(history(), wait())
+        sync = "ETNA-SYNC 2 11 false false\n"
+        run.return_value = text.replace(sync, "ETNA-SYNC 2 11 true false\n")
+        self.assertEqual(offline.observe(Path("."), "bin", {}, (1, 1)), history())
+        for bad in ("", sync * 2, sync.replace("11", "10"), sync.replace("2 ", "1 "),
+                    sync.replace("false false", "true true")):
+            run.return_value = text.replace(sync, bad)
+            with self.assertRaises(SystemExit):
+                offline.observe(Path("."), "bin", {}, (1, 1))
+        run.return_value = text.replace(wait() + sync, sync + wait())
+        with self.assertRaises(SystemExit):
+            offline.observe(Path("."), "bin", {}, (1, 1))
+
+    @patch.object(offline, "run_case")
+    def test_inputs_cannot_change_while_the_peer_is_away(self, run):
+        rows = history()
+        for altered in [history(0), rows[:3] + (rows[3]._replace(timing=2),) + rows[4:]]:
+            run.return_value = output(altered, wait())
+            with self.assertRaises(SystemExit):
+                offline.observe(Path("."), "bin", {}, (1, 1))
+
+    def test_same_count_can_hide_the_wrong_keys_and_wrong_waiter(self):
+        rows = history()
+        controls = list(offline.controls({(1, 1): rows}))
+        self.assertEqual(len(set(controls)), len(controls))
+        self.assertNotIn(rows, controls)
+        for i, field, mask in [(2, "active", 12), (3, "prevotes", 8),
+                               (4, "selected", 3), (-1, "prior", 3)]:
+            changed = list(rows)
+            changed[i] = rows[i]._replace(**{field: mask})
+            self.assertIn(tuple(changed), controls)
+
+    def test_short_el_preserves_the_saved_file_and_reopens_at_the_previous_height(self):
+        for depth, selected in enumerate((12, 5, 3)):
+            rows = history(depth, 2)
+            reopened = rows[4]
+            self.assertEqual((reopened.disk, reopened.anchor, reopened.selected), (9, 5, selected))
+            self.assertEqual((reopened.info, reopened.open_anchor, reopened.open_keys), (8, 4, 3))
+            self.assertEqual((reopened.target, rows[5].voters, rows[6].prior), (7, selected, selected))
+            controls = set(offline.controls({(depth, 2): rows}))
+            for keys in (5, 6, 9, 10, 12):
+                changed = rows[:4] + (reopened._replace(open_keys=keys),) + rows[5:]
+                self.assertIn(changed, controls)
+
+    def test_relabel_each_complete_run_including_the_two_late_returns(self):
+        logs = offline.index(history(d, t) for d in range(3) for t in range(3))
+        controls = list(offline.controls(logs))
+        altered = set(controls)
+        self.assertEqual(len(altered), len(controls))
+        self.assertTrue(altered.isdisjoint(logs.values()))
+        for plan, trace in logs.items():
+            for other in logs:
+                if other != plan:
+                    relabeled = tuple(offline.Row(*other, *row[2:]) for row in trace)
+                    self.assertTrue(relabeled in altered, (plan, other))
+
+    def test_short_return_requires_the_same_wait_as_late(self):
+        for plan in ((0, 2), (1, 2)):
+            with self.assertRaises(SystemExit):
+                offline.wait_votes("", 2, plan)
+        with self.assertRaises(SystemExit):
+            offline.wait_votes(wait(2, 1), 2, (2, 2))
+
+
+if __name__ == "__main__":
+    unittest.main()

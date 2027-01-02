@@ -3351,8 +3351,107 @@ launch route. Route 1 means CometBFT started directly with the validator
 key. It does not mean C signed the last block. All 18 fields of the
 sample must match across the restart. The full histories must match
 through the commit carried by block 12. The model sees an unchanged
-state during these pauses. The check leaves open what happens if
-another block commits while C is down.
+state during these pauses.
+
+#### What if C misses block 10?
+
+Run the same [four-node setup](#which-two-keys-sign-block-11). Stop
+C's app and CometBFT just after 9. Leave its EL at 9. This time the
+other nodes keep going. A and B sign 10 on all three L1 branches.
+The choice of pair first affects progress when checkpoint 7 allows block 11.
+
+```sh
+python3 alignment/recovery_offline.py "$TLA2TOOLS_JAR" --traces
+```
+
+| Surviving updates | Pair at 11 | While C is away at checkpoint 7   | Votes for 11 carried by 12 |
+| ----------------- | ---------- | --------------------------------- | -------------------------- |
+| X and Y           | C, D       | Only D prevotes. Tip stays at 10. | C, D                       |
+| X                 | A, C       | Only A prevotes. Tip stays at 10. | A, C                       |
+| Neither           | A, B       | A and B commit 11.                | A, B                       |
+
+**Read one trace.** Pick `depth = 1` and `timing = 1`. Compare three
+different heights at phase 4. C's ABCI `Info` reports its last saved
+block 9. That block anchored checkpoint 5. The reopened app can
+already authenticate checkpoint 7 against its retained history.
+Its [trust target](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L522-L524)
+therefore permits a direct launch with the key. C must still apply
+block 10 with its own anchor at 6 before it can participate at 11.
+
+| Phase | Event                      | Finalized checkpoint | Chain tip | C's app and EL | C's saved anchor | C's trust target |
+| ----: | -------------------------- | -------------------: | --------: | -------------: | ---------------: | ---------------: |
+|     0 | Before stopping C          |                    5 |         9 |              9 |                5 |                5 |
+|     1 | C stops                    |                    5 |         9 |              9 |                5 |              Off |
+|     2 | A and B commit 10          |                    6 |        10 |              9 |                5 |              Off |
+|     3 | A prevotes at 11           |                    7 |        10 |              9 |                5 |              Off |
+|     4 | C reopens before CometBFT  |                    7 |        10 |              9 |                5 |                7 |
+|     5 | C catches up, A and C sign |                    7 |        11 |             11 |                7 |                7 |
+|     7 | The next block confirms 11 |                    8 |        12 |             12 |                8 |                8 |
+
+For `timing = 0`, reopen at checkpoint 6 instead. Skip phase 3, finish
+phase 5 at 10 and record 11 separately at phase 6. For `timing = 2`,
+repeat the late return with a shorter EL as described below. The
+[driver](alignment/recovery_offline.py) passes only `depth` and
+`timing` to Rust. The native tests pick their own inputs and
+reverse the physical assignment of the four roles relative to the
+driven runs. Each history has seven observations.
+
+**Is the chain waiting for L1 or for a vote?** Whenever C is late and
+belongs to the active pair, the [observer](alignment/recovery_offline.rs) checks that all
+three live apps have matched checkpoint 7. It samples CometBFT twice,
+two seconds apart. Each entry of `ETNA-WAIT` gives the peer, height,
+round, prevote mask and precommit mask. All six readings must show
+the same round at 11 and no precommits. A signed nil prevote fills a
+slot. An empty slot does not. One of two votes cannot start the
+[prevote wait timer](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/state.go#L2359-L2373).
+Outside these samples the `prevotes` and `precommits` columns are zero.
+
+At phase 5, `ETNA-SYNC` records C's peer slot and checks that
+`catching_up` is false at the expected tip. The [switch to consensus](https://github.com/cometbft/cometbft/blob/v0.40.1/consensus/reactor.go#L121-L149)
+can happen earlier. When C signs 11, it has already left block sync.
+A separate status read checks C's validator address. The fixture
+compares the execution envelope of each missed block and all five
+retained app states with an online peer. The
+[model](alignment/RecoveryOfflineTrace.tla) advances C's EL and app
+separately during catch-up. The comparison samples their endpoints.
+It does not observe every intermediate write or model round retries.
+
+[COMM-4.3-20](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L219)
+requires fallback holders to stay online. This exercise deliberately
+interrupts one honest node. When C is selected, half the signing
+power is unavailable. `OfflineProgress` assumes C returns and the
+scheduled steps, including landings and vote delivery, make progress
+under weak fairness. It gives no deadline for the return or decision.
+
+#### Which state does C report if its EL ends at 8?
+
+Compare phases 3 and 4 for `depth = 1` in the same run. C's app and
+CometBFT have saved 9 and the other peers are waiting for C at 11.
+With `timing = 2`, the [fixture](alignment/recovery_offline.rs)
+replaces only C's EL with an isolated copy of the chain through 8.
+After restarting that EL, it checks the canonical headers and
+historical state availability at heights 5–8, verifies that 9 is
+absent and reads the latest, safe and finalized tags at 8, 8 and 4.
+C's five app files, signing state and consensus WAL are still present.
+
+| Phase 4 observation                   | Original EL (`timing = 1`) | Shorter EL (`timing = 2`) |
+| ------------------------------------- | -------------------------- | ------------------------- |
+| Newest app file, anchor, pair for 11  | 9, 5, A and C              | 9, 5, A and C             |
+| EL head and ABCI `Info` height        | 9                          | 8                         |
+| Running app's anchor (`open_anchor`)  | 5                          | 4                         |
+| Running app's selection (`open_keys`) | A and C for 11             | A and B for 10            |
+| Checkpoint matched on finalized L1    | 7                          | 7                         |
+
+The app [chooses the newest common state](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/abci/src/app/info.rs#L50-L104)
+before serving ABCI. In the model, `peer.disk` stays at 9 while
+`Open` sets `peer.cursor` to 8. The [startup observer](alignment/recovery_roster.rs)
+compares the running app's fallback hash with the L1 list at its own
+anchor and checks the saved files separately. The two reported pairs
+refer to different heights. Replaying 9 restores the selection for 11.
+After catch-up, C's execution headers from 9 through the tip must match
+the envelopes on an online peer. Block 12 confirms the same votes for
+11 with either EL. This test keeps the original CometBFT home and a
+common app and EL state. A fresh join follows a different path.
 
 #### Does every lander stop on the same fork?
 

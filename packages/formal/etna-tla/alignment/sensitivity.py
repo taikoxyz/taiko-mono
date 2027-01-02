@@ -47,6 +47,7 @@ import recovery_engine
 import recovery_views
 import recovery_branch
 import recovery_roster
+import recovery_offline
 import recovery_threshold
 import recovery_weight
 import recovery_return
@@ -154,6 +155,7 @@ BASELINES = {
     "RecoveryViewsTrace": (recovery_views.Row, recovery_views.index),
     "RecoveryBranchTrace": (recovery_branch.Row, recovery_branch.index),
     "RecoveryRosterTrace": (recovery_roster.Row, recovery_roster.index),
+    "RecoveryOfflineTrace": (recovery_offline.Row, recovery_offline.index),
     "RecoveryThresholdTrace": (recovery_threshold.Row, recovery_threshold.index),
     "RecoveryWeightTrace": (recovery_weight.Row, recovery_weight.index),
     "RecoveryReturnTrace": (recovery_return.Row, recovery_return.index),
@@ -223,6 +225,30 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryOfflineTrace": ("RecoveryOffline", "OfflineOrder", (
+        ("use the old pair for the first new vote", r"THEN active ELSE active", r"THEN AB ELSE active"),
+        ("count the absent signer", r"ELSE active \ {C}", "ELSE active"),
+        ("let one prevote release precommits", "2*Cardinality(active)", "Cardinality(active)"),
+        ("carry a prevote across blocks", "tip' > tip THEN {}", "tip' > tip THEN prevotes"),
+        ("copy the live head to a stopped app", "IF peer.up THEN Live", "IF TRUE THEN Live"),
+        ("lose the queued list on stop", "!.up = FALSE", "!.up = FALSE, !.selected = 3"),
+        ("report live height in the handshake", "!.reply = common", "!.reply = tip"),
+        ("ignore the shorter EL", "peer.el < peer.disk THEN peer.el", "FALSE THEN peer.el"),
+        ("report the disk anchor on open", "THEN Block(peer.reply)[9]", "THEN peer.stored"),
+        ("report the disk selection on open", "THEN Block(peer.reply)[14]", "THEN peer.selected"),
+        ("advance the running app to the newest file on launch", "!.route = 1", "!.route = 1, !.cursor = peer.disk"),
+        ("lose the last app file during EL replacement", "!.el = @-1", "!.el = @-1, !.disk = @-1"),
+        ("trust only the old anchor", "!.target = checkpoint", "!.target = peer.stored"),
+        ("take the follower route", "!.route = 1", "!.route = 2"),
+        ("skip a missing execution block", "!.el = @+1", "!.el = @+2"),
+        ("substitute the launch checkpoint", "!.stored = r[9]", "!.stored = peer.target"),
+        ("replay the signing list instead of the queued list", "!.selected = r[14]", "!.selected = r[12]"),
+        ("rejoin before applying a missed block", r"/\ peer.cursor = tip", r"/\ peer.cursor <= tip"),
+        ("open before the late landing", 'IF Late THEN "run"', 'IF FALSE THEN "run"'),
+        ("attribute the wait to C", "THEN Keys(prevotes)", "THEN Keys({C})"),
+        ("convert the lone prevote to a precommit", "THEN Keys(votes)", "THEN Keys(prevotes)"),
+        ("report current votes as the carried commit", "Keys(voters),Keys(prior)", "Keys(voters),Keys(voters)"),
+    )),
     "RecoveryRosterTrace": ("RecoveryRoster", "RosterOrder", (
         ("reuse X instead of Y", 'THEN "X" ELSE "Y"', 'THEN "X" ELSE "X"'),
         ("keep both receipts", 'IF depth = 1 THEN {"X"} ELSE {}', "receipts"),
@@ -1322,6 +1348,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryOfflineTrace": "WF_offlineVars(OfflineNext)",
     "RecoveryRosterTrace": "WF_vars(Next)",
     "RecoveryThresholdTrace": "WF_vars(Next)",
     "RecoveryWeightTrace": "WF_vars(Next)",
@@ -1365,6 +1392,19 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryOfflineTrace":
+        yield "skip the outage", '-> Stop', '-> FALSE'
+        yield "wait for C before the old pair can vote", "-> Collect", r"-> (Collect /\ peer.up)"
+        yield "withhold C's vote after rejoining", r"Present \ prevotes", r"(Present \ prevotes) \ {C}"
+        yield "never observe the quorum wait", r"\/ WaitForC", r"\/ FALSE"
+        yield "never reopen", "-> Open", "-> FALSE"
+        yield "never install the shorter EL", "-> ReplaceEL", "-> FALSE"
+        yield "omit the block that restores the list", "-> Execute", r"-> (Execute /\ peer.cursor # 8)"
+        yield "never start consensus", "-> Launch", "-> FALSE"
+        yield "wait for fresh progress to execute the last missing block", "-> Execute", r"-> (Execute /\ tip > peer.el+1)"
+        yield "leave the app behind the EL", r"\/ Apply", r"\/ FALSE"
+        yield "never release the returning signer", r"\/ Rejoin", r"\/ FALSE"
+        yield "stop before confirmation", '-> Record(7,"done")', '-> FALSE'
     if module == "RecoveryRosterTrace":
         yield "never write the second list", "-> Write", r"-> Write /\ Latest < 3"
         yield "never replace Y", "-> Replace", "-> FALSE"

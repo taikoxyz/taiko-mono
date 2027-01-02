@@ -42,7 +42,9 @@ The [threshold comparison](#a-threshold-change-before-finality)
 replaces the owner update that selects the voting powers two heights
 after its first anchor. The [membership comparison](#two-consecutive-fallback-list-changes)
 checks which pair votes if a reorg removes one or both updates.
-All five preserve the finalized L1 prefix.
+The [offline comparison](#an-incoming-validator-misses-a-block)
+then stops C while the old pair signs. All six preserve the
+finalized L1 prefix.
 
 For forfeiture, the model checks which call takes effect when the retry
 and withdrawal share the maturity block. The comparison follows the
@@ -111,7 +113,7 @@ under a future ruleset.
 | --------------------------------------------------- | ----: | ---: | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [Late prevotes](alignment/recovery_rounds.py) and [successor commits](alignment/recovery_confirm.py)                                         | Replay the second round change through the full reactor        |
 | §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization](alignment/anchor_rpc.py), [live validators](alignment/recovery_views.py) and [vote weight](alignment/recovery_weight.py) | Change the threshold and the key list in different L1 slots    |
-| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Late votes](alignment/delivery.py), [new powers](alignment/recovery_threshold.py) and [new keys](alignment/recovery_roster.py)              | Let block 10 commit while the incoming signer is offline       |
+| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [New powers](alignment/recovery_threshold.py), [new keys](alignment/recovery_roster.py) and [catch-up](alignment/recovery_offline.py)        | Stop C before it saves the block selecting the new keys        |
 | §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)                              | Repeat with delivery delays across successive full stores      |
 | §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py), [delivery](alignment/withdrawal.py) and [state restoration](alignment/registration.py)            | Check L1 authorization and Bridge replay across recovery       |
 | §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)                                | Exercise Beacon retrieval and multiple blobs per publication   |
@@ -1009,7 +1011,32 @@ run reopens C after 9 and again after 10 with its own files and EL.
 The driver checks both startup records separately from the model rows.
 At depth two C never joins the pair at 11. The model has no startup
 state here. The comparison checks the same schedule on either side of
-each restart and leaves longer forks and offline progress open.
+each restart. The next comparison lets the chain advance during the stop.
+
+### An incoming validator misses a block
+
+Run [the offline comparison](TLA.md#what-if-c-misses-block-10) with
+`python3 alignment/recovery_offline.py "$TLA2TOOLS_JAR" --traces`.
+Repeat with `--revision b37ac70235fff34831ef2c4d5a7269c0fc69fab7`.
+Each direction uses nine fresh networks per revision. For each
+replacement depth, return early, late, or late with a shorter EL.
+These runs give 63 observations. The reverse check rejects 1,512
+omissions or changed fields, 1,935 substitutions of a different
+pair and 12 substitutions of the sole prevoter. Giving each complete
+history the other eight input pairs adds 72 checks. This includes
+swapping the two late runs, whose outputs differ only at reopening.
+
+The [model](alignment/RecoveryOfflineTrace.tla) reuses the membership
+transitions and tracks C's newest saved state, running app, EL head
+and trust target. The [observer](alignment/recovery_offline.rs)
+stops C's app and CometBFT. If C is needed at 11 and is still away
+when checkpoint 7 finalizes, it checks two readings on each live peer
+before reopening C.
+In the [shorter EL run](TLA.md#which-state-does-c-report-if-its-el-ends-at-8),
+the app resumes at 8 with a file still present for 9. Both late
+returns match checkpoint 7 and confirm the same signers at 11.
+The experiment does not establish a time bound, progress with half
+of the voting power offline, or recovery after loss of signing state.
 
 ### Native worker restarts
 
@@ -1125,8 +1152,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 67 exports exercise 2,728 history deletions, 27,356 row deletions and
-18,103 renumbered deletions. These checks reuse the same TLC output.
+The 68 exports exercise 2,737 history deletions, 27,419 row deletions and
+18,157 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -1176,6 +1203,7 @@ or a different violation fails the check.
 | RecoveryWeightTrace    |      11 | Accept exactly two thirds                    | `WeightOrder`       |
 | RecoveryThresholdTrace |      17 | Activate the new set one block early         | `ThresholdOrder`    |
 | RecoveryRosterTrace    |      17 | Count departed keys                          | `RosterOrder`       |
+| RecoveryOfflineTrace   |      22 | Read the newest file instead of ABCI state   | `OfflineOrder`      |
 | RecoveryStoreTrace     |      44 | Reuse a saved response before the app save   | `StoreOrder`        |
 | PeerHeadTrace          |       7 | Publish the checkpoint before head selection | `HeadOrder`         |
 | PeerPoolTrace          |       8 | Remove only the mined hash                   | `PeerImportOrder`   |
@@ -1203,14 +1231,14 @@ or a different violation fails the check.
 | LiveSwitchTrace        |       8 | Trust the landing before finality            | `HandoffOrder`      |
 | UnzenStartTrace        |       5 | Trust the first attempted slot read          | `SwitchOrder`       |
 
-These 828 changes exercise 65 projections. The 67 baseline runs include
+These 850 changes exercise 66 projections. The 68 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 245 additional progress checks. Forty remove weak fairness
-across 38 trace modules, including both replay policies. The other 205 keep
+There are 258 additional progress checks. Of these, 41 remove weak fairness
+across 39 trace modules, including both replay policies. The other 217 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -1285,6 +1313,10 @@ decision at 11, block storage or application.
 Six membership probes stop the second write, replacement, landing,
 a new member's vote, the first decision by the new pair or its
 confirmation in the successor.
+Twelve offline probes suppress C's stop, the old pair's vote, C's vote
+after rejoining, observation of the wait, reopening the app, launching
+CometBFT, replacing the EL, replaying block 9, executing the last
+missing block, applying it, rejoining or recording the successor.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

@@ -58,6 +58,21 @@ the signatures for 11 in all three cases. The driver repeats each
 case with C restarting after blocks 9 and 10. C must recover the
 scheduled set before either of the next two landings.
 
+**What if C misses block 10?**
+[Leave C at 9](TLA.md#what-if-c-misses-block-10). A and B can still
+sign 10. Finalize checkpoint 7 to let the chain reach 11. If C now
+has one of the two votes, the three running peers see just one
+prevote and no precommits. If both updates disappeared, A and B
+can sign 11 before C returns. The difference is which keys are
+active, even though the number of running nodes stays the same.
+
+**Which list does a returning validator report?** Keep C's saved
+states through 9 but give it an execution client that stops at 8.
+When only the first update survives, the file at 9 selects A and C
+for 11. The [reopened app](TLA.md#which-state-does-c-report-if-its-el-ends-at-8)
+reports 8 and the A, B pair for 10. Replaying 9 restores the selection
+for 11. The next block confirms that A and C signed.
+
 **Does retrying a proof let the next block through?**
 In [one small example](TLA.md#what-releases-the-height-limit-after-a-proof-retry),
 the prover is busy, then a transaction reverts. The lander resends the
