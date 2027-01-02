@@ -1,5 +1,62 @@
 # Changelog
 
+## [3.0.0](https://github.com/taikoxyz/taiko-mono/compare/taiko-alethia-client-rs-v2.4.0...taiko-alethia-client-rs-v3.0.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **taiko-client-rs:** add the Etna client and remove the proposer command ([#22280](https://github.com/taikoxyz/taiko-mono/issues/22280))
+
+### Features
+
+* **ejector,relayer,taiko-client,taiko-client-rs:** sign through op-signer over mTLS ([#22572](https://github.com/taikoxyz/taiko-mono/issues/22572)) ([d76560b](https://github.com/taikoxyz/taiko-mono/commit/d76560b71d4a097ef31b474f00c88f07fe0736f7))
+* **formal:** verify Etna L2 staking, committees and settlement, and generate a page of the formal statements ([#22292](https://github.com/taikoxyz/taiko-mono/issues/22292)) ([3f47e6f](https://github.com/taikoxyz/taiko-mono/commit/3f47e6f9cdb636bf0becef1b2cab02c9f3b18f50))
+* **taiko-client-rs:** add metrics that explain why an Etna process is stuck ([#22566](https://github.com/taikoxyz/taiko-mono/issues/22566)) ([0118c54](https://github.com/taikoxyz/taiko-mono/commit/0118c54d6a9187a147df0792e097fd1a2d5a1ee0))
+* **taiko-client-rs:** add the Etna client and remove the proposer command ([#22280](https://github.com/taikoxyz/taiko-mono/issues/22280)) ([e89fa32](https://github.com/taikoxyz/taiko-mono/commit/e89fa32c93235861dedda57d046d1e6e20348f2a))
+* **taiko-client-rs:** land Etna batches with SGX and SP1 proofs, remove the unix:// listener of abci ([#22617](https://github.com/taikoxyz/taiko-mono/issues/22617)) ([ced0cb0](https://github.com/taikoxyz/taiko-mono/commit/ced0cb0a23b3c6a8549f1ea8c05b3debbb09325c))
+* **taiko-client-rs:** let an Etna validator sign with a Cloud KMS key ([#22616](https://github.com/taikoxyz/taiko-mono/issues/22616)) ([75399e2](https://github.com/taikoxyz/taiko-mono/commit/75399e2f88626cb248be8578d398bf4ff55af07c))
+* **taiko-client-rs:** stop sending l1Origin in Etna payload attributes ([#22631](https://github.com/taikoxyz/taiko-mono/issues/22631)) ([cdc0927](https://github.com/taikoxyz/taiko-mono/commit/cdc09277a07e20ef9fc58b4827362f2db27ef788))
+* **taiko-client-rs:** support mutual TLS for lander requests to Raiko2 ([#22620](https://github.com/taikoxyz/taiko-mono/issues/22620)) ([74deb43](https://github.com/taikoxyz/taiko-mono/commit/74deb434137206e84d33181416d723d5c7a61aa3))
+* **taiko-client-rs:** support the Hoodi devnet (167100) ([#22585](https://github.com/taikoxyz/taiko-mono/issues/22585)) ([99fce9e](https://github.com/taikoxyz/taiko-mono/commit/99fce9efea7b4ecda439449833a0f6f977b3faf7))
+* **taiko-client,taiko-client-rs:** accept responses that match their signed block hash ([#22612](https://github.com/taikoxyz/taiko-mono/issues/22612)) ([af50798](https://github.com/taikoxyz/taiko-mono/commit/af50798bf4661840697f19ea0acd9d71c33a6197))
+* **taiko-client,taiko-client-rs:** include pending broadcasts in Go and Rust preconfirmation status ([#22534](https://github.com/taikoxyz/taiko-mono/issues/22534)) ([cdfd602](https://github.com/taikoxyz/taiko-mono/commit/cdfd602a1b4633d54e0fbbfd6db6bb45fe76a6f1))
+* **taiko-client,taiko-client-rs:** require responses to match their signed block hash ([#22630](https://github.com/taikoxyz/taiko-mono/issues/22630)) ([d7bff7a](https://github.com/taikoxyz/taiko-mono/commit/d7bff7acb643ecf1270fc6d32e90a35d51ca453c))
+
+
+### Bug Fixes
+
+* **taiko-client-rs:** accept every certified block, unwind the EL on recovery and resend reverted landings ([#22569](https://github.com/taikoxyz/taiko-mono/issues/22569)) ([a84e214](https://github.com/taikoxyz/taiko-mono/commit/a84e2144841007449285aba62d929a52b5788c2c))
+* **taiko-client-rs:** answer non-UTF-8 ABCI queries and wait for L1, the EL and the Inbox at start ([#22573](https://github.com/taikoxyz/taiko-mono/issues/22573)) ([29f8892](https://github.com/taikoxyz/taiko-mono/commit/29f8892a803179906c8d3d362c51a8233ef0f795))
+* **taiko-client-rs:** check startup state and retry reorged landings and lost payload builds ([#22571](https://github.com/taikoxyz/taiko-mono/issues/22571)) ([80d236a](https://github.com/taikoxyz/taiko-mono/commit/80d236a444e172b6c3531ead79ad2d2a17912fae))
+* **taiko-client-rs:** join an Etna chain that halted longer than the trust period ([#22567](https://github.com/taikoxyz/taiko-mono/issues/22567)) ([b3987c9](https://github.com/taikoxyz/taiko-mono/commit/b3987c9edc2415a3100d5c74a6051d7a888baf81))
+* **taiko-client-rs:** print the recovery steps when a superseded node restarts ([#22586](https://github.com/taikoxyz/taiko-mono/issues/22586)) ([3943d02](https://github.com/taikoxyz/taiko-mono/commit/3943d02a0523ac8799e5d186d48000a6e2d4b592))
+* **taiko-client-rs:** update alethia-reth to reth 2.12 and fix RPC waits, engine errors and startup checks ([#22602](https://github.com/taikoxyz/taiko-mono/issues/22602)) ([b91809d](https://github.com/taikoxyz/taiko-mono/commit/b91809d780f555db9583b92214318115aff7b745))
+
+
+### Chores
+
+* **deps:** bump github.com/klauspost/compress from 1.19.1 to 1.20.2 in /packages/taiko-client-rs/tools/etna-comet in the go_modules group across 1 directory ([#22601](https://github.com/taikoxyz/taiko-mono/issues/22601)) ([4c0f1ca](https://github.com/taikoxyz/taiko-mono/commit/4c0f1cae81822bd37323af4158a3098029a1e0fa))
+* **deps:** bump go.opentelemetry.io/otel/trace from 1.44.0 to 1.47.0 in /packages/taiko-client-rs/tools/etna-comet in the go_modules group across 1 directory ([#22619](https://github.com/taikoxyz/taiko-mono/issues/22619)) ([771b9d4](https://github.com/taikoxyz/taiko-mono/commit/771b9d458cf640d634e31bc85609576b28177b1e))
+* **deps:** bump the go_modules group across 1 directory with 3 updates ([#22564](https://github.com/taikoxyz/taiko-mono/issues/22564)) ([9ba0eea](https://github.com/taikoxyz/taiko-mono/commit/9ba0eea33ad2a58238b43276d608026cb779b861))
+* **deps:** update Rust crates in taiko-client-rs and ejector ([#22657](https://github.com/taikoxyz/taiko-mono/issues/22657)) ([b37ac70](https://github.com/taikoxyz/taiko-mono/commit/b37ac70235fff34831ef2c4d5a7269c0fc69fab7))
+* **repo,protocol,taiko-client-rs:** replace agent instruction text with CI checks ([#22501](https://github.com/taikoxyz/taiko-mono/issues/22501)) ([2a2daa5](https://github.com/taikoxyz/taiko-mono/commit/2a2daa5ea29b33f66bc121b24dfc61065b9586d7))
+* **repo:** remove unused Go, npm and Rust dependencies ([#22614](https://github.com/taikoxyz/taiko-mono/issues/22614)) ([86b4da4](https://github.com/taikoxyz/taiko-mono/commit/86b4da4cf9223bf231c7716ce6948a3d29b202db))
+* **taiko-client-rs:** check the Inbox block hash before finalizing a local block ([#22560](https://github.com/taikoxyz/taiko-mono/issues/22560)) ([ff193bb](https://github.com/taikoxyz/taiko-mono/commit/ff193bbb3390ced9dd2668c59732e81de0932043))
+* **taiko-client-rs:** protect cached preconfirmation payloads from responses ([#22543](https://github.com/taikoxyz/taiko-mono/issues/22543)) ([25aa3c0](https://github.com/taikoxyz/taiko-mono/commit/25aa3c05a624ce606591663522e8eda2161c48a7))
+* **taiko-client-rs:** remove unused code, repeated tests and duplicate logic ([#22596](https://github.com/taikoxyz/taiko-mono/issues/22596)) ([a396f58](https://github.com/taikoxyz/taiko-mono/commit/a396f58fb25cad7486eb2f49bc8c8ff53b65a8d3))
+* **taiko-client-rs:** update alethia-reth to c2c27508 ([#22610](https://github.com/taikoxyz/taiko-mono/issues/22610)) ([7de6b35](https://github.com/taikoxyz/taiko-mono/commit/7de6b358ee250178aa9e867efa6304ca6768b9a6))
+* **taiko-client-rs:** write fatal evidence only on a safety halt and describe the refused start ([#22576](https://github.com/taikoxyz/taiko-mono/issues/22576)) ([7ca8540](https://github.com/taikoxyz/taiko-mono/commit/7ca8540d35b713e178251d9cace38c57a67ce239))
+
+
+### Documentation
+
+* **protocol,taiko-client-rs:** align the Etna slide deck and related docs with the current spec ([#22627](https://github.com/taikoxyz/taiko-mono/issues/22627)) ([c1f07d3](https://github.com/taikoxyz/taiko-mono/commit/c1f07d3a0c1c638aad52ca936ce857081436be29))
+
+
+### Performance Improvements
+
+* **taiko-client-rs:** read storage slots with one eth_getStorageValues ([#22639](https://github.com/taikoxyz/taiko-mono/issues/22639)) ([02cb586](https://github.com/taikoxyz/taiko-mono/commit/02cb5869395ff6c5ea7b65e2642b9f3832749383))
+
 ## [2.4.0](https://github.com/taikoxyz/taiko-mono/compare/taiko-alethia-client-rs-v2.3.0...taiko-alethia-client-rs-v2.4.0) (2026-12-01)
 
 
