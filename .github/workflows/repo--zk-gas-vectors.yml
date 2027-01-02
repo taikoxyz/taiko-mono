@@ -15,8 +15,9 @@ on:
       - "testdata/zk_gas_vectors/**"
       - ".github/workflows/repo--zk-gas-vectors.yml"
 
+# A run that ready_for_review starts gets its own group, so it does not cancel an active draft run.
 concurrency:
-  group: zk-gas-vectors-${{ github.ref }}
+  group: zk-gas-vectors-${{ github.event.action == 'ready_for_review' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

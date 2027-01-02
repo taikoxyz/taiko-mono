@@ -21,8 +21,9 @@ on:
       - "packages/protocol/docs/zk_gas_spec.md"
       - ".github/workflows/formal-zk-gas--test.yml"
 
+# A run that ready_for_review starts gets its own group, so it does not cancel an active draft run.
 concurrency:
-  group: formal-zk-gas-test-${{ github.ref }}
+  group: formal-zk-gas-test-${{ github.event.action == 'ready_for_review' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
