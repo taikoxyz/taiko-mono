@@ -538,7 +538,8 @@ mod fallback_prefetch {
     #[test]
     fn unavailable_list_is_never_a_halt_or_a_reject() {
         let list = Rejection::FallbackKeysUnavailable(B256::repeat_byte(7));
-        let state = Rejection::ElState("eth_getStorageAt answered JSON-RPC error -32000".into());
+        let state =
+            Rejection::ElState("eth_getStorageValues answered JSON-RPC error -32000".into());
         for (rejection, label) in
             [(list, "fallback_keys_unavailable"), (state, "el_state_unavailable")]
         {

@@ -339,7 +339,8 @@ async fn seat_words_are_read_at_the_parent_hash_after_the_el_moved_past_it() {
 async fn unavailable_el_waits_in_process_and_placeholders_prepare() {
     let fx = fixture();
     let seat_3 = words(&[0, 0x0301, 0, 0]);
-    let down = || EngineError::Transport("eth_getStorageAt answered JSON-RPC error -32000".into());
+    let down =
+        || EngineError::Transport("eth_getStorageValues answered JSON-RPC error -32000".into());
     let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
 
     let mut proposer = node(&fx, dirs[0].path(), &seat_3).await;
@@ -414,7 +415,8 @@ async fn malformed_el_reply_halts() {
 async fn the_ruleset_is_selected_before_the_seat_word_read() {
     let fx = fixture();
     let seat_3 = words(&[0, 0x0301, 0, 0]);
-    let down = || EngineError::Transport("eth_getStorageAt answered JSON-RPC error -32000".into());
+    let down =
+        || EngineError::Transport("eth_getStorageValues answered JSON-RPC error -32000".into());
     for unsupported in [true, false] {
         let schedule = if unsupported { U256::from(1) << 48 } else { U256::ZERO };
 
