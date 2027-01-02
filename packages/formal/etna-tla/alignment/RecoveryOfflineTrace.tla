@@ -2,17 +2,18 @@
 EXTENDS RecoveryRosterTrace
 
 \* The same two L1 writes, optional replacement and H+2 pipeline.
-\* AB signs 10 while C is stopped at 9. Return at checkpoint 6 (0),
-\* at 7 (1), or at 7 with a replacement EL ending at block 8 (2).
+\* C stops at 9 and returns at checkpoint 6 (0), at 7 (1), or at 7
+\* with a shorter EL (2). In case 3 it stops at 8 and returns at 7.
 VARIABLES timing, mode, peer, prevotes, replayed, history
 offlineVars == <<vars,timing,mode,peer,prevotes,replayed,history>>
 Plan == <<depth,timing>>
 Late == timing # 0
+MissNine == timing = 3
 C == 3
 Live(h,c,keys,route) == [disk |-> h, stored |-> c, selected |-> keys, el |-> h,
                          cursor |-> h, target |-> c, up |-> TRUE, reply |-> 0, route |-> route]
 OfflineInit ==
-    /\ Init /\ timing \in 0..2
+    /\ Init /\ timing \in 0..3
     /\ Exporting \/ Plan \in {SubSeq(s[1],1,2) : s \in Logs}
     /\ mode = "run" /\ peer = Live(8,4,3,0)
     /\ prevotes = {} /\ replayed = 0 /\ history = <<>>
@@ -22,8 +23,8 @@ OfflineInit ==
 Committed ==
     /\ Observe /\ UNCHANGED <<depth,prevotes,history>>
     /\ peer' = IF peer.up THEN Live(tip,checkpoint,Keys(queued),peer.route) ELSE peer
-    /\ mode' = CASE tip = 8 -> "run"
-                  [] tip = 9 -> "nine"
+    /\ mode' = CASE tip = 8 -> IF MissNine /\ phase' = "land" THEN "pause" ELSE "run"
+                  [] tip = 9 -> IF peer.up THEN "pause" ELSE "down"
                   [] tip = 10 -> "ten"
                   [] tip = 11 /\ ~peer.up -> "away"
                   [] tip = 11 /\ ~Late -> "eleven"
@@ -52,9 +53,10 @@ Run ==
 
 Stop ==
     /\ peer' = [peer EXCEPT !.up = FALSE, !.target = 0]
-    /\ mode' = "down" /\ UNCHANGED <<vars,prevotes,history>>
-\* C retains files at 5..9. Its app resumes at the highest state held
-\* by both stores. The file at 9 still exists when Info reports 8.
+    /\ mode' = IF MissNine THEN "run" ELSE "down"
+    /\ UNCHANGED <<vars,prevotes,history>>
+\* Only case 2 replaces the EL. Both 2 and 3 report 8, but case 3 has
+\* never saved 9 and has to learn its selection after the handshake.
 ReplaceEL ==
     /\ peer' = [peer EXCEPT !.el = @-1]
     /\ mode' = "open" /\ UNCHANGED <<vars,prevotes,history>>
@@ -107,7 +109,7 @@ Record(q,after) ==
 OfflineNext ==
     /\ UNCHANGED timing
     /\ CASE mode = "run" -> Run
-         [] mode = "nine" -> Record(0,"stop")
+         [] mode = "pause" -> Record(0,"stop")
          [] mode = "stop" -> Stop
          [] mode = "down" -> Record(1,"run")
          [] mode = "ten" -> Record(2,IF Late THEN "run" ELSE "open")
@@ -121,8 +123,8 @@ OfflineNext ==
          [] mode = "eleven" -> Record(6,"run")
          [] mode = "twelve" -> Record(7,"done")
          [] OTHER -> FALSE
-    \* Comet saved both block and state at 9. Applying a height already
-    \* on disk belongs to the handshake. Higher blocks come from peers.
+    \* Comet saved both block and state at the stop height. Only a block
+    \* already on disk can be applied during the handshake.
     /\ replayed' = IF mode = "sync" /\ peer.el <= peer.disk /\ peer'.cursor > peer.cursor
                    THEN peer.el ELSE replayed
     /\ Exporting \/ history' = history \/ \E log \in Logs :
@@ -132,14 +134,15 @@ OfflineNext ==
 \* block reference uses the checkpoint in that block, not the latest read.
 OfflineExpected(k) ==
     LET q == (IF Late THEN <<0,1,2,3,4,5,7>> ELSE <<0,1,2,4,5,6,7>>)[k+1]
-        c == <<5,5,6,7,6+Flag(Late),6+Flag(Late),7,8>>[q+1]
+        c == <<5-Flag(MissNine),5,6,7,6+Flag(Late),6+Flag(Late),7,8>>[q+1]
         stalled == Late /\ depth # 2 /\ q \in {3,4}
         h == c+4-Flag(stalled)
         r == Expected(h-6+Extra)
-        local == IF q < 5 THEN 9 ELSE h
+        local == IF q < 5 THEN 9-Flag(MissNine) ELSE h
+        selected == IF local = 8 THEN 3 ELSE Survivor
         el == IF q = 4 /\ timing = 2 THEN 8 ELSE local
     IN Plan \o <<k,q,4*c-12,4*c-14,<<3,1,0>>[depth+1],c,h,r[12],r[13],r[14],r[15],r[16],
-                 local,local-4,Survivor,el,IF q = 4 THEN el ELSE 0,
+                 local,local-4,selected,el,IF q = 4 THEN el ELSE 0,
                  IF q \in 1..3 THEN 0 ELSE c,Flag(q = 5),
                  IF q = 4 THEN el-4 ELSE 0,
                  IF q # 4 THEN 0 ELSE IF el = 8 THEN 3 ELSE Survivor,
@@ -158,7 +161,7 @@ OfflineOrder ==
     /\ peer.disk > 9 /\ timing = 2 => replayed = 9
     /\ peer.el <= peer.cursor+1 /\ (mode = "sync" => peer.cursor <= peer.el)
     /\ peer.stored+4 = peer.disk /\ peer.target <= peer.disk
-    /\ peer.disk >= 9 => peer.selected = Survivor
+    /\ peer.selected = IF peer.disk = 8 THEN 3 ELSE Survivor
     /\ ~peer.up /\ depth # 2 => tip <= 10
     /\ \A i \in DOMAIN history : history[i] = OfflineExpected(i-1)
 OfflineSpec == OfflineInit /\ [][OfflineNext]_offlineVars /\ WF_offlineVars(OfflineNext)

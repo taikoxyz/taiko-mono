@@ -14,17 +14,18 @@ def history(depth=1, timing=1):
     phases = [0, 1, 2, 3, 4, 5, 7] if late else [0, 1, 2, 4, 5, 6, 7]
     rows = []
     for step, phase in enumerate(phases):
-        c = [5, 5, 6, 7, 6 + late, 6 + late, 7, 8][phase]
+        c = [4 if timing == 3 else 5, 5, 6, 7, 6 + late, 6 + late, 7, 8][phase]
         h = c + 4 - int(phase in (3, 4) and late and depth != 2)
-        disk = 9 if phase < 5 else h
+        disk = (8 if timing == 3 else 9) if phase < 5 else h
         signing = pair if h >= 11 else 3
         wait = (8, 1, 0)[depth] if phase == 3 else 0
         el = disk - int(timing == 2 and phase == 4)
         info = el if phase == 4 else 0
         rows.append(offline.Row(
             depth, timing, step, phase, 4 * c - 12, 4 * c - 14, (3, 1, 0)[depth],
-            c, h, signing, pair if h > 9 else 3, pair, signing, pair if h == 12 else 3,
-            disk, disk - 4, pair, el, info, 0 if 1 <= phase <= 3 else c,
+            c, h, signing, pair if h > 9 else 3, pair if h >= 9 else 3,
+            signing, (pair if h == 12 else 3) if h > 8 else 0,
+            disk, disk - 4, pair if disk >= 9 else 3, el, info, 0 if 1 <= phase <= 3 else c,
             int(phase == 5), info - 4 if info else 0, (3 if info == 8 else pair) if info else 0,
             wait, 0, 9 if phase == 5 and timing == 2 else 0))
     return tuple(rows)
@@ -37,8 +38,8 @@ def wait(away=2, mask=1):
 
 def output(rows, markers="", roles="0 1 2 3"):
     sync = f"ETNA-SYNC {roles.split()[2]} {11 if rows[0].timing else 10} false false\n"
-    short = rows[0].timing == 2
-    handshake = f"ETNA-HANDSHAKE {roles.split()[2]} {8 if short else 9} 9 9 {9 if short else 0}\n"
+    handshake = ("9 9 9 0", "9 9 9 0", "8 9 9 9", "8 8 8 0")[rows[0].timing]
+    handshake = f"ETNA-HANDSHAKE {roles.split()[2]} {handshake}\n"
     return (f"ETNA-WORKSPACE {Path('crates/lander').resolve()}\n{markers}"
             f"{sync}{handshake}ETNA-ROSTER {roles}\nETNA {json.dumps([r[:-3] for r in rows])}\n"
             "test result: ok. 1 passed; 0 failed; 0 ignored;\n")
@@ -46,8 +47,8 @@ def output(rows, markers="", roles="0 1 2 3"):
 
 class OfflineTest(unittest.TestCase):
     def test_each_schedule_and_both_sides_of_the_reopen_are_mandatory(self):
-        grid = [history(d, t) for d in range(3) for t in range(3)]
-        self.assertEqual(len(offline.index(grid)), 9)
+        grid = [history(d, t) for d in range(3) for t in range(4)]
+        self.assertEqual(len(offline.index(grid)), 12)
         for i, rows in enumerate(grid):
             rest = grid[:i] + grid[i + 1:]
             for bad in [rest, grid + [rows], rest + [rows[::-1]]]:
@@ -63,7 +64,7 @@ class OfflineTest(unittest.TestCase):
     @patch.object(offline, "run_case")
     def test_native_and_driven_assignments(self, run):
         for depth in range(3):
-            for timing in (0, 1, 2):
+            for timing in (0, 1, 2, 3):
                 rows = history(depth, timing)
                 for driven, slot, mapping in [(False, 2, "0 1 2 3"), (True, 1, "3 2 1 0")]:
                     markers = wait(slot, (8, 1)[depth]) if timing and depth < 2 else ""
@@ -71,7 +72,7 @@ class OfflineTest(unittest.TestCase):
                     got = offline.observe(Path("."), "bin", {}, (depth, timing), driven=driven)
                     self.assertEqual(got, rows)
                     case, variable, schedule = run.call_args.args[-3:]
-                    name = ("early", "late", "short")[timing] + "_" + ("keep", "replace_one", "replace_two")[depth]
+                    name = ("early", "late", "short", "miss")[timing] + "_" + ("keep", "replace_one", "replace_two")[depth]
                     self.assertEqual(case, "views::roster::offline::" + ("driven" if driven else name))
                     self.assertEqual(variable, "ETNA_JOINT_INPUTS")
                     self.assertEqual(schedule, [depth, timing] if driven else None)
@@ -119,14 +120,16 @@ class OfflineTest(unittest.TestCase):
 
     @patch.object(offline, "run_case")
     def test_handshake_must_match_this_reopen_and_saved_comet_state(self, run):
-        for timing, reply, applied in ((1, 9, 0), (2, 8, 9)):
+        for timing, reply, saved, applied in ((1, 9, 9, 0), (2, 8, 9, 9), (3, 8, 8, 0)):
             rows = history(1, timing)
             text = output(rows, wait())
             sync = "ETNA-SYNC 2 11 false false\n"
-            marker = f"ETNA-HANDSHAKE 2 {reply} 9 9 {applied}\n"
+            marker = f"ETNA-HANDSHAKE 2 {reply} {saved} {saved} {applied}\n"
+            flip = 8 if saved == 9 else 9
             for bad in ("", marker * 2, marker.replace(" 2 ", " 1 "),
                         marker.replace(f" {reply} ", " 7 ", 1),
-                        marker.replace(" 9 9 ", " 8 9 "), marker.replace(" 9 9 ", " 9 8 "),
+                        f"ETNA-HANDSHAKE 2 {reply} {flip} {saved} {applied}\n",
+                        f"ETNA-HANDSHAKE 2 {reply} {saved} {flip} {applied}\n",
                         marker[:-2] + ("0\n" if applied else "9\n"), marker.rstrip() + " 0\n"):
                 run.return_value = text.replace(marker, bad)
                 with self.subTest(timing=timing, marker=bad), self.assertRaises(SystemExit):
@@ -173,8 +176,37 @@ class OfflineTest(unittest.TestCase):
                 changed = rows[:4] + (reopened._replace(open_keys=keys),) + rows[5:]
                 self.assertIn(changed, controls)
 
-    def test_relabel_each_complete_run_including_the_two_late_returns(self):
-        logs = offline.index(history(d, t) for d in range(3) for t in range(3))
+    @patch.object(offline, "run_case")
+    def test_info_eight_does_not_identify_the_recovery_path(self, run):
+        for timing, other in ((2, 3), (3, 2)):
+            rows, substitute = history(1, timing), history(1, other)
+            def handshake(text):
+                return next(line for line in text.splitlines() if line.startswith("ETNA-HANDSHAKE "))
+            # Both runs reopen at 8 and sign with A and C, but only one has saved 9.
+            self.assertEqual(rows[4].info, substitute[4].info)
+            self.assertEqual(rows[-1].prior, substitute[-1].prior)
+            self.assertNotEqual(rows[5].replayed, substitute[5].replayed)
+            text = output(rows, wait())
+            changed = rows[:4] + (rows[4]._replace(disk=substitute[4].disk),) + rows[5:]
+            for altered in [text.replace(handshake(text), handshake(output(substitute, wait()))),
+                            output(changed, wait())]:
+                run.return_value = altered
+                with self.assertRaises(SystemExit):
+                    offline.observe(Path("."), "bin", {}, (1, timing))
+
+    def test_c_first_learns_the_new_list_during_catchup(self):
+        for depth, pair in enumerate((12, 5, 3)):
+            rows = history(depth, 3)
+            self.assertEqual((rows[0].tip, rows[0].prior), (8, 0))
+            self.assertEqual((rows[1].tip, rows[1].queued, rows[1].prior), (9, pair, 3))
+            self.assertEqual([(r.disk, r.anchor, r.selected) for r in rows[:5]], [(8, 4, 3)] * 5)
+            self.assertEqual((rows[4].target, rows[4].open_keys), (7, 3))
+            self.assertEqual((rows[5].replayed, rows[5].selected, rows[-1].prior), (0, pair, pair))
+            controls = set(offline.controls({(depth, 3): rows}))
+            self.assertIn(rows[:5] + (rows[5]._replace(replayed=9),) + rows[6:], controls)
+
+    def test_relabel_all_complete_runs(self):
+        logs = offline.index(history(d, t) for d in range(3) for t in range(4))
         controls = list(offline.controls(logs))
         altered = set(controls)
         self.assertEqual(len(altered), len(controls))

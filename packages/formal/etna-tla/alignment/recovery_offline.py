@@ -20,7 +20,7 @@ Sample = namedtuple("Sample", "depth timing step phase head settled receipts che
                     "open_anchor open_keys")
 Row = namedtuple("Row", (*Sample._fields, "prevotes", "precommits", "replayed"))
 NATIVE = {(depth, timing): f"{case}_{name}" for depth, name in roster.NATIVE.items()
-          for timing, case in enumerate(("early", "late", "short"))}
+          for timing, case in enumerate(("early", "late", "short", "miss"))}
 EARLY = (0, 1, 2, 4, 5, 6, 7)
 LATE = (0, 1, 2, 3, 4, 5, 7)
 
@@ -36,7 +36,7 @@ def index(histories):
 
 def controls(logs):
     yield from joint.controls(logs, Row._fields[2:])
-    # The late returns agree on votes but differ at reopening and handshake.
+    # Different outages can still produce the same votes for block 11.
     for plan in logs:
         for source, rows in logs.items():
             if source != plan:
@@ -49,7 +49,9 @@ def controls(logs):
                 yield rows[:i] + (other,) + rows[i+1:]
             for name in ("signing", "active", "queued", "voters", "prior", "selected", "open_keys", "prevotes"):
                 actual = getattr(row, name)
-                if (name == "prevotes" and actual == 0) or (name == "open_keys" and row.phase != 4):
+                if ((name == "prevotes" and actual == 0) or
+                        (name == "open_keys" and row.phase != 4) or
+                        (name == "prior" and row.tip == 8)):
                     continue
                 choices = roster.SINGLES if name == "prevotes" else roster.PAIRS
                 if actual not in choices:
@@ -125,15 +127,15 @@ def observe(client, executable, pins, plan, *, driven=False):
     if (len(markers) != 3 + int(bool(votes[0])) or markers[-3] not in catchup or
             markers[-1] != f"ETNA-ROSTER {roles}"):
         raise SystemExit(f"Unexpected sync or validator assignment at {plan}")
-    # The pre-launch ABCI call and the subsequent Comet handshake must
-    # describe the same app. In this fixture both Comet stores saved 9.
+    # Cross-check the handshake against two independent pre-launch reads.
+    # Both Comet stores match the newest app file, even if Info reports less.
     opened = [r for r in logs[0] if r.phase == 4]
-    if len(opened) != 1 or opened[0].info not in (8, 9) or opened[0].disk != 9:
+    if len(opened) != 1 or not 8 <= opened[0].info <= opened[0].disk <= 9:
         raise SystemExit(f"Expected one reopened app at {plan}")
-    info = opened[0].info
+    info, saved = opened[0].info, opened[0].disk
     prefix, _, applied = markers[-2].rpartition(" ")
-    if (prefix != f"ETNA-HANDSHAKE {away} {info} 9 9" or
-            applied != ("9" if info == 8 else "0")):
+    if (prefix != f"ETNA-HANDSHAKE {away} {info} {saved} {saved}" or
+            applied != (str(saved) if info < saved else "0")):
         raise SystemExit(f"Handshake disagrees with the reopened app at {plan}")
     print(*markers[-3:-1], sep="\n", flush=True)
     print(f"{name} {plan}, A/B/C/D = {roles}", flush=True)

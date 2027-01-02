@@ -1,5 +1,5 @@
-//! C keeps its H9 application files while the other peers reach H10.
-//! A late return may reopen against an independent EL holding only H1..8.
+//! C stops at H8 or H9 while the other peers reach H10. Only the short
+//! EL case retains a local H9 decision that the app must replay from H8.
 use super::*;
 use alloy_eips::BlockNumberOrTag::Latest;
 
@@ -243,8 +243,14 @@ impl Trial {
         let signed = fs::read(g.current.signing_state_path(slot))?;
         let wal = g.current.comet_home(slot).join("data/cs.wal/wal");
         let prefix = fs::read(&wal)?;
-        ensure!(!prefix.is_empty(), "empty H9 WAL");
+        ensure!(!prefix.is_empty(), "empty WAL");
+        if self.timing == 3 {
+            advance(f, &g.current, 5, Some(slot)).await?;
+            bootstrap::depth_except(f, &g.current, 9, Some(slot)).await?;
+            trust_at(&g.current, 9, Some(slot)).await?;
+        }
         self.record(f, g, 1, 0).await?;
+        let nine = Store::new(app_dir(&g.current, 0)).load_at(9)?.context("online H9")?;
         let mut pin = advance(f, &g.current, 6, Some(slot)).await?;
         bootstrap::depth_except(f, &g.current, 10, Some(slot)).await?;
         trust_at(&g.current, 10, Some(slot)).await?;
@@ -265,8 +271,18 @@ impl Trial {
 
         let (reply, before) = self.record(f, g, 4, 0).await?;
         let n = &g.current;
+        let saved = self.saved.tip();
+        if self.timing == 3 {
+            let el = n.formal_el(&f.l2, slot).engine()?;
+            ensure!(
+                Store::new(app_dir(n, slot)).load_at(9)?.is_none() &&
+                    el.header_by_number(9).await?.is_none() &&
+                    !el.historical_state_available(nine.parent.hash).await?,
+                "C already has H9 before launch"
+            );
+        }
         ensure!(
-            self.saved.tip().last_height == 9 &&
+            saved.last_height == if self.timing == 3 { 8 } else { 9 } &&
                 finalized(f).await? == pin &&
                 fs::read(n.signing_state_path(slot))? == signed &&
                 fs::read(&wal)? == prefix,
@@ -281,10 +297,16 @@ impl Trial {
         wait_for_consensus(n, slot, tip).await?;
         let [info, store, state, applied] = log.saved(
             reply,
+            saved.last_height,
             &alloy_primitives::hex::encode_upper(before),
-            &alloy_primitives::hex::encode_upper(self.saved.tip().parent.hash),
+            &alloy_primitives::hex::encode_upper(saved.parent.hash),
         )?;
         println!("ETNA-HANDSHAKE {slot} {info} {store} {state} {applied}");
+        ensure!(
+            Store::new(app_dir(n, slot)).load_at(9)?.as_ref() == Some(&nine) &&
+                n.peers[slot].signing_set(11).await? == nine.next_validators,
+            "C did not retain the H9 application state and H11 signing set"
+        );
         let engine = n.formal_el(&f.l2, slot).engine()?;
         for h in 9..=tip {
             let copy = n.peers[slot].envelope(h).await?;
@@ -312,13 +334,15 @@ impl Trial {
 }
 
 async fn exercise(depth: u64, timing: u64, slots: [usize; 4]) -> Result<()> {
-    ensure!(depth <= 2 && timing <= 2 && slots[2] != 0, "offline inputs");
+    ensure!(depth <= 2 && timing <= 3 && slots[2] != 0, "offline inputs");
     let rows = with_recovery(async |f, g| {
         let roles = Members(slots);
         let (branch, _) = roles.prefix(f, &g.current, depth).await?;
-        advance(f, &g.current, 5, None).await?;
-        ready(f, &g.current, 9).await?;
-        let saved = Window::capture(g, 9)?;
+        if timing != 3 {
+            advance(f, &g.current, 5, None).await?;
+            ready(f, &g.current, 9).await?;
+        }
+        let saved = Window::capture(g, if timing == 3 { 8 } else { 9 })?;
         Trial { depth, timing, roles, branch, saved, rows: vec![] }.follow(f, g).await
     })
     .await?;
@@ -346,6 +370,9 @@ schedule!(late_replace_two, 2, 1);
 schedule!(short_keep, 0, 2);
 schedule!(short_replace_one, 1, 2);
 schedule!(short_replace_two, 2, 2);
+schedule!(miss_keep, 0, 3);
+schedule!(miss_replace_one, 1, 3);
+schedule!(miss_replace_two, 2, 3);
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires ETNA_JOINT_INPUTS and a disposable four-validator network"]

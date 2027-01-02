@@ -3390,7 +3390,8 @@ block 10 with its own anchor at 6 before it can participate at 11.
 
 For `timing = 0`, reopen at checkpoint 6 instead. Skip phase 3, finish
 phase 5 at 10 and record 11 separately at phase 6. For `timing = 2`,
-repeat the late return with a shorter EL as described below. The
+repeat the late return with a shorter EL. For `timing = 3`,
+[stop one block earlier](#what-if-c-never-saved-block-9). The
 [driver](alignment/recovery_offline.py) passes only `depth` and
 `timing` to Rust. The native tests pick their own inputs and
 reverse the physical assignment of the four roles relative to the
@@ -3477,6 +3478,32 @@ After catch-up, C's execution headers from 9 through the tip must match
 the envelopes on an online peer. Block 12 confirms the same votes for
 11 with either EL. This test keeps the original CometBFT home and a
 common app and EL state. A fresh join follows a different path.
+
+#### What if C never saved block 9?
+
+Keep `depth = 1` and compare the two returns that report 8. With
+`timing = 3`, stop C after the two L1 writes and the replacement
+but before landing checkpoint 5. At phase 0 all four peers have 8.
+At phase 1 the three online peers have 9. They see the selection
+of A and C for 11 while C still holds A and B for 10.
+
+| Observation                                  | Shorter EL (`timing = 2`) | Earlier stop (`timing = 3`) |
+| -------------------------------------------- | ------------------------- | --------------------------- |
+| Latest app file when C reopens               | 9                         | 8                           |
+| App height, Comet block store, Comet state   | 8, 9, 9                   | 8, 8, 8                     |
+| Block applied during handshake               | 9                         | None                        |
+| First block missing from Comet's block store | 10                        | 9                           |
+| Votes for 11 confirmed in 12                 | A and C                   | A and C                     |
+
+For the earlier stop, the [fixture](alignment/recovery_offline.rs)
+checks before launch that C lacks the app file, execution header
+and execution state for 9. The handshake ends with the hash at 8.
+During catch-up C applies 9 for the first time. Compare the saved app
+state at 9 with the state an online peer held just after 9, then check
+C's Comet validator set at 11.
+Reading only the latest file would miss a selection first recorded at 10.
+The comparison observes local stores and the handshake. It does not
+identify which peer delivered a block or time its delivery.
 
 #### Does every lander stop on the same fork?
 

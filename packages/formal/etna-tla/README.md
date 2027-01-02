@@ -74,6 +74,12 @@ reports 8 and the A, B pair for 10. CometBFT has already saved its
 state at 9. Its handshake replays block 9 on the app, restoring the
 selection for 11. Block 12 confirms that A and C signed 11.
 
+**Can the same `Info` height mean something else?** Stop C
+[one block earlier](TLA.md#what-if-c-never-saved-block-9). The app
+still reports 8. This time both Comet stores also end at 8, so the
+handshake applies nothing. C learns the selection from block 9
+during catch-up. Check its saved state at 9 as well as its vote at 11.
+
 **Does retrying a proof let the next block through?**
 In [one small example](TLA.md#what-releases-the-height-limit-after-a-proof-retry),
 the prover is busy, then a transaction reverts. The lander resends the

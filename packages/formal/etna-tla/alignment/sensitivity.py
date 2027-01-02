@@ -232,10 +232,13 @@ SUITES = {
         ("carry a prevote across blocks", "tip' > tip THEN {}", "tip' > tip THEN prevotes"),
         ("copy the live head to a stopped app", "IF peer.up THEN Live", "IF TRUE THEN Live"),
         ("lose the queued list on stop", "!.up = FALSE", "!.up = FALSE, !.selected = 3"),
+        ("stop after saving the selection", "IF MissNine /\\ phase' =", "IF FALSE /\\ phase' ="),
+        ("learn the next list on stop", "!.up = FALSE", "!.up = FALSE, !.selected = IF MissNine THEN Survivor ELSE peer.selected"),
         ("report live height in the handshake", "!.reply = common", "!.reply = tip"),
         ("ignore the shorter EL", "peer.el < peer.disk THEN peer.el", "FALSE THEN peer.el"),
         ("omit the handshake replay", "THEN peer.el ELSE replayed", "THEN 0 ELSE replayed"),
         ("mislabel peer catch-up as replay", "peer.el <= peer.disk", "TRUE"),
+        ("treat a missing 9 as saved", "peer.el <= peer.disk", "peer.el <= 9"),
         ("report replay before applying the block", "peer'.cursor > peer.cursor", "peer'.el > peer.cursor"),
         ("report the disk anchor on open", "THEN Block(peer.reply)[9]", "THEN peer.stored"),
         ("report the disk selection on open", "THEN Block(peer.reply)[14]", "THEN peer.selected"),
@@ -246,6 +249,7 @@ SUITES = {
         ("skip a missing execution block", "!.el = @+1", "!.el = @+2"),
         ("substitute the launch checkpoint", "!.stored = r[9]", "!.stored = peer.target"),
         ("replay the signing list instead of the queued list", "!.selected = r[14]", "!.selected = r[12]"),
+        ("learn the list one block late", "!.selected = r[14]", "!.selected = IF peer.disk = 8 THEN 3 ELSE r[14]"),
         ("rejoin before applying a missed block", r"/\ peer.cursor = tip", r"/\ peer.cursor <= tip"),
         ("open before the late landing", 'IF Late THEN "run"', 'IF FALSE THEN "run"'),
         ("attribute the wait to C", "THEN Keys(prevotes)", "THEN Keys({C})"),
@@ -1402,7 +1406,9 @@ def progress_changes(module):
         yield "never observe the quorum wait", r"\/ WaitForC", r"\/ FALSE"
         yield "never reopen", "-> Open", "-> FALSE"
         yield "never install the shorter EL", "-> ReplaceEL", "-> FALSE"
-        yield "omit the block that restores the list", "-> Execute", r"-> (Execute /\ peer.cursor # 8)"
+        yield "wait for C on the selecting block", "-> Collect", r"-> (Collect /\ (peer.up \/ tip # 8))"
+        yield "omit the saved block that restores the list", "-> Execute", r"-> (Execute /\ ~(peer.cursor = 8 /\ peer.disk = 9))"
+        yield "omit the first block missing from disk", "-> Execute", r"-> (Execute /\ peer.disk # 8)"
         yield "never start consensus", "-> Launch", "-> FALSE"
         yield "wait for fresh progress to execute the last missing block", "-> Execute", r"-> (Execute /\ tip > peer.el+1)"
         yield "leave the app behind the EL", r"\/ Apply", r"\/ FALSE"
