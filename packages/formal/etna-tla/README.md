@@ -54,7 +54,9 @@ same two validators keep five of seven units and can decide 11 alone.
 The owner chooses A and C, then C and D in the next L1 block.
 If both updates survive, C and D sign block 11. Replacing the last
 block keeps A and C. Replacing both keeps A and B. Block 12 carries
-the signatures for 11 in all three cases.
+the signatures for 11 in all three cases. The driver repeats each
+case with C restarting after blocks 9 and 10. C must recover the
+scheduled set before either of the next two landings.
 
 **Does retrying a proof let the next block through?**
 In [one small example](TLA.md#what-releases-the-height-limit-after-a-proof-retry),

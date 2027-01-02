@@ -16,8 +16,7 @@ MODULE = "RecoveryRosterTrace"
 SCENARIO = "RecoveryRoster"
 Row = namedtuple("Row", "depth step head settled slots receipts pending finalized checkpoint tip "
                         "anchor signing active queued voters prior added removed")
-NATIVE = dict(enumerate(("views::roster::keep", "views::roster::replace_one",
-                         "views::roster::replace_two")))
+NATIVE = dict(enumerate(("keep", "replace_one", "replace_two")))
 FIXTURES = {"recovery_roster.rs": "formal_roster.rs",
             "recovery_roster_l1.rs": "formal_roster_l1.rs"}
 SINGLES = (1, 2, 4, 8)
@@ -73,8 +72,31 @@ def sources():
     return {**views.sources(), **{name: (HERE / name).read_bytes() for name in files}}
 
 
-def observe(client, executable, pins, depth, *, driven=False):
-    name = "views::roster::driven" if driven else NATIVE[depth]
+def check_reopens(output, rows, slot, reopen):
+    events = [s for s in output.splitlines() if s.startswith(("ETNA-SYNC", "ETNA-REOPEN"))]
+    if not reopen:
+        if events:
+            raise SystemExit("Unexpected restart in the uninterrupted run")
+        return
+    handover = [r for r in rows if r.tip in (9, 10)]
+    if len(events) != 4 or [r.tip for r in handover] != [9, 10]:
+        raise SystemExit(f"Expected one restart at 9 and one at 10, got {events}")
+    for r, sync, report in zip(handover, events[::2], events[1::2], strict=True):
+        # Comet may finish syncing before the first read. Only the last
+        # status has to expose H+1, even if both already reported height H.
+        if sync not in (f"ETNA-SYNC {slot} {r.tip} true false",
+                        f"ETNA-SYNC {slot} {r.tip} false false"):
+            raise SystemExit(f"Unexpected sync report at {r.tip}: {sync}")
+        expected = (f"ETNA-REOPEN {slot} {r.tip} {r.tip} {r.checkpoint} "
+                    f"{r.signing} {r.active} {r.queued} 1")
+        if report != expected:
+            raise SystemExit(f"Expected {expected}, got {report}")
+    print(*events, sep="\n", flush=True)
+
+
+def observe(client, executable, pins, depth, *, driven=False, reopen=False):
+    case = "driven" if driven else NATIVE[depth]
+    name = f"views::roster::{'reopen_' if reopen else ''}{case}"
     output = run_case(client, executable, pins, name, "ETNA_JOINT_INPUTS",
                       [depth] if driven else None, package="crates/lander")
     logs = parse(output, (client / "crates/lander").resolve(), Row)
@@ -83,8 +105,21 @@ def observe(client, executable, pins, depth, *, driven=False):
     roles = "3 2 1 0" if driven else "0 1 2 3"
     if [s for s in output.splitlines() if s.startswith("ETNA-ROSTER ")] != [f"ETNA-ROSTER {roles}"]:
         raise SystemExit("Missing or inconsistent mapping from roles to validators")
+    check_reopens(output, logs[0], roles.split()[2], reopen)
     print(f"{name} depth={depth}, A/B/C/D = {roles}, final voters {logs[0][-1].voters}", flush=True)
     return logs[0]
+
+
+def paired(client, executable, pins, depth, *, driven=False):
+    # Compare the whole history, including the successor's LastCommit.
+    # A clean restart at a fixed tip must preserve this projection.
+    args = client, executable, pins, depth
+    original = observe(*args, driven=driven)
+    restarted = observe(*args, driven=driven, reopen=True)
+    if restarted != original:
+        raise SystemExit(f"Restart changed history at depth {depth}\n"
+                         f"Continuous {original}\nRestarted {restarted}")
+    return original
 
 
 def main():
@@ -93,8 +128,8 @@ def main():
     start = sources()
     model = index(tlc(jar, SCENARIO, module=MODULE, row_type=Row))
     with joint.network(revision, extend=setup) as args:
-        native = index(observe(*args, d) for d in NATIVE)
-        driven = index(observe(*args, d, driven=True) for (d,) in sorted(model))
+        native = index(paired(*args, d) for d in NATIVE)
+        driven = index(paired(*args, d, driven=True) for (d,) in sorted(model))
     if sources() != start:
         raise SystemExit("Membership comparison inputs changed during the run")
     compare(jar, SCENARIO, MODULE, Row, model, driven, native, controls, traces,

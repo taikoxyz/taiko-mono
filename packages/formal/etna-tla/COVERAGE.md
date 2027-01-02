@@ -111,7 +111,7 @@ under a future ruleset.
 | --------------------------------------------------- | ----: | ---: | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [Late prevotes](alignment/recovery_rounds.py) and [successor commits](alignment/recovery_confirm.py)                                         | Replay the second round change through the full reactor        |
 | §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization](alignment/anchor_rpc.py), [live validators](alignment/recovery_views.py) and [vote weight](alignment/recovery_weight.py) | Change the threshold and the key list in different L1 slots    |
-| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Late votes](alignment/delivery.py), [new powers](alignment/recovery_threshold.py) and [new keys](alignment/recovery_roster.py)              | Restart an incoming signer during the two-block handover       |
+| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Late votes](alignment/delivery.py), [new powers](alignment/recovery_threshold.py) and [new keys](alignment/recovery_roster.py)              | Let block 10 commit while the incoming signer is offline       |
 | §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)                              | Repeat with delivery delays across successive full stores      |
 | §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py), [delivery](alignment/withdrawal.py) and [state restoration](alignment/registration.py)            | Check L1 authorization and Bridge replay across recovery       |
 | §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)                                | Exercise Beacon retrieval and multiple blobs per publication   |
@@ -990,7 +990,9 @@ The [walkthrough](TLA.md#which-two-keys-sign-block-11) keeps two
 equal votes and changes the keys. Run
 `python3 alignment/recovery_roster.py "$TLA2TOOLS_JAR" --traces`.
 Repeat with `--revision b37ac70235fff34831ef2c4d5a7269c0fc69fab7`.
-Each direction uses three fresh networks and 23 observations.
+In each direction the driver collects 23 observations on three fresh
+networks. It repeats all three schedules on three more networks with
+C restarting twice. Both sets of observations must match exactly.
 The reverse check rejects 414 single bit changes or row omissions,
 865 substitutions of a different pair and 16 changes to update
 membership that preserve the number of keys.
@@ -1002,8 +1004,12 @@ checks the canonical block and receipt for each owner write. The
 the anchor, in the app, in the signing sets and in the commits on all
 four peers. It also reads each block's actual validator updates.
 The pair selected at 9 signs at 11. Its commit appears in 12.
-All peers stay online and the finalized prefix stays fixed during the
-replacement. Longer forks and delays during the switch remain open.
+The finalized prefix stays fixed during the replacement. The second
+run reopens C after 9 and again after 10 with its own files and EL.
+The driver checks both startup records separately from the model rows.
+At depth two C never joins the pair at 11. The model has no startup
+state here. The comparison checks the same schedule on either side of
+each restart and leaves longer forks and offline progress open.
 
 ### Native worker restarts
 

@@ -12,6 +12,30 @@ type Set = [(ConsensusKey, u64)];
 // The harness sorts the observed signing set by public key for comparison with the Inbox.
 struct Members([usize; 4]);
 
+// Comet reports its stored height even during block sync, but its
+// validators RPC only serves H+1 once the consensus reactor is ready.
+async fn wait_for_consensus(n: &ContractConsensus, slot: usize, tip: u64) -> Result<()> {
+    let expected = tip.to_string();
+    let first = std::sync::OnceLock::new();
+    let (initial, last) = wait_until("C to leave block sync", LIMIT, POLL, || async {
+        n.check_apps()?;
+        let status = n.peers[slot].call("status", &[]).await?;
+        let sync = &status["sync_info"];
+        let catching_up = sync["catching_up"].as_bool();
+        let Some(current) = catching_up.filter(|_| sync["latest_block_height"] == expected) else {
+            return Err(test_harness::Fatal(anyhow::anyhow!(
+                "unexpected sync_info at {tip}: {sync}"
+            ))
+            .into());
+        };
+        let initial = *first.get_or_init(|| current);
+        Ok((!current).then_some((initial, current)))
+    })
+    .await?;
+    println!("ETNA-SYNC {slot} {tip} {initial} {last}");
+    Ok(())
+}
+
 impl Members {
     fn pair(&self, f: &ContractFixture, a: usize, b: usize) -> Result<FallbackKeys> {
         let mut list = vec![f.keys[self.0[a]].pubkey(), f.keys[self.0[b]].pubkey()];
@@ -148,11 +172,77 @@ impl Members {
         ])
     }
 
+    // Reopen C's app against its own EL and stores, before Comet can
+    // handshake. The controlled L1 keeps all four peers at the same tip.
+    async fn reopen(
+        &self,
+        f: &ContractFixture,
+        n: &mut ContractConsensus,
+        branch: &l1::Branch,
+        before: Sample,
+    ) -> Result<()> {
+        let [depth, step, _, _, _, _, _, _, checkpoint, tip, _, signing, _, queued, ..] = before;
+        let slot = self.0[2];
+        ensure!(slot != 0 && matches!(tip, 9 | 10) && signing & 4 == 0, "expected idle C");
+        let pin = finalized(f).await?;
+        let store = Store::new(app_dir(n, slot));
+        let disk = store.load()?.context("pre-restart app")?;
+        ensure!(disk.last_height == tip, "unexpected restart height");
+        n.stop_node(slot).await;
+        let signed = fs::read(n.signing_state_path(slot))?;
+        let (port, _) = n.formal_open_app(slot, None, None, async |_, _| Ok(())).await?;
+        let reply = info(port, std::slice::from_ref(&disk))?;
+        let status = wait_until("trust after reopening C", LIMIT, POLL, || async {
+            let s = catchup::read_status(port)?;
+            Ok((s.trust_phase == TrustPhase::Ready).then_some(s))
+        })
+        .await?;
+        let t = status.trust_target.context("missing target")?;
+        ensure!(
+            store.load()?.as_ref() == Some(&disk) &&
+                disk.signers == status.signers &&
+                self.members(f, &disk.next_validators)? == queued &&
+                status.head == reply &&
+                status.generation == 1 &&
+                status.anchor == disk.anchor.number &&
+                status.last_checkpoint_height == checkpoint &&
+                t.height == checkpoint &&
+                t.generation == 1 &&
+                t.inbox == f.inbox &&
+                (t.l1_number, t.l1_hash) == pin &&
+                t.hash == n.cmt.envelope(checkpoint).await?.block.header.hash_slow() &&
+                t.comet_hash == Some(bootstrap::confirmed(f, n, 0, checkpoint).await?.0),
+            "C did not reopen the persisted schedule at {tip}"
+        );
+        ensure!(
+            fs::read(n.signing_state_path(slot))? == signed,
+            "signing state changed while stopped"
+        );
+        let launch = Launch::start(n, slot).await?;
+        ensure!(launch.route == 1, "unexpected follower startup");
+        wait_for_consensus(n, slot, tip).await?;
+        ready(f, n, tip).await?;
+        target(n, slot, pin, checkpoint).await?;
+        let after = self.sample(f, n, branch, depth, step as usize).await?;
+        ensure!(
+            after == before && finalized(f).await? == pin,
+            "restart changed observation at {tip}"
+        );
+        launch.verify()?;
+        let [_, _, _, _, _, _, _, _, _, _, _, signing, active, queued, ..] = after;
+        println!(
+            "ETNA-REOPEN {slot} {tip} {reply} {checkpoint} {signing} {active} {queued} {}",
+            launch.route
+        );
+        Ok(())
+    }
+
     async fn follow(
         &self,
         f: &ContractFixture,
-        n: &ContractConsensus,
+        n: &mut ContractConsensus,
         depth: u64,
+        restart: bool,
     ) -> Result<Vec<Sample>> {
         returned::controlled_mining(f).await?;
         let ab = self.pair(f, 0, 1)?;
@@ -188,17 +278,22 @@ impl Members {
             let landed = if c == 8 { &ab } else { &f.fallback_keys };
             advance_as(f, n, c, None, &landed.validator_set()).await?;
             ready(f, n, c + 4).await?;
-            rows.push(self.sample(f, n, &branch, depth, rows.len()).await?);
+            let row = self.sample(f, n, &branch, depth, rows.len()).await?;
+            if restart && matches!(c, 5 | 6) {
+                self.reopen(f, n, &branch, row).await?;
+            }
+            rows.push(row);
         }
         branch.finish(f).await?;
         Ok(rows)
     }
 }
 
-async fn exercise(depth: u64, slots: [usize; 4]) -> Result<()> {
+async fn exercise(depth: u64, slots: [usize; 4], restart: bool) -> Result<()> {
     ensure!(depth <= 2, "unsupported reorg depth");
     let roles = Members(slots);
-    let rows = with_recovery(async |f, g| roles.follow(f, &g.current, depth).await).await?;
+    let rows =
+        with_recovery(async |f, g| roles.follow(f, &mut g.current, depth, restart).await).await?;
     let [a, b, c, d] = slots;
     println!("ETNA-ROSTER {a} {b} {c} {d}");
     println!("ETNA {}", serde_json::to_string(&rows)?);
@@ -206,21 +301,34 @@ async fn exercise(depth: u64, slots: [usize; 4]) -> Result<()> {
 }
 
 macro_rules! schedule {
-    ($name:ident, $depth:literal) => {
+    ($name:ident, $depth:literal, $restart:literal) => {
         #[tokio::test(flavor = "multi_thread")]
         #[ignore = "requires a disposable four-validator network"]
         async fn $name() -> Result<()> {
-            exercise($depth, [0, 1, 2, 3]).await
+            exercise($depth, [0, 1, 2, 3], $restart).await
         }
     };
 }
-schedule!(keep, 0);
-schedule!(replace_one, 1);
-schedule!(replace_two, 2);
+schedule!(keep, 0, false);
+schedule!(replace_one, 1, false);
+schedule!(replace_two, 2, false);
+schedule!(reopen_keep, 0, true);
+schedule!(reopen_replace_one, 1, true);
+schedule!(reopen_replace_two, 2, true);
+
+async fn from_input(restart: bool) -> Result<()> {
+    let [depth]: [u64; 1] = serde_json::from_str(&std::env::var("ETNA_JOINT_INPUTS")?)?;
+    exercise(depth, [3, 2, 1, 0], restart).await
+}
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires ETNA_JOINT_INPUTS and a disposable four-validator network"]
 async fn driven() -> Result<()> {
-    let [depth]: [u64; 1] = serde_json::from_str(&std::env::var("ETNA_JOINT_INPUTS")?)?;
-    exercise(depth, [3, 2, 1, 0]).await
+    from_input(false).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires ETNA_JOINT_INPUTS and a disposable four-validator network"]
+async fn reopen_driven() -> Result<()> {
+    from_input(true).await
 }

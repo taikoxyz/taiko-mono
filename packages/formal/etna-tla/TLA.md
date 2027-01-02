@@ -3273,8 +3273,8 @@ boundaries of a wait. Signed round and commit checks run separately.
 #### Which two keys sign block 11?
 
 Keep the minimum at the maximum uint256 value. Each fallback key
-has one vote. With two keys, a commit requires both. All four nodes
-stay online in generation 1. Block 6 selects A and B for block 8.
+has one vote. With two keys, a commit requires both. In generation 1,
+block 6 selects A and B for block 8.
 
 ```sh
 python3 alignment/recovery_roster.py "$TLA2TOOLS_JAR" --traces
@@ -3325,6 +3325,34 @@ use disjoint pairs of peers at 11. To read a trace, add 1 for A,
 2 for B, 4 for C and 8 for D. For example, 12 at `voters` in block
 11 and 12 at `prior` in block 12 both mean C and D. Zero at `prior` for block 8 means
 that the trace starts there.
+
+**What if C restarts before the switch?** The driver runs each history
+on two fresh networks. The first keeps all four nodes online. On the
+second it stops C's app and CometBFT after block 9, reopens them, then
+does the same after 10. The EL stays up and the next landing waits.
+The two rows below show the case where only X survives.
+
+| C reopens after | ABCI height | Checkpoint | Signers of this block | Next block | Two blocks later |
+| --------------: | ----------: | ---------: | --------------------- | ---------- | ---------------- |
+|               9 |           9 |          5 | A, B                  | A, B       | A, C             |
+|              10 |          10 |          6 | A, B                  | A, C       | A, C             |
+
+Before CometBFT starts, the [fixture](alignment/recovery_roster.rs)
+checks the reopened app's height, hash, signer status and trust target.
+After launch, look for `ETNA-SYNC`. Its two flags are the first and last
+`catching_up` readings. CometBFT can report the correct stored height H
+while [validators](https://github.com/cometbft/cometbft/blob/v0.40.1/rpc/core/consensus.go#L21-L30)
+still [stops at H](https://github.com/cometbft/cometbft/blob/v0.40.1/rpc/core/env.go#L199-L205).
+The test waits for [block sync to finish](https://github.com/cometbft/cometbft/blob/v0.40.1/rpc/core/status.go#L54-L67)
+at that same height before asking for the set at H + 1.
+
+`ETNA-REOPEN` prints C's physical peer, the six columns above and the
+launch route. Route 1 means CometBFT started directly with the validator
+key. It does not mean C signed the last block. All 18 fields of the
+sample must match across the restart. The full histories must match
+through the commit carried by block 12. The model sees an unchanged
+state during these pauses. The check leaves open what happens if
+another block commits while C is down.
 
 #### Does every lander stop on the same fork?
 
