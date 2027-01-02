@@ -40,7 +40,9 @@ also replaces a landing before finality. The [candidate comparison](#when-two-va
 repeats that L1 schedule on each side of the quorum threshold.
 The [threshold comparison](#a-threshold-change-before-finality)
 replaces the owner update that selects the voting powers two heights
-after its first anchor. All four keep the finalized L1 prefix fixed.
+after its first anchor. The [membership comparison](#two-consecutive-fallback-list-changes)
+checks which pair votes if a reorg removes one or both updates.
+All five preserve the finalized L1 prefix.
 
 For forfeiture, the model checks which call takes effect when the retry
 and withdrawal share the maturity block. The comparison follows the
@@ -108,8 +110,8 @@ under a future ruleset.
 | SPEC and behavior                                   | Model | Code | Example evidence                                                                                                                             | Next gap                                                       |
 | --------------------------------------------------- | ----: | ---: | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | §3.1–3.4 Proposal, vote and decision                |     3 |    3 | [Late prevotes](alignment/recovery_rounds.py) and [successor commits](alignment/recovery_confirm.py)                                         | Replay the second round change through the full reactor        |
-| §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization](alignment/anchor_rpc.py), [live validators](alignment/recovery_views.py) and [vote weight](alignment/recovery_weight.py) | Replace a fallback key list before finality                    |
-| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Delayed return](alignment/handover_delay.py), [late votes](alignment/delivery.py) and [new powers](alignment/recovery_threshold.py)         | Use disjoint keys at the first fallback vote                   |
+| §§3.3, 9 Anchor and checkpoint trust                |     3 |    3 | [Cold finalization](alignment/anchor_rpc.py), [live validators](alignment/recovery_views.py) and [vote weight](alignment/recovery_weight.py) | Change the threshold and the key list in different L1 slots    |
+| §§4.1, 4.3 Committee and fallback activation        |     3 |    3 | [Late votes](alignment/delivery.py), [new powers](alignment/recovery_threshold.py) and [new keys](alignment/recovery_roster.py)              | Restart an incoming signer during the two-block handover       |
 | §4.2 Misses, release and return                     |     3 |    3 | [MissRetry](alignment/retry.py), [seat changes](alignment/devnet.py) and [stopping at 226](alignment/charge.py)                              | Repeat with delivery delays across successive full stores      |
 | §4.4 DAO forfeiture                                 |     3 |    3 | [Committee changes](alignment/forfeit.py), [delivery](alignment/withdrawal.py) and [state restoration](alignment/registration.py)            | Check L1 authorization and Bridge replay across recovery       |
 | §§5.1–5.3 Payload publication and EL reconstruction |     3 |    3 | [HTTP archive and fresh EL](alignment/remote_archive.py) and [snapshot replay](alignment/snapshot_archive.py)                                | Exercise Beacon retrieval and multiple blobs per publication   |
@@ -980,8 +982,28 @@ distinguish low stake from a forced switch. The [observer](alignment/recovery_th
 compares the powers at three consecutive heights and records the first
 decision after B stops. A reads an earlier finalized checkpoint until
 the hold ends. All four keys remain the same. The test changes one
-unfinalized L1 block and keeps the generation fixed. It leaves key
-replacement and longer reorgs open.
+unfinalized L1 block and keeps the generation fixed.
+
+### Two consecutive fallback list changes
+
+The [walkthrough](TLA.md#which-two-keys-sign-block-11) keeps two
+equal votes and changes the keys. Run
+`python3 alignment/recovery_roster.py "$TLA2TOOLS_JAR" --traces`.
+Repeat with `--revision b37ac70235fff34831ef2c4d5a7269c0fc69fab7`.
+Each direction uses three fresh networks and 23 observations.
+The reverse check rejects 414 single bit changes or row omissions,
+865 substitutions of a different pair and 16 changes to update
+membership that preserve the number of keys.
+
+The [model](alignment/RecoveryRosterTrace.tla) replaces zero, one
+or two unfinalized blocks. The [L1 observer](alignment/recovery_roster_l1.rs)
+checks the canonical block and receipt for each owner write. The
+[validator observer](alignment/recovery_roster.rs) compares keys at
+the anchor, in the app, in the signing sets and in the commits on all
+four peers. It also reads each block's actual validator updates.
+The pair selected at 9 signs at 11. Its commit appears in 12.
+All peers stay online and the finalized prefix stays fixed during the
+replacement. Longer forks and delays during the switch remain open.
 
 ### Native worker restarts
 
@@ -1097,8 +1119,8 @@ or one, CI also repeats each nonterminal deletion with the remaining
 entries renumbered. The first round must still match the initial L1
 view. Otherwise deleting the first round and renumbering the retry
 would hide the original rejection in all 62 retry histories.
-The 66 exports exercise 2,725 history deletions, 27,333 row deletions and
-18,083 renumbered deletions. These checks reuse the same TLC output.
+The 67 exports exercise 2,728 history deletions, 27,356 row deletions and
+18,103 renumbered deletions. These checks reuse the same TLC output.
 They cover single omissions. Client runs separately compare the full
 observations in both directions.
 
@@ -1147,6 +1169,7 @@ or a different violation fails the check.
 | RecoveryBranchTrace    |      10 | Omit the receipt at finality                 | `BranchOrder`       |
 | RecoveryWeightTrace    |      11 | Accept exactly two thirds                    | `WeightOrder`       |
 | RecoveryThresholdTrace |      17 | Activate the new set one block early         | `ThresholdOrder`    |
+| RecoveryRosterTrace    |      17 | Count departed keys                          | `RosterOrder`       |
 | RecoveryStoreTrace     |      44 | Reuse a saved response before the app save   | `StoreOrder`        |
 | PeerHeadTrace          |       7 | Publish the checkpoint before head selection | `HeadOrder`         |
 | PeerPoolTrace          |       8 | Remove only the mined hash                   | `PeerImportOrder`   |
@@ -1174,14 +1197,14 @@ or a different violation fails the check.
 | LiveSwitchTrace        |       8 | Trust the landing before finality            | `HandoffOrder`      |
 | UnzenStartTrace        |       5 | Trust the first attempted slot read          | `SwitchOrder`       |
 
-These 811 changes exercise 64 projections. The 66 baseline runs include
+These 828 changes exercise 65 projections. The 67 baseline runs include
 both replay policies for PersistenceTrace and PromotionTrace. CI checks
 their TLA+ schedules and progress properties. Building and testing
 the Go variants is a separate local step. The reverse comparisons separately change
 observations to check the history matcher.
 
-There are 238 additional progress checks. Thirty-nine remove weak fairness
-across 37 trace modules, including both replay policies. The other 199 keep
+There are 245 additional progress checks. Forty remove weak fairness
+across 38 trace modules, including both replay policies. The other 205 keep
 fairness and disable one step at a time. They prevent recovery within
 the host deadline, resubmission after expiry, a new worker request after
 a host restart, retirement of a covered batch, estimation against the
@@ -1253,6 +1276,9 @@ Six candidate probes prevent a decision, B's release, replacement,
 resubmission, A's application or the write to B's block store.
 Six threshold probes stop replacement, landing, A's release, the
 decision at 11, block storage or application.
+Six membership probes stop the second write, replacement, landing,
+a new member's vote, the first decision by the new pair or its
+confirmation in the successor.
 Each change must produce a completed temporal
 counterexample for the sole expected property. A timeout or a failed
 invariant cannot satisfy the check. CI runs only the unchanged exports.

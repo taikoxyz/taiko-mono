@@ -46,6 +46,7 @@ import recovery_store
 import recovery_engine
 import recovery_views
 import recovery_branch
+import recovery_roster
 import recovery_threshold
 import recovery_weight
 import recovery_return
@@ -152,6 +153,7 @@ def reference_baseline(histories):
 BASELINES = {
     "RecoveryViewsTrace": (recovery_views.Row, recovery_views.index),
     "RecoveryBranchTrace": (recovery_branch.Row, recovery_branch.index),
+    "RecoveryRosterTrace": (recovery_roster.Row, recovery_roster.index),
     "RecoveryThresholdTrace": (recovery_threshold.Row, recovery_threshold.index),
     "RecoveryWeightTrace": (recovery_weight.Row, recovery_weight.index),
     "RecoveryReturnTrace": (recovery_return.Row, recovery_return.index),
@@ -221,6 +223,25 @@ BASELINES = {
 # Change one transition at a time. Use only the scenarios' exported inputs,
 # without implementation logs that could exclude the changed behavior.
 SUITES = {
+    "RecoveryRosterTrace": ("RecoveryRoster", "RosterOrder", (
+        ("reuse X instead of Y", 'THEN "X" ELSE "Y"', 'THEN "X" ELSE "X"'),
+        ("keep both receipts", 'IF depth = 1 THEN {"X"} ELSE {}', "receipts"),
+        ("remove both updates at depth one", "SubSeq(chain,1,Latest-depth)", "SubSeq(chain,1,2)"),
+        ("skip a one-block replacement", r'Latest = 4 /\ depth > 0', r'Latest = 4 /\ depth > 1'),
+        ("report pending keys as final", "Keys(Roster(Final))", "Keys(Roster(Latest))"),
+        ("prefer the earlier list", r'IF "Y" \in Included(h)', "IF FALSE"),
+        ("reuse the anchor", "anchor' = Roster(Final)", "anchor' = anchor"),
+        ("skip a validator update", "queued' = Roster(Final)", "queued' = queued"),
+        ("activate one block early", "active' = queued", "active' = Roster(Final)"),
+        ("sign with the original pair", "signing' = active", "signing' = AB"),
+        ("count departed keys", r'key \in active \ votes', r'key \in AB \ votes'),
+        ("accept half the power", "2*Cardinality(active)", "Cardinality(active)"),
+        ("carry the current votes", "prior' = voters", "prior' = votes"),
+        ("record the current pair as the next pair", "Keys(active),Keys(queued)", "Keys(signing),Keys(queued)"),
+        ("include an unchanged member", r"Keys(queued \ active)", "Keys(queued)"),
+        ("omit the removals", r"Keys(active \ queued)", "0"),
+        ("compare to the current signing set", r"Keys(queued \ active)", r"Keys(queued \ signing)"),
+    )),
     "RecoveryThresholdTrace": ("RecoveryThreshold", "ThresholdOrder", (
         ("use the pending threshold", "IF Final >= 3 THEN Pending", "IF head >= 3 THEN Pending"),
         ("keep the replaced update", "IF first = 1 THEN mode", "IF first # 0 THEN mode"),
@@ -1301,6 +1322,7 @@ SUITES = {
 
 
 FAIRNESS = {
+    "RecoveryRosterTrace": "WF_vars(Next)",
     "RecoveryThresholdTrace": "WF_vars(Next)",
     "RecoveryWeightTrace": "WF_vars(Next)",
     "RecoveryViewsTrace": "WF_vars(Next)",
@@ -1343,6 +1365,13 @@ FAIRNESS = {
 
 def progress_changes(module):
     yield "remove weak fairness", fr" /\ {FAIRNESS[module]}", ""
+    if module == "RecoveryRosterTrace":
+        yield "never write the second list", "-> Write", r"-> Write /\ Latest < 3"
+        yield "never replace Y", "-> Replace", "-> FALSE"
+        yield "stop the next landing", "-> Land", "-> FALSE"
+        yield "withhold the newly active vote", "-> Vote", r"-> (Vote /\ 4 \notin votes')"
+        yield "never decide with the new set", r"\/ Decide", r"\/ (Decide /\ tip < 10)"
+        yield "omit successor confirmation", "-> Observe", r"-> (Observe /\ tip < 12)"
     if module == "RecoveryThresholdTrace":
         yield "never replace X", "Final < 3", "FALSE"
         yield "stop landing", "-> Land", "-> FALSE"

@@ -49,6 +49,13 @@ If the new minimum exceeds the total, C and D have only half the power
 at 11. If an empty sibling replaces the update before finality, the
 same two validators keep five of seven units and can decide 11 alone.
 
+**Can a reorg change both signers without changing the vote count?**
+[Start with A and B](TLA.md#which-two-keys-sign-block-11).
+The owner chooses A and C, then C and D in the next L1 block.
+If both updates survive, C and D sign block 11. Replacing the last
+block keeps A and C. Replacing both keeps A and B. Block 12 carries
+the signatures for 11 in all three cases.
+
 **Does retrying a proof let the next block through?**
 In [one small example](TLA.md#what-releases-the-height-limit-after-a-proof-retry),
 the prover is busy, then a transaction reverts. The lander resends the

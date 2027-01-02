@@ -3270,6 +3270,62 @@ minimum choice and the replacement bit. Native runs use separate
 networks and swap A and B. The model compares observations at the
 boundaries of a wait. Signed round and commit checks run separately.
 
+#### Which two keys sign block 11?
+
+Keep the minimum at the maximum uint256 value. Each fallback key
+has one vote. With two keys, a commit requires both. All four nodes
+stay online in generation 1. Block 6 selects A and B for block 8.
+
+```sh
+python3 alignment/recovery_roster.py "$TLA2TOOLS_JAR" --traces
+```
+
+At checkpoint 4, block 8 is the last block the unsettled limit allows.
+The [owner](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/contracts/layer1/etna/impl/EtnaInbox.sol#L355-L360)
+writes A and C in L1 block X, then C and D in the next block Y.
+Both blocks are still ahead of finality. Keep the branch or replace
+its last one or two blocks with empty siblings at the same heights.
+The finalized block stays fixed during replacement.
+
+| L1 suffix    | Receipts | Signers at 9 and 10 | Updates at 9                | Signers at 11 |
+| ------------ | -------- | ------------------- | --------------------------- | ------------- |
+| X, Y         | Both     | A, B                | Remove A and B, add C and D | C, D          |
+| X, empty     | X        | A, B                | Remove B, add C             | A, C          |
+| Empty, empty | Neither  | A, B                | None                        | A, B          |
+
+After checkpoint 5 finalizes, block 9 moves the anchor past both slots.
+[COMM-4.3-18 and 19](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L217-L218)
+connect the surviving list to the vote two heights later. The
+[L1 observer](alignment/recovery_roster_l1.rs) compares canonical
+blocks, receipts, lists and hashes. The [peer observer](alignment/recovery_roster.rs)
+reads the app's selection and CometBFT's current and next sets on
+every peer. At the tip, CometBFT can report only the locally seen
+commit. Advance to 12 to check which votes for 11 the chain includes.
+
+**Why check the updates separately?** The same final pair could hide
+a redundant update to a key that stayed. Under [COMM-4.3-13](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/protocol/docs/etna/SPEC.md#L213),
+`FinalizeBlock` reports the difference between the next two sets.
+For X alone, A stays and must be absent from the update list. Each
+peer supplies `added` and `removed` from [block results](https://github.com/taikoxyz/taiko-mono/blob/7de6b358ee250178aa9e867efa6304ca6768b9a6/packages/taiko-client-rs/crates/test-harness/src/cometbft.rs#L151-L172).
+TLC computes both from the sets for H + 1 and H + 2. At 10 both
+masks must be empty even though the signers of 10 and 11 differ
+on the first two branches.
+
+In [RecoveryRosterTrace](alignment/RecoveryRosterTrace.tla), `Vote`
+accepts the two votes in either order. `Decide` moves each selected
+pair through the two heights. `RosterOrder` checks the observations
+against the replacement depth and step. `RosterProgress` preserves
+the finalized prefix and assumes weak fairness of the scheduled steps.
+This covers the handover with all four nodes caught up.
+
+The [driver](alignment/recovery_roster.py) sends only the replacement
+depth. The native run assigns A through D to peers 0 through 3.
+The driven run reverses this order. For each depth the two runs
+use disjoint pairs of peers at 11. To read a trace, add 1 for A,
+2 for B, 4 for C and 8 for D. For example, 12 at `voters` in block
+11 and 12 at `prior` in block 12 both mean C and D. Zero at `prior` for block 8 means
+that the trace starts there.
+
 #### Does every lander stop on the same fork?
 
 It depends on when the lander polls L1. Run the
